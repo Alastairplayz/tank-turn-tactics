@@ -29,7 +29,7 @@
                 startButton.addEventListener("click", async () => {
                     startButton.disabled = true;
                     try {
-                        const response = await fetch(`/game/${ gameId }/start`, { method: 'PATCH' });
+                        const response = await sessionRequest(`/game/${ gameId }/start`, { method: 'PATCH' });
                         if (response.ok) return window.location.reload();
                         document.querySelector('#startError').textContent = response.status === 409
                             ? await response.text()
@@ -76,8 +76,9 @@
                                     return;
                                 }
 
-                                fetch(`/game/${ game._id }/rename/${ encodeURIComponent(input.value) }`, { method: 'PATCH' })
-                                    .then(() => {
+                                sessionRequest(`/game/${ game._id }/rename/${ encodeURIComponent(input.value) }`, { method: 'PATCH' })
+                                    .then(response => {
+                                        if (!response.ok) throw new Error('Unable to rename participant.');
                                         text.textContent = input.value
                                         previousName = input.value
                                     })

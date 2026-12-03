@@ -13,6 +13,17 @@ async function createUser(email, password, admin=false) {
     }).save()
 }
 
+function signIn(req, user, next, onSuccess) {
+    req.session.regenerate(error => {
+        if (error) return next(error);
+        req.logIn(user, loginError => {
+            if (loginError) return next(loginError);
+            req.session.save(saveError => saveError ? next(saveError) : onSuccess());
+        });
+    });
+}
+
+module.exports.signIn = signIn;
 module.exports.register = async function (req, res, next) {
     const { email, password } = req.body;
     const invitation = normalizeInvitation(req.body.game);
@@ -25,15 +36,16 @@ module.exports.register = async function (req, res, next) {
     }
 
     if (!invitation) return res.redirect('/');
-    req.logIn(user, error => {
-        if (error) return next(error);
-        res.redirect(invitationUrl('/join', invitation));
-    });
+    signIn(req, user, next, () => res.redirect(invitationUrl('/join', invitation)));
 }
 
-module.exports.logout = function (req, res) {
-    req.logout()
-    res.redirect('/login')
-}
+module.exports.logout = function (req, res, next) {
+    req.logout();
+    req.session.destroy(error => {
+        if (error) return next(error);
+        res.clearCookie('connect.sid');
+        res.redirect('/login');
+    });
+};
 
 module.exports.createUser = createUser;

@@ -20,6 +20,8 @@ const gameSchema = new mongoose.Schema({
         }
     },
     password: String,
+    ruleset: String,
+    bop: mongoose.Schema.Types.Mixed,
     inviteCode: { type: String, match: CODE_PATTERN },
     creator_id: { type: mongoose.Types.ObjectId, required: true, ref: "User" },
 
@@ -50,7 +52,7 @@ const gameSchema = new mongoose.Schema({
 
     actions: [ActionSchema],
     actionLog: [ActionSchema]
-}, { timestamps: true });
+}, { timestamps: true, minimize: false });
 
 
 // Older games have no code. Only assigned codes participate in the unique index.
@@ -58,6 +60,9 @@ gameSchema.index({ inviteCode: 1 }, {
     unique: true,
     partialFilterExpression: { inviteCode: { $type: 'string' } }
 });
+
+gameSchema.index({ ruleset: 1, 'bop.status': 1, 'bop.nextRoundAt': 1 });
+gameSchema.index({ 'bop.players.user': 1 }, { sparse: true });
 
 async function allocateInviteCode(model, write) {
     await model.init();

@@ -31,7 +31,7 @@ class MoveGui extends Driver.ActiveComponent {
         this.confirming = true;
 
 
-        fetch(`/action/${ game._id }/move`, {
+        sessionRequest(`/action/${ game._id }/move`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
@@ -256,32 +256,6 @@ class MoveGui extends Driver.ActiveComponent {
             ctx.lineTo(center(tank.box).x + origin.x + arrowHead.x, center(tank.box).y + origin.y + arrowHead.y)
             ctx.stroke();
         })
-
-        // Enemy range warning
-        game.players
-            .forEach(p => {
-                if (p._id === USER_PLAYER._id) return;
-                const tank = tankDriver.components.find(t => coordsEquals(t.box.coords, p.position));
-                if (tank.box === hoveredBox) return
-
-                if (inRange(tank.box.coords, hoveredBox.coords, p.range)) {
-                    ctx.strokeStyle = c_atkRange
-                } else if (enemySupportRange !== Infinity && inRange(tank.box.coords, hoveredBox.coords, enemySupportRange)) {
-                    ctx.strokeStyle = c_giveRange
-                } else {
-                    return
-                }
-
-                const angle = angleTo(hoveredBox, tank.box)
-                const origin = vecToPoint(2, angle + Math.PI / 2)
-                const arrowHead = vecToPoint(arrowHeadLength, angle + Math.PI / 4)
-
-                ctx.beginPath()
-                ctx.moveTo(center(tank.box).x + origin.x, center(tank.box).y + origin.y)
-                ctx.lineTo(center(hoveredBox).x + origin.x, center(hoveredBox).y + origin.y)
-                ctx.lineTo(center(hoveredBox).x + origin.x + arrowHead.x, center(hoveredBox).y + origin.y + arrowHead.y)
-                ctx.stroke();
-            })
 
         deltaActions = path.length - 1
         updateInfo()

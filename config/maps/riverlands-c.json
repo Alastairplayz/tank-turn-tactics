@@ -1,0 +1,123 @@
+{
+  "id": "riverlands-c",
+  "width": 17,
+  "height": 17,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    "FFFMM.FF.RR...FFF",
+    "FFF.MMFFFBB....FF",
+    "FF..M..FF.R.....F",
+    "F.......F.RR..MM.",
+    ".........MMR...MM",
+    ".........MMRR....",
+    "FF.MM.......RR...",
+    "FFF.MM.FF....RR..",
+    "FFF....FFF...MRRR",
+    ".F......FF....MM.",
+    ".................",
+    ".............MM..",
+    "..FF......FF..M..",
+    "M.FFF.M...FFF....",
+    "MM.FF.MM...FF..FF",
+    ".M..F..M....F.FFF",
+    "...............FF"
+  ],
+  "resourceSites": [
+    {
+      "x": 1,
+      "y": 1,
+      "resource": "wood"
+    },
+    {
+      "x": 7,
+      "y": 2,
+      "resource": "wood"
+    },
+    {
+      "x": 15,
+      "y": 1,
+      "resource": "wood"
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "resource": "wood"
+    },
+    {
+      "x": 8,
+      "y": 8,
+      "resource": "wood"
+    },
+    {
+      "x": 3,
+      "y": 13,
+      "resource": "wood"
+    },
+    {
+      "x": 11,
+      "y": 13,
+      "resource": "wood"
+    },
+    {
+      "x": 15,
+      "y": 15,
+      "resource": "wood"
+    },
+    {
+      "x": 3,
+      "y": 1,
+      "resource": "metal"
+    },
+    {
+      "x": 15,
+      "y": 4,
+      "resource": "metal"
+    },
+    {
+      "x": 8,
+      "y": 4,
+      "resource": "metal"
+    },
+    {
+      "x": 4,
+      "y": 6,
+      "resource": "metal"
+    },
+    {
+      "x": 15,
+      "y": 9,
+      "resource": "metal"
+    },
+    {
+      "x": 15,
+      "y": 12,
+      "resource": "metal"
+    },
+    {
+      "x": 6,
+      "y": 14,
+      "resource": "metal"
+    },
+    {
+      "x": 1,
+      "y": 14,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

@@ -2,18 +2,20 @@ const router = require('express').Router()
 const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
+const Bop = require('../controllers/BopController');
+const { VERSION } = require('../libs/bop/store');
 const { getUserGames, getGame } = require("../controllers/GameController.js");
 
 // Pages
-router.get('/', async (req, res) => {
+router.get('/', Bop.guarded(async (req, res) => {
     if (req.isAuthenticated()) {
         const games = await getUserGames(req.user.id)
 
-        res.render('pages/index', { user: req.user.email, games: games })
+        res.render('pages/index', { user: req.user.email, games: games, isAdmin: req.user.admin === true })
     } else {
         res.redirect('/login')
     }
-})
+}))
 
 router.get('/register', (req, res) => {
     const invitation = normalizeInvitation(req.query.game);
@@ -30,7 +32,7 @@ router.get('/login', (req, res) => {
 
 // Join/create
 router.get('/create-game', isLoggedIn, (req, res) => {
-    res.render('pages/game/create', { name: req.user.email } )
+    res.render('pages/game/create', { name: req.user.email, isAdmin: req.user.admin === true } )
 })
 
 router.get('/join/:gameId?', (req, res) => {
@@ -52,19 +54,18 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
     }
 
     try {
+        const header = await Game.findById(gameId).select('creator_id').lean();
+        if (!header) return res.redirect('/join?error=nonexistent');
         const game = await getGame(gameId, req.user.id);
-        if (!game) return res.redirect('/join?error=nonexistent');
-        if (!game.players.some(player => player.user_id.equals(req.user.id))) {
-            return res.redirect(invitationUrl('/join', gameId));
-        }
+        if (!game) return res.redirect(invitationUrl('/join', gameId));
 
         if (!game.inviteCode) game.inviteCode = await Game.ensureInviteCode(gameId);
         if (!game.inviteCode) return res.redirect('/join?error=nonexistent');
 
         if (game.hasStarted) {
-            res.render('pages/game/game', { game });
+            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game });
         } else {
-            res.render('pages/game/lobby', { isCreator: game.creator_id.equals(req.user.id), game });
+            res.render('pages/game/lobby', { isCreator: String(header.creator_id) === String(req.user.id), game });
         }
     } catch (error) {
         next(error);
@@ -86,9 +87,11 @@ router.get('/changelog', (req, res) => {
 })
 
 // Admin
-router.get('/admin', isAdmin, async (req, res) => {
-    res.render("pages/admin/admin-table")
-})
+router.get('/admin', isAdmin, (req, res) => res.render('pages/admin/admin-table'));
+router.get('/admin/games/:gameId', isAdmin, Bop.adminPage);
+router.post('/admin/games/:gameId/observe', isAdmin, Bop.enroll);
+router.get('/admin/games/:gameId/history', isAdmin, Bop.history);
+router.post('/admin/games/:gameId/control', isAdmin, Bop.edit);
 
 module.exports = (app) => {
     app.use('/', router)

@@ -14,8 +14,9 @@
     </div>
 </div>
 
+<script type="application/json" id="game-list-data"><%- JSON.stringify(games).replace(/</g, '\\u003c') %></script>
 <script>
-    generateGamesTable('#gameTable', JSON.parse(`<%- JSON.stringify(games) %>`))
+    generateGamesTable('#gameTable', JSON.parse(document.querySelector('#game-list-data').textContent))
 </script>
 
 </body>

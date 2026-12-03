@@ -1,0 +1,102 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<body>
+<main class="bop-page">
+    <header>
+        <a href="/admin">Admin games</a>
+        <h1><%= game.name %> · Observer</h1>
+        <%- include('../../partials/game/invitation.ejs', { game: { inviteCode: game.inviteCode, players: game.bop.players } }) %>
+        <p><%= game.bop.status %> · Round <%= game.bop.roundNumber %> · Settings version <%= game.bop.settingsVersion %>
+            <% if (game.bop.nextRoundAt) { %> · Next boundary <time datetime="<%= new Date(game.bop.nextRoundAt).toISOString() %>"><%= new Date(game.bop.nextRoundAt).toISOString() %></time><% } %>
+        </p>
+    </header>
+    <div class="bop-layout">
+        <div>
+            <div class="bop-grid-scroll"><div id="admin-map" class="bop-map" aria-label="Observer map"></div></div>
+            <p id="admin-tile"></p>
+            <section class="bop-panel">
+                <h2>Participant reserves</h2>
+                <div id="admin-players"></div>
+            </section>
+        </div>
+        <section class="bop-panel">
+            <h2>Interventions</h2>
+            <p><label>Reason <input id="admin-reason" maxlength="300"></label></p>
+            <p id="admin-status" role="status"></p>
+            <% if (game.bop.status === 'lobby') { %>
+                <button type="button" data-admin="start">Start game</button>
+                <details>
+                    <summary>Replace lobby map</summary>
+                    <textarea id="replacement-map" aria-label="Replacement map JSON" rows="5"></textarea>
+                    <button type="button" data-admin="map">Confirm map replacement</button>
+                </details>
+            <% } %>
+            <% if (game.bop.status === 'active' || game.bop.status === 'paused') { %>
+                <button type="button" data-admin="<%= game.bop.status === 'active' ? 'pause' : 'resume' %>"><%= game.bop.status === 'active' ? 'Pause' : 'Resume' %></button>
+                <fieldset>
+                    <legend>Adjust reserves or award jury AP</legend>
+                    <label>Participant <select id="admin-target">
+                        <% for (const player of game.bop.players.filter(player => player.hp > 0)) { %>
+                            <option value="<%= player.id %>"><%= player.name %></option>
+                        <% } %>
+                    </select></label>
+                    <label>Reserve <select id="admin-resource"><option value="ap">AP</option><option value="hp">HP</option><option value="wood">Wood</option><option value="metal">Metal</option></select></label>
+                    <label>Change <input type="number" id="admin-amount" value="1"></label>
+                    <button type="button" data-admin="adjust">Apply change</button>
+                    <button type="button" data-admin="jury">Award jury AP</button>
+                </fieldset>
+                <fieldset>
+                    <legend>Correct selected map tile</legend>
+                    <label>Correction <select id="correction-kind">
+                        <option value="position">Move selected participant here</option>
+                        <option value="fort">Fortification</option><option value="bridge">Bridge</option><option value="factory">Factory</option>
+                    </select></label>
+                    <label><input type="checkbox" id="correction-present" checked> Present / operational</label>
+                    <label>Factory owner <select id="factory-owner"><option value="">Neutral</option>
+                        <% for (const player of game.bop.players.filter(player => player.hp > 0)) { %>
+                            <option value="<%= player.id %>"><%= player.name %></option>
+                        <% } %>
+                    </select></label>
+                    <label>Factory stock <input id="factory-stock" type="number" min="0" value="0"></label>
+                    <p><label><input id="correction-publish" type="checkbox"> Publish a general correction notice</label></p>
+                    <button type="button" data-admin="correction">Confirm correction</button>
+                </fieldset>
+            <% } %>
+            <button type="button" data-admin="delete">Delete game</button>
+        </section>
+    </div>
+    <% if (game.bop.status !== 'finished') { %>
+        <section class="bop-panel">
+            <h2>Game settings</h2>
+            <p>AP income, production and interval changes take effect at the next round boundary once play begins.</p>
+            <div class="admin-fields" id="game-settings">
+                <% for (const [key, value] of Object.entries(game.bop.settings)) { %>
+                    <label><%= key.replace(/([A-Z])/g, ' $1').toLowerCase() %>
+                        <input type="number" data-setting="<%= key %>" value="<%= game.bop.pending[key] ?? value %>"
+                            <%= game.bop.status !== 'lobby' && lockedSettings.has(key) ? 'disabled' : '' %>>
+                    </label>
+                <% } %>
+            </div>
+            <button type="button" data-admin="settings">Save changed settings</button>
+        </section>
+    <% } %>
+    <section class="bop-panel">
+        <h2>Private audit history</h2>
+        <p><a href="/admin/games/<%= game._id %>/history">Export JSON</a>
+           <a href="/admin/games/<%= game._id %>/history?format=csv">Export CSV</a></p>
+        <div id="admin-audit">
+            <% for (const event of game.bop.audit.slice().reverse()) { %>
+                <details>
+                    <summary>Round <%= event.round %> · <%= event.action %> · <%= new Date(event.timestamp).toISOString() %></summary>
+                    <pre><%= JSON.stringify({ actor: event.actor, ...event.details }, null, 2) %></pre>
+                </details>
+            <% } %>
+        </div>
+    </section>
+</main>
+<script type="application/json" id="admin-data"><%- JSON.stringify({ id: game._id, state: game.bop, publicView: playerView }).replace(/</g, '\\u003c') %></script>
+<script src="/js/games_table.js"></script>
+<script src="/js/game/bop-map.js"></script>
+<script src="/js/game/bop-admin.js"></script>
+<%- include('../../partials/footer.html') %>
+</body>

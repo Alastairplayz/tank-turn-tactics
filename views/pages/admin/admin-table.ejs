@@ -1,13 +1,13 @@
-<head>
-    <meta charset="UTF-8">
-    <link rel="stylesheet" href="css/index.css">
-    <script src="/js/games_table.js"></script>
-    <title>Balance of Power</title>
-</head>
-
-<h1>Super Secret Admin Lair</h1>
-
-<div id="gamesTable"></div>
-<script>generateAdminTable("#gamesTable")</script>
-
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<body>
+<main class="bop-page">
+    <header><a href="/">Home</a> <a href="/create-game">Create a game</a></header>
+    <h1>Admin games</h1>
+    <p id="admin-status" role="status"></p>
+    <div id="gamesTable"></div>
+</main>
+<script src="/js/games_table.js"></script>
+<script src="/js/game/bop-admin-list.js"></script>
 <%- include('../../partials/footer.html') %>
+</body>

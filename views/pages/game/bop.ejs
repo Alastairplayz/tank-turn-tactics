@@ -1,0 +1,61 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<body>
+<main class="bop-page">
+    <header>
+        <a href="/">Home</a>
+        <h1><%= game.name %></h1>
+        <%- include('../../partials/game/invitation.ejs', { game }) %>
+        <p id="round-status"></p>
+    </header>
+    <div class="bop-layout">
+        <div>
+            <div class="bop-grid-scroll"><div id="bop-map" class="bop-map" aria-label="Game map"></div></div>
+            <p class="bop-legend" aria-label="Terrain legend">
+                <% for (const terrain of ['plains', 'forest', 'mountain', 'river', 'bridge']) { %>
+                    <span><i class="terrain-chip <%= terrain %>" aria-hidden="true"></i><%= terrain %></span>
+                <% } %>
+            </p>
+            <p class="bop-legend" aria-label="Map symbols">
+                <span>W Wood factory</span><span>M Metal factory</span><span>× Disabled factory</span>
+                <span>F Fortification</span><span>L Loot</span><span>◆ Your unit</span>
+            </p>
+        </div>
+        <aside>
+            <section class="bop-panel" aria-label="Participant and tile information">
+                <p id="your-stats" class="bop-stats"></p>
+                <p id="tile-details"></p>
+                <p id="opponent-stats"></p>
+            </section>
+            <section class="bop-panel">
+                <h2>Actions</h2>
+                <label for="bop-mode">Map overlay</label>
+                <select id="bop-mode">
+                    <option value="move">Move</option><option value="attack">Attack</option><option value="transfer">Transfer</option>
+                </select>
+                <p id="mode-hint"></p>
+                <div id="action-options">
+                    <p><label id="bridge-option"><input type="checkbox" id="build-cross"> Build bridges on river steps</label></p>
+                    <p id="amount-option"><label>Amount <input type="number" id="action-amount" value="1" step="1" min="1" required></label>
+                    <label id="resource-option">Resource <select id="action-resource"><option value="ap">AP</option><option value="wood">Wood</option><option value="metal">Metal</option></select></label></p>
+                    <button type="button" id="primary-action"></button>
+                    <button type="button" id="clear-path">Clear path</button>
+                    <p id="primary-reason"></p>
+                    <div id="tile-actions"></div>
+                </div>
+                <p id="action-status" role="status"></p>
+            </section>
+            <section class="bop-panel">
+                <h2>Game history</h2>
+                <div id="public-log"></div>
+            </section>
+        </aside>
+    </div>
+</main>
+<script type="application/json" id="bop-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
+<script src="/js/game-engine/range-rules.js"></script>
+<script src="/js/game-engine/bop-rules.js"></script>
+<script src="/js/game/bop-map.js"></script>
+<script src="/js/game/bop-player.js"></script>
+<%- include('../../partials/footer.html') %>
+</body>

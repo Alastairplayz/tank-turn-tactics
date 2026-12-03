@@ -9,9 +9,9 @@ module.exports.isLoggedIn = function (req, res, next) {
 }
 
 module.exports.isAdmin = function (req, res, next) {
-    if (req.isAuthenticated() && req.user.admin) {
+    if (req.isAuthenticated() && req.user.admin === true) {
         next()
     } else {
-        res.status(401).send()
+        res.sendStatus(req.isAuthenticated() ? 403 : 401)
     }
 }
