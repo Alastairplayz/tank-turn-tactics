@@ -1,7 +1,7 @@
 const router = require('express').Router()
 const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
-const Player = require('../models/PlayerModel.js')
+const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const { getUserGames, getGame } = require("../controllers/GameController.js");
 
 // Pages
@@ -16,14 +16,16 @@ router.get('/', async (req, res) => {
 })
 
 router.get('/register', (req, res) => {
-    res.render('pages/register')
+    const invitation = normalizeInvitation(req.query.game);
+    res.render('pages/register', { invitation, error: req.query.error === 'true' });
 })
 
 router.get('/login', (req, res) => {
+    const invitation = normalizeInvitation(req.query.game);
     if (req.isAuthenticated()) {
-        return res.redirect('/')
+        return res.redirect(invitation ? invitationUrl('/join', invitation) : '/');
     }
-    res.render('pages/login', { message: req.message ? res.message : '' })
+    res.render('pages/login', { invitation, error: req.query.error });
 })
 
 // Join/create
@@ -31,29 +33,41 @@ router.get('/create-game', isLoggedIn, (req, res) => {
     res.render('pages/game/create', { name: req.user.email } )
 })
 
-router.get('/join/:gameId?', isLoggedIn, (req, res, next) => {
-    const { gameId } = req.params;
+router.get('/join/:gameId?', (req, res) => {
+    const reference = req.params.gameId ?? req.query.game;
+    const invitation = normalizeInvitation(reference);
+    const error = req.query.error || (reference && !invitation ? 'invalid' : '');
 
-    res.render('pages/game/join', {
-        gameName: "",
-        name: req.user.email,
-        usePassphrase: "",
-        game_id: gameId ?? ''
-    })
+    if (!req.isAuthenticated()) {
+        return res.redirect(invitationUrl('/login', invitation, error === 'invalid' ? 'invite' : undefined));
+    }
+    res.render('pages/game/join', { name: req.user.email, invitation, error });
 })
 
 // Play
-router.get('/play', isLoggedIn, async (req, res) => {
-    const gameId = req.query.game
+router.get('/play', isLoggedIn, async (req, res, next) => {
+    const gameId = req.query.game;
+    if (typeof gameId !== 'string' || !OBJECT_ID_PATTERN.test(gameId)) {
+        return res.redirect('/join?error=invalid');
+    }
 
-    const game = await getGame(gameId, req.user.id)
+    try {
+        const game = await getGame(gameId, req.user.id);
+        if (!game) return res.redirect('/join?error=nonexistent');
+        if (!game.players.some(player => player.user_id.equals(req.user.id))) {
+            return res.redirect(invitationUrl('/join', gameId));
+        }
 
-    if (game.hasStarted) {
-        res.render('pages/game/game', { game: game })
-    } else if (!game.players.find(player => player.user_id.equals(req.user.id))) {
-        res.sendStatus(404)
-    } else {
-        res.render('pages/game/lobby', { isCreator: game.creator_id.equals(req.user.id), game: game })
+        if (!game.inviteCode) game.inviteCode = await Game.ensureInviteCode(gameId);
+        if (!game.inviteCode) return res.redirect('/join?error=nonexistent');
+
+        if (game.hasStarted) {
+            res.render('pages/game/game', { game });
+        } else {
+            res.render('pages/game/lobby', { isCreator: game.creator_id.equals(req.user.id), game });
+        }
+    } catch (error) {
+        next(error);
     }
 })
 

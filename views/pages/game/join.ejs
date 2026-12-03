@@ -8,15 +8,21 @@
         <h2>Join a game</h2>
 
         <form action="/game/player" method="POST">
-            <p class="error"></p>
+            <%
+                const errors = new Map([
+                    ['invalid', 'Enter a six-character game code using letters and numbers.'],
+                    ['nonexistent', 'No game was found for this invitation. Check the code and try again.'],
+                    ['gameStarted', 'This game has already started and is closed to new participants.'],
+                    ['unavailable', 'There are no open tiles for new participants in this game.'],
+                    ['server', 'The game could not be joined. Please try again.']
+                ]);
+                const message = errors.get(error);
+            %>
+            <% if (message) { %><p class="error" role="alert"><%= message %></p><% } %>
 
-            <label for="gameId">Game code:</label>
-            <input id="gameId" name="gameId"/>
-
-            <% if (usePassphrase) { %>
-                <label for="passphrase">Passphrase</label>
-                <input id="passphrase" name="passphrase"/>
-            <% } %>
+            <label for="gameId">Game code</label>
+            <input id="gameId" name="gameId" value="<%= invitation %>"
+                   required spellcheck="false" autocomplete="off" autocapitalize="characters">
 
             <%- include('../../partials/player_creation_card.ejs') %>
 
@@ -24,31 +30,5 @@
         </form>
     </div>
 </div>
-
-<script>
-    const urlParams = new URLSearchParams(window.location.search);
-    let error = urlParams.get('error')
-    if (error) {
-        switch (error) {
-            case 'nonexistent':
-                error = "Game does not exist!";
-                break;
-            case 'gameStarted':
-                error = "Game has already started!";
-                break;
-            case 'server':
-                error = "Server error! Please try again in a few minutes!";
-                break;
-        }
-    }
-    document.querySelector('.error').innerHTML = error;
-
-    let gameId = urlParams.get('game')
-
-    if (gameId) {
-        document.querySelector('#gameId').value = gameId;
-    }
-</script>
-</body>
-
 <%- include('../../partials/footer.html') %>
+</body>

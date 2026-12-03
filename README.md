@@ -1,4 +1,4 @@
-# Tank Turn Tactics
+# Balance of Power
 
 ## Workflow
 The `master` branch is only for deployment. All pull requests that directly affects the internal code should be merged into the `develop`. It is also recommended to fork the `develop` rather than `master` for the latest code.

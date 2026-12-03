@@ -1,16 +1,12 @@
 class TargetGui {
-    constructor(actionState, color, upperCountLimit, rangeOffset = 0) {
-        /**
-         * @type {Tank[]}
-         */
-        this.targets = [];
+    constructor(actionState, color, upperCountLimit, getRange = player => player.range) {
         this.hoverOnSelectedTarget = false;
         this.confirming = false;
 
         this.count = 1;
 
         this.actionState = actionState;
-        this.rangeOffset = rangeOffset
+        this.getRange = getRange
         this.color = color
 
         this.upperCountLimit = upperCountLimit;
@@ -19,28 +15,22 @@ class TargetGui {
             this.init();
     }
 
+    get targets() {
+        if (!userTank) return [];
+        const range = this.getRange(USER_PLAYER);
+        return tankDriver.components.filter(tank =>
+            tank !== userTank && inRange(userTank.box.coords, tank.box.coords, range)
+        );
+    }
+
     init() {
-        let playersToMark = game.players
-
-        if (this.rangeOffset >= 0) {
-            playersToMark = playersToMark.filter(player => inRange(userTank.box.coords, player.position, USER_PLAYER.range + this.rangeOffset))
-        }
-
-        this.targets = playersToMark.filter(p => p !== USER_PLAYER).map(player => tankDriver.components.find(t => coordsEquals(t.box.coords, player.position)))
-
-
-        /**
-         * @type {Tank}
-         */
         this.selectedTarget = null;
-
         this.count = 1;
     }
 
     confirm() {
         console.log("Sending " + this.actionState)
         reFetching = true;
-        selectedTank === userTank
         fetch(`/action/${ game._id }/${ this.actionState }/${ this.selectedTarget.player._id }/actions/${ this.count }`, { method: 'POST' })
             .then(() => {
                 console.log("Success")
@@ -67,7 +57,12 @@ class TargetGui {
     }
 
     update(driver) {
-        if (actionState === this.actionState) Driver.overrideMouse = this.hoverOnSelectedTarget;
+        if (actionState !== this.actionState) return;
+        if (this.selectedTarget && !this.targets.includes(this.selectedTarget) && !this.confirming) {
+            this.init();
+            this.hoverOnSelectedTarget = false;
+        }
+        Driver.overrideMouse = this.hoverOnSelectedTarget;
 
         if (this.selectedTarget && this.hoverOnSelectedTarget) {
             if (driver.mouse_events.scrollUp && this.count < USER_PLAYER.actions && this.upperCountLimit(this.count)) {

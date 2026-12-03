@@ -1,3 +1,4 @@
+const { transferRange } = require('../public/js/game-engine/range-rules.js');
 const { checkRange, checkGrid } = require('../libs/game_utils.js')
 
 // Router: ./routes/action_router.js
@@ -158,10 +159,9 @@ async function give(game, player, data) {
     try {
         targetPlayer = await Player.findById(data.target_id);
 
-        if (game.giveRangeOffset && game.giveRangeOffset >= 0) {
-            if (!checkRange(player.position, targetPlayer.position, player.range + game.giveRangeOffset)) {
-                return { status: 500, message: 'Out of range' };
-            }
+        const range = transferRange(player.range, game.giveRangeOffset);
+        if (range !== Infinity && !checkRange(player.position, targetPlayer.position, range)) {
+            return { status: 500, message: 'Out of range' };
         }
 
         player.actions -= parseInt(data.count);

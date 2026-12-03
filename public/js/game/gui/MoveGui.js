@@ -233,20 +233,14 @@ class MoveGui extends Driver.ActiveComponent {
         const arrowHeadLength = 10
 
         // Mark targets
-        const playerToMarks = game.players;
-
-        if (game.giveRangeOffset && game.giveRangeOffset >= 0) {
-            playerToMarks.filter(player => inRange(hoveredBox.coords, player.position, USER_PLAYER.range + game.giveRangeOffset))
-        }
-
-        const tanks = playerToMarks.filter(p => p !== USER_PLAYER).map(player => tankDriver.components.find(t => coordsEquals(t.box.coords, player.position)))
-
+        const tanks = tankDriver.components.filter(tank => tank !== userTank);
+        const supportRange = transferRange(USER_PLAYER.range, game.giveRangeOffset);
         tanks.forEach(tank => {
             if (tank.box === hoveredBox) return
 
             if (inRange(hoveredBox.coords, tank.box.coords, USER_PLAYER.range)) {
                 ctx.strokeStyle = c_atkRange
-            } else if (game.giveRangeOffset && inRange(hoveredBox.coords, tank.box.coords, USER_PLAYER.range + game.giveRangeOffset)) {
+            } else if (supportRange !== Infinity && inRange(hoveredBox.coords, tank.box.coords, supportRange)) {
                 ctx.strokeStyle = c_giveRange
             } else {
                 return;
@@ -272,7 +266,7 @@ class MoveGui extends Driver.ActiveComponent {
 
                 if (inRange(tank.box.coords, hoveredBox.coords, p.range)) {
                     ctx.strokeStyle = c_atkRange
-                } else if (game.giveRangeOffset && inRange(tank.box.coords, hoveredBox.coords, p.range + game.giveRangeOffset)) {
+                } else if (enemySupportRange !== Infinity && inRange(tank.box.coords, hoveredBox.coords, enemySupportRange)) {
                     ctx.strokeStyle = c_giveRange
                 } else {
                     return

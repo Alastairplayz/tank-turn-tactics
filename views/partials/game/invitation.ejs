@@ -1,0 +1,10 @@
+<div class="game-invitation" data-invitation-path="/join?game=<%= game.inviteCode %>">
+    <label>Game code
+        <input class="invite-code" value="<%= game.inviteCode %>" readonly size="6">
+    </label>
+    <button type="button" data-copy="code">Copy code</button>
+    <button type="button" data-copy="link">Copy invitation link</button>
+    <span class="participant-count" aria-live="polite"><%= game.players.length %> <%= game.players.length === 1 ? 'participant' : 'participants' %></span>
+    <output class="copy-status" aria-live="polite"></output>
+</div>
+<script src="/js/game/invitation.js" defer></script>

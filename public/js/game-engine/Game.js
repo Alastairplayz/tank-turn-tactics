@@ -148,6 +148,10 @@ class Driver {
     };
 
     onKeyEvent = (event) => {
+        if (isInterfaceControl(event.target)) {
+            if (event.type === 'keyup') this.key_events[event.code] = false;
+            return;
+        }
         if (this.mode === Driver.MODE_PASSIVE) {
             this.components.forEach((component) => {
                 component.onKeyEvent(this, event);
@@ -162,7 +166,9 @@ class Driver {
             }
         }
 
-        event.preventDefault();
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+            event.preventDefault();
+        }
     };
 
     redraw = () => {
@@ -173,6 +179,7 @@ class Driver {
             this.canvas_ctx.clearRect(0, 0, this.canvas_ctx.canvas.width, this.canvas_ctx.canvas.height);
         }
 
+        this.drawUnderlay?.(this.canvas_ctx);
         this.components.forEach((component) => {
             component.redraw(this);
         })
@@ -267,8 +274,29 @@ function inBounds(pos, bounds) {
     return pos.x > bounds.x && pos.y > bounds.y && pos.x < bounds.x + bounds.width && pos.y < bounds.y + bounds.height;
 }
 
-function inRange(pos, target, range) {
-    return Math.sqrt(Math.pow(target.x - pos.x, 2) + Math.pow(target.y - pos.y, 2)) <= range;
+function isInterfaceControl(element) {
+    return element?.closest?.('button, input, select, textarea, a, [contenteditable]');
+}
+
+const { inRange, transferRange } = rangeRules;
+
+function visitRangeTiles(grid, position, range, includesTile, visit) {
+    const minX = Math.max(0, Math.ceil(position.x - range));
+    const maxX = Math.min(grid.length - 1, Math.floor(position.x + range));
+    const minY = Math.max(0, Math.ceil(position.y - range));
+    const maxY = Math.min(grid[0].length - 1, Math.floor(position.y + range));
+
+    for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+            const tile = grid[x][y];
+            if (includesTile(position, tile.coords, range)) visit(tile);
+        }
+    }
+}
+
+// MoveGui commits one orthogonal step per AP.
+function inMoveRange(position, target, actions) {
+    return Math.abs(target.x - position.x) + Math.abs(target.y - position.y) <= actions;
 }
 
 function center(bounds) {

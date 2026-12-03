@@ -1,13 +1,18 @@
 const router = require('express').Router();
-const { register, logout } = require('../controllers/AuthController.js')
+const { register, logout } = require('../controllers/AuthController.js');
+const { invitationUrl, normalizeInvitation } = require('../libs/invitations.js');
 const passport = require('passport');
-const { hashPassword, validPassword } = require('../libs/password_utils.js');
-const User = require('../models/UserModel.js');
 
-router.post('/register', register)
+router.post('/register', register);
 
-router.post('/login', passport.authenticate('local', { successRedirect: '/', failureRedirect: '/login?error=true'}))
+router.post('/login', (req, res, next) => {
+    const invitation = normalizeInvitation(req.body.game);
+    return passport.authenticate('local', {
+        successRedirect: invitation ? invitationUrl('/join', invitation) : '/',
+        failureRedirect: invitationUrl('/login', invitation, 'true')
+    })(req, res, next);
+});
 
-router.get('/logout', logout)
+router.get('/logout', logout);
 
 module.exports = router;

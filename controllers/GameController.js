@@ -2,6 +2,7 @@ const Game = require('../models/GameModel.js')
 const Player = require('../models/PlayerModel.js')
 const { assignLocation } = require("../libs/game_utils.js");
 const mongoose = require("mongoose");
+const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require("../libs/invitations.js");
 
 // Base controllers
 
@@ -38,7 +39,7 @@ module.exports.createGameRequest = async (req, res) => {
     let gameId;
 
     try {
-        gameId = (await new Game(gameCfg).save())._id;
+        gameId = (await Game.createWithInviteCode(gameCfg))._id;
 
         await new Player({
             user_id: req.user.id,
@@ -60,13 +61,12 @@ module.exports.createGameRequest = async (req, res) => {
     }
 }
 
-function createPlayerObject(name, game, user, data=[]) {
+function createPlayerObject(name, game, user) {
     return {
-        name: name !== '' ? name : user.email,
+        name: name || user.email,
         user_id: user.id,
         game_id: game._id,
-        actions: game.actionsPerInterval,
-        ...data
+        actions: game.actionsPerInterval
     }
 }
 
@@ -75,57 +75,54 @@ function createPlayerObject(name, game, user, data=[]) {
  * @param req POST form
  * @param res
  */
+
 module.exports.joinGameRequest = async function (req, res) {
-    if (!req.user) res.status(403).send()
+    const { gameId, displayName } = req.body;
+    const reference = normalizeInvitation(gameId);
 
-    const responseJson = req.body;
-
-    let game;
-    let players;
-    let player
+    if (!req.user) return res.redirect(invitationUrl('/login', reference));
+    if (!reference) return res.redirect('/join?error=invalid');
 
     try {
-        game = await Game.findById(responseJson.gameId)
-    } catch (e) {
-        return res.redirect('/join?error=nonexistent')
-    }
+        const game = await Game.findOne(OBJECT_ID_PATTERN.test(reference)
+            ? { _id: reference }
+            : { inviteCode: reference });
 
-    try {
-        players = await Player.find({ game_id: responseJson.gameId })
-        player = players.find(p => p.user_id.equals(req.user.id))
-    } catch (e) {
-        return res.status(501).send()
-    }
+        if (!game) return res.redirect(invitationUrl('/join', reference, 'nonexistent'));
 
-    if (player) {
-        console.log("Player already joined!")
-        return res.redirect('/play?game=' + game._id)
-    }
-
-    if (game.hasStarted) {
-        if (player && !game.allowAlwaysJoin) {
-            return res.redirect('/play?game=' + responseJson.gameId)
-        } else if (game.allowAlwaysJoin && players.filter(p => p.health > 0).length > 1) {
-            const positions = players.map(p => p.position)
-
-            const position = assignLocation(1, game.size, positions)[0];
-
-            await new Player(createPlayerObject(responseJson.displayName, game, req.user, { position })).save()
-
-            return res.redirect('/play?game=' + responseJson.gameId)
-        } else {
-            return res.redirect('/join?error=gameStarted')
+        const playUrl = '/play?game=' + game._id;
+        const players = await Player.find({ game_id: game._id });
+        if (players.some(player => player.user_id.equals(req.user.id))) {
+            return res.redirect(playUrl);
         }
-    }
 
+        const playerData = createPlayerObject(displayName, game, req.user);
+        if (game.hasStarted) {
+            if (!game.allowAlwaysJoin || players.filter(player => player.health > 0).length <= 1) {
+                return res.redirect(invitationUrl('/join', reference, 'gameStarted'));
+            }
 
-    try {
-        await new Player(createPlayerObject(responseJson.displayName, game, req.user)).save()
+            const positions = players.map(player => ({ x: player.position.x, y: player.position.y }));
+            const taken = [...new Map(positions.map(position => [position.x + ',' + position.y, position])).values()];
+            if (taken.length >= game.size.width * game.size.height) {
+                return res.redirect(invitationUrl('/join', reference, 'unavailable'));
+            }
+            playerData.position = assignLocation(1, game.size, taken)[0];
+        }
 
-        res.redirect('/play?game=' + responseJson.gameId)
-    } catch (e) {
-        console.log(e)
-        res.redirect('/join?error=server')
+        try {
+            await new Player(playerData).save();
+        } catch (error) {
+            // A second submission may find the player before either request saves.
+            if (error.code !== 11000 || !await Player.exists({ game_id: game._id, user_id: req.user.id })) {
+                throw error;
+            }
+        }
+
+        return res.redirect(playUrl);
+    } catch (error) {
+        console.error(error);
+        return res.redirect(invitationUrl('/join', reference, 'server'));
     }
 }
 
@@ -133,6 +130,7 @@ module.exports.joinGameRequest = async function (req, res) {
 
 async function getGame(gameId, userId) {
     const game = await Game.findById(gameId).lean();
+    if (!game) return null;
     game.players = await Player.find({ game_id: game._id }).lean();
     sanitizePlayers(game.players, userId)
     game.user_id = userId;
@@ -154,6 +152,7 @@ module.exports.getGameRequest = async function (req, res) {
     try {
         const game = await getGame(gameId, req.user.id)
 
+        if (!game) return res.sendStatus(404);
         res.json(game)
     } catch (e) {
         res.status(500).send(e)
@@ -174,6 +173,9 @@ module.exports.startGameRequest = async function (req, res) {
     const players = await Player.find({ game_id: gameId })
     const game = await Game.findOne({ _id: gameId })
 
+    if (players.length > game.size.width * game.size.height) {
+        return res.status(409).send('There are not enough open tiles to place every participant.');
+    }
     const locations = assignLocation(players.length, game.size)
 
     await Promise.all(players.map((player, i) => {

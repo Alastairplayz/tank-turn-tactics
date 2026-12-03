@@ -5,13 +5,11 @@
         <h1>Register</h1>
 
         <form action="/auth/register" method="post">
+            <input type="hidden" name="game" value="<%= invitation %>">
             <div>
-                <p class="error"></p>
-                <script>
-                    const urlParams = new URLSearchParams(window.location.search);
-                    const error = urlParams.get('error')
-                    if (error) document.querySelector("p.error").innerHTML = "User with that e-mail already exists!"
-                </script>
+                <% if (error) { %>
+                    <p class="error">Registration failed. Check your details and try again.</p>
+                <% } %>
 
                 <label for="email">E-mail: </label>
                 <input type="email" id="email" name="email" required/>
@@ -23,6 +21,7 @@
             </div>
             <button type="submit">Register</button>
         </form>
+        <a href="/login<%= invitation ? '?game=' + invitation : '' %>">Back to login</a>
     </div>
 </div>
 

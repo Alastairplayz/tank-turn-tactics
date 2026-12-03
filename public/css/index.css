@@ -241,3 +241,39 @@ select {
 ::-webkit-scrollbar-thumb:hover {
     background: rgba(171, 171, 171, 0.5);
 }
+.game-invitation {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .7rem;
+    margin-block: .35rem;
+    color: #e1e6df;
+}
+
+.game-invitation .invite-code {
+    width: 7ch;
+    margin: 0 .25rem;
+    color: #f6dfad;
+    background: #202c2e;
+    border: 1px solid #83918b;
+    border-radius: 3px;
+    padding: .15rem .3rem;
+    font: 700 1.05rem ui-monospace, monospace;
+    letter-spacing: .06em;
+    text-align: center;
+}
+
+.game-invitation button {
+    margin: 0;
+    padding: .2rem .45rem;
+    color: #e1e6df;
+    background: #293638;
+    border-color: #83918b;
+    border-radius: 3px;
+    font-size: .85rem;
+}
+
+.game-invitation .copy-status {
+    color: #b7d7bf;
+    font-size: .85rem;
+}

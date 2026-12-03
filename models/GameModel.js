@@ -1,3 +1,5 @@
+const { randomInt } = require('crypto');
+const { CODE_LENGTH, CODE_ALPHABET, CODE_PATTERN } = require('../libs/invitations.js');
 const mongoose = require('mongoose');
 const ActionSchema = require('./ActionSchema.js')
 
@@ -18,6 +20,7 @@ const gameSchema = new mongoose.Schema({
         }
     },
     password: String,
+    inviteCode: { type: String, match: CODE_PATTERN },
     creator_id: { type: mongoose.Types.ObjectId, required: true, ref: "User" },
 
     // Fields
@@ -48,6 +51,48 @@ const gameSchema = new mongoose.Schema({
     actions: [ActionSchema],
     actionLog: [ActionSchema]
 }, { timestamps: true });
+
+
+// Older games have no code. Only assigned codes participate in the unique index.
+gameSchema.index({ inviteCode: 1 }, {
+    unique: true,
+    partialFilterExpression: { inviteCode: { $type: 'string' } }
+});
+
+async function allocateInviteCode(model, write) {
+    await model.init();
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+        const code = Array.from({ length: CODE_LENGTH }, () =>
+            CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]
+        ).join('');
+
+        try {
+            return await write(code);
+        } catch (error) {
+            if (error.code !== 11000 || error.keyPattern?.inviteCode !== 1) throw error;
+        }
+    }
+
+    throw new Error('Could not allocate a unique game code');
+}
+
+gameSchema.statics.createWithInviteCode = function (config) {
+    return allocateInviteCode(this, inviteCode => new this({ ...config, inviteCode }).save());
+};
+
+gameSchema.statics.ensureInviteCode = function (gameId) {
+    return allocateInviteCode(this, async inviteCode => {
+        // A concurrent request may have already assigned the code.
+        const updated = await this.findOneAndUpdate(
+            { _id: gameId, inviteCode: null },
+            { $set: { inviteCode } },
+            { new: true, timestamps: false }
+        ).select('inviteCode').lean();
+        const game = updated || await this.findById(gameId).select('inviteCode').lean();
+        return game?.inviteCode;
+    });
+};
 
 const Game = mongoose.model("games", gameSchema)
 

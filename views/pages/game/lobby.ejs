@@ -6,53 +6,45 @@
     <div class="area">
         <h1>Waiting for "<%= game.name %>" to start</h1>
 
-        <label for="invite">Invite link: </label>
-        <input id="invite" readonly/>
-        <button id="copy">Copy</button>
+        <%- include('../../partials/game/invitation.ejs', { game }) %>
 
         <div id="playerList">
-            <h2>Players:</h2>
+            <h2>Players</h2>
+            <div id="playerNames"></div>
         </div>
 
+        <script type="application/json" id="lobby-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
         <script>
-            const urlParams = new URLSearchParams(window.location.search);
-            const gameId = urlParams.get('game')
+            const game = JSON.parse(document.querySelector('#lobby-data').textContent);
+            const gameId = game._id;
         </script>
 
         <% if (isCreator) { %>
             <br>
             <button id="startGame">Start!</button>
+            <p class="error" id="startError" role="alert"></p>
             <script>
                 const startButton = document.querySelector("#startGame");
 
-                startButton.addEventListener("click", () => {
-                    fetch(`/game/${ gameId }/start`, { method: 'PATCH' })
-                        .then(() => window.location.reload())
-                })
+                startButton.addEventListener("click", async () => {
+                    startButton.disabled = true;
+                    try {
+                        const response = await fetch(`/game/${ gameId }/start`, { method: 'PATCH' });
+                        if (response.ok) return window.location.reload();
+                        document.querySelector('#startError').textContent = response.status === 409
+                            ? await response.text()
+                            : 'The game could not be started. Please try again.';
+                    } catch (error) {
+                        document.querySelector('#startError').textContent = 'The game could not be started. Please try again.';
+                    }
+                    startButton.disabled = false;
+                });
             </script>
         <% } %>
 
         <script>
-            const inviteInput = document.querySelector("#invite")
-
-            inviteInput.value = location.protocol + '//' + window.location.host + "/join?game=" + gameId
-
-            document.querySelector("#copy").onclick = () => {
-                /* Select the text field */
-                inviteInput.select();
-                inviteInput.setSelectionRange(0, 99999); /* For mobile devices */
-
-                /* Copy the text inside the text field */
-                document.execCommand("copy");
-            }
-
-            const playersDiv = document.querySelector("#playerList")
-
-            const game = JSON.parse(`<%- JSON.stringify(game) %>`)
-            let players = game.players
-            let userId = game.user_id
-
-            const editableDiv = document.createElement('div')
+            const playerNames = document.querySelector('#playerNames');
+            const participantCount = document.querySelector('.participant-count');
 
             let previousName;
 
@@ -62,7 +54,7 @@
                 const text = document.createElement('span')
                 text.id = isUser ? "userPlayerName" : "playerName"
                 text.className = "playerName"
-                text.innerHTML = player.name
+                text.textContent = player.name
 
                 div.appendChild(text)
 
@@ -72,7 +64,7 @@
                     editButton.className = 'fas fa-pencil-alt'
 
                     editButton.onclick = () => {
-                        text.innerHTML = "";
+                        text.textContent = "";
 
                         const input = document.createElement('input')
                         input.value = previousName
@@ -80,13 +72,13 @@
                             if (e.code === "Enter") {
                                 if (input.value === "") {
                                     alert("Username cannot be empty!")
-                                    text.innerHTML = previousName
+                                    text.textContent = previousName
                                     return;
                                 }
 
-                                fetch(`/game/${ game._id }/rename/${ input.value }`, { method: 'PATCH' })
+                                fetch(`/game/${ game._id }/rename/${ encodeURIComponent(input.value) }`, { method: 'PATCH' })
                                     .then(() => {
-                                        text.innerHTML = input.value
+                                        text.textContent = input.value
                                         previousName = input.value
                                     })
                                     .catch(e => {
@@ -95,6 +87,8 @@
                                     })
                             }}
                         text.appendChild(input)
+                        input.focus()
+                        input.addEventListener('blur', () => { text.textContent = previousName })
                     }
 
                     div.appendChild(editButton)
@@ -102,13 +96,35 @@
                 return div
             }
 
-            players.forEach(player => {
-                if (player.user_id === game.user_id) {
-                    document.getElementById('playerList').appendChild(playerDiv(player, true))
-                } else {
-                    document.getElementById('playerList').appendChild(playerDiv(player))
+            function renderPlayers(players) {
+                participantCount.textContent = players.length === 1 ? '1 participant' : players.length + ' participants';
+                if (playerNames.contains(document.activeElement)) return;
+                playerNames.replaceChildren(...players.map(player => playerDiv(player, player.user_id === game.user_id)));
+            }
+
+            renderPlayers(game.players);
+            let currentPlayers = JSON.stringify(game.players.map(player => [player._id, player.name]));
+
+            async function refreshLobby() {
+                try {
+                    const response = await fetch('/game/' + gameId);
+                    if (response.status === 404) return window.location.assign('/join?error=nonexistent');
+                    if (!response.ok || response.redirected) return;
+                    const latest = await response.json();
+                    if (latest.hasStarted) return window.location.reload();
+                    const nextPlayers = JSON.stringify(latest.players.map(player => [player._id, player.name]));
+                    if (nextPlayers !== currentPlayers) {
+                        renderPlayers(latest.players);
+                        if (!playerNames.contains(document.activeElement)) currentPlayers = nextPlayers;
+                    }
+                } catch (error) {
+                    // Keep the current lobby visible while the connection recovers.
+                } finally {
+                    setTimeout(refreshLobby, 3000);
                 }
-            })
+            }
+
+            setTimeout(refreshLobby, 3000);
         </script>
     </div>
 </div>

@@ -1,13 +1,11 @@
 <h2>Login</h2>
 <div id="login">
     <form action="/auth/login" method="post">
+        <input type="hidden" name="game" value="<%= invitation %>">
         <div>
-            <p class="error"></p>
-            <script>
-                const urlParams = new URLSearchParams(window.location.search);
-                const error = urlParams.get('error')
-                if (error) document.querySelector("p.error").innerHTML = "Invalid username or password!"
-            </script>
+            <% if (error === 'true' || error === 'invite') { %>
+                <p class="error"><%= error === 'true' ? 'Invalid email or password.' : 'The invitation is invalid. Sign in to enter another game code.' %></p>
+            <% } %>
 
             <label for="email">E-mail: </label>
             <input type="email" id="email" name="email" required/>
@@ -20,7 +18,7 @@
         <button type="submit">Login</button>
     </form>
 
-    <a href="/register">Register an account</a>
+    <a href="/register<%= invitation ? '?game=' + invitation : '' %>">Register an account</a>
 </div>
 
 <style>

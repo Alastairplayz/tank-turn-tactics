@@ -1,22 +1,27 @@
 <%- include('../../partials/head.html') %>
 
-<link rel="stylesheet" href="css/game.css"/>
+<link rel="stylesheet" href="/css/game.css"/>
 
 <body>
 
 <div id="statsPanel">
     <span id="deathMessage"></span>
     <a id="openVote">VOTE</a>
-    <span>│</span>
     <span id="gameName"></span>
     <span id="gameTime"></span>
     <span id="actionInterval"></span>
     <span id="actionsPerInterval"></span>
-    <span>│</span>
-    <span class="options">Range Mode:</span><a id="rangeMode" style="display: inline-block"></a>
-    <span class="options">Range Display:</span><a id="rangeDisplay" style="display: inline-block"></a>
-
-
+    <label class="options" for="rangeDisplay">Attack range</label>
+    <select id="rangeDisplay">
+        <option value="SELECTED">Selected unit</option>
+        <option value="ALL">All units</option>
+    </select>
+    <%- include('../../partials/game/invitation.ejs', { game }) %>
+    <div class="map-legend" aria-label="Map legend">
+        <span class="move-key">Move</span>
+        <span class="attack-key">Attack</span>
+        <span class="support-key">AP transfer</span>
+    </div>
 </div>
 
 <div id="gameContainer"></div>
@@ -44,9 +49,9 @@
     </h3>
     <p id="id"></p>
 
-    <p id="actions"></p>
+    <div class="unit-stat"><span>AP</span><strong id="actions"></strong></div>
     <div class="upgrade" data-upgrade="health" data-cost=2>
-        <span id="health"></span>
+        <span class="unit-stat"><span>HP</span><strong id="health"></strong></span>
         <span class="actionsToAdd"></span>
         <span>
             <a class="minus">-</a>
@@ -55,7 +60,7 @@
         </span>
     </div>
     <div class="upgrade" data-upgrade="range" data-cost=1>
-        <span id="range"></span>
+        <span class="unit-stat"><span>Range</span><strong id="range"></strong></span>
         <span class="actionsToAdd"></span>
         <span>
             <a class="minus">-</a>
@@ -76,7 +81,9 @@
 </div>
 
 
-<script type="text/javascript" src="js/game-engine/Game.js"></script>
+<script src="/js/game-engine/range-rules.js"></script>
+<script type="text/javascript" src="/js/game-engine/Game.js"></script>
+<script src="/js/game/gui/RangeOverlay.js"></script>
 <script type="text/javascript" src="js/game/background/GridBox.js"></script>
 <script type="text/javascript" src="js/game/objects/Tank.js"></script>
 <script type="text/javascript" src="js/game/gui/SelectionSquare.js"></script>
@@ -87,37 +94,17 @@
 <script type="text/javascript" src="js/game/gui/target/GiveGui.js"></script>
 
 <script>
-    const RANGE_MODES = { CIRCLE: "RADIUS", SQUARE: "SQUARE" }
-    let rangeMode = localStorage.getItem('rangeMode') || RANGE_MODES.CIRCLE
-    const rangeModeAnchor = document.querySelector('#rangeMode')
-    rangeModeAnchor.innerHTML = rangeMode
-
-    rangeModeAnchor.onclick = () => {
-        if (rangeMode === RANGE_MODES.CIRCLE) {
-            rangeMode = RANGE_MODES.SQUARE
-        } else {
-            rangeMode = RANGE_MODES.CIRCLE
-        }
-        localStorage.setItem('rangeMode', rangeMode)
-        rangeModeAnchor.innerHTML = rangeMode
-    }
-
-    const RANGE_DISPLAY = { SELECTED: "SELECTED", ALL: "ALL" }
-    let rangeDisplay = localStorage.getItem('rangeDisplay') || RANGE_DISPLAY.SELECTED
-    const rangeDisplayAnchor = document.querySelector('#rangeDisplay')
-    rangeDisplayAnchor.innerHTML = rangeDisplay
-
-    rangeDisplayAnchor.onclick = () => {
-        if (rangeDisplay === RANGE_DISPLAY.SELECTED) {
-            rangeDisplay = RANGE_DISPLAY.ALL
-        } else {
-            rangeDisplay = RANGE_DISPLAY.SELECTED
-        }
-        localStorage.setItem('rangeDisplay', rangeDisplay)
-        rangeDisplayAnchor.innerHTML = rangeDisplay
-    }
+    const RANGE_DISPLAY = { SELECTED: 'SELECTED', ALL: 'ALL' };
+    const rangeDisplayControl = document.querySelector('#rangeDisplay');
+    let rangeDisplay = localStorage.getItem('rangeDisplay') === RANGE_DISPLAY.ALL ? RANGE_DISPLAY.ALL : RANGE_DISPLAY.SELECTED;
+    rangeDisplayControl.value = rangeDisplay;
+    rangeDisplayControl.addEventListener('change', () => {
+        rangeDisplay = rangeDisplayControl.value;
+        localStorage.setItem('rangeDisplay', rangeDisplay);
+    });
 </script>
 
+<script type="application/json" id="game-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
 <script>
     let game;
     let ALL_PLAYERS = []
@@ -152,6 +139,8 @@
 
         USER_PLAYER = game.players.find(player => player.user_id === game.user_id)
         ALL_PLAYERS = game.players
+        document.querySelector('.participant-count').textContent = ALL_PLAYERS.length === 1
+            ? '1 participant' : ALL_PLAYERS.length + ' participants';
 
         game.players = game.players.filter(p => p.health > 0)
 
@@ -166,7 +155,9 @@
             gameOver = true;
 
             document.querySelector("#winScreen").style.display = 'block'
-            document.querySelector("#winScreen p").innerHTML = game.players.find(player => player.health > 0).name + " has emerged victorious"
+            document.querySelector("#winScreen p").textContent = game.players.length
+                ? game.players[0].name + " has emerged victorious"
+                : "No units remain on the map."
         }
 
         if (firstTime) {
@@ -179,7 +170,7 @@
         }
     }
 
-    initGame(JSON.parse(`<%- JSON.stringify(game) %>`), true);
+    initGame(JSON.parse(document.querySelector('#game-data').textContent), true);
 
     // Fetching
     function refetch(forced = true) {
@@ -189,7 +180,10 @@
         }
         if (forced) showLoading()
         return fetch(`/game/${ game._id }`, { method: "GET" })
-            .then(res => res.json())
+            .then(res => {
+                if (!res.ok || res.redirected) throw new Error('Game update unavailable');
+                return res.json();
+            })
             .then(newGame => {
                 initGame(newGame)
 
@@ -203,6 +197,7 @@
 
                 if (gameOver && guiDriver) guiDriver.components = []
             })
+            .catch(error => console.error(error))
             .finally(() => {
                 reFetching = false;
                 hideLoading()
@@ -220,26 +215,24 @@
 
 
     // Colors
-    const c_gridLabel = 'rgba(255,255,255,0.46)';
-    const c_gridLabelSelected = 'rgb(117,255,234)';
+    const c_gridLabel = '#b2c2be';
+    const c_gridLabelSelected = '#f2d9a1';
 
-    const c_playerRange = 'rgb(117,255,234)'
-    const c_enemyRange = '#ff0000'
+    const c_moveTile = 'rgba(131, 184, 219, 0.24)';
+    const c_attackTile = 'rgba(230, 161, 115, 0.26)';
+    const c_moveBlock = 'rgba(131, 184, 219, 0.42)';
+    const c_moveCancel = 'rgba(242, 217, 161, 0.23)';
+    const c_moveOutOfRange = 'rgba(207, 103, 98, 0.35)';
+    const c_moveLine = '#a3cbe4';
+    const c_atkRange = '#e6a173';
+    const c_giveRange = '#9fc6ae';
 
-    const c_moveBlock = 'rgba(255,255,255,0.3)'
-    const c_moveCancel = 'rgba(255,242,101,0.2)'
-    const c_moveOutOfRange = 'rgba(255,0,0,0.29)'
-    const c_moveLine = '#60d5ff'
-    const c_atkRange = 'rgba(255,0,0,0.88)'
-    const c_giveRange = 'rgba(121,255,113,0.84)'
+    const c_atkTarget = '#e6a173';
+    const c_atkMarkedTarget = '#f0b395';
+    const c_atkConfirming = 'rgba(230, 161, 115, 0.4)';
 
-    const c_atkTarget = '#ffd271'
-    const c_atkMarkedTarget = '#ff0000'
-    const c_atkConfirming = 'rgba(255,0,0,0.33)'
-
-    const c_giveLine = '#73f56b'
-    const c_giveConfirming = 'rgba(115,245,107,0.3)'
-
+    const c_giveLine = '#9fc6ae';
+    const c_giveConfirming = 'rgba(159, 198, 174, 0.36)';
 
     // Set up
     const parentDiv = document.querySelector('#gameContainer')
@@ -255,7 +248,7 @@
 
     function centerTank(tank) {
         scrollTo({
-            top: tank.box.y + GRID_PADDING - screen.height/2,
+            top: tank.box.y + parentDiv.offsetTop + GRID_PADDING - screen.height/2,
             left: tank.box.x + GRID_PADDING - screen.width/2,
             behavior: 'smooth'
         })
@@ -264,6 +257,7 @@
     let tankIndex = 0;
 
     addEventListener('keydown', e => {
+        if (isInterfaceControl(e.target) || !tankDriver.components.length) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 
             if (e.key === "ArrowDown" || e.key === 'ArrowRight') {
@@ -290,9 +284,7 @@
 
     const backgroundDriver = initDriver(parentDiv, Driver.MODE_PASSIVE, gameDim)
     backgroundDriver.canvas_ctx.save()
-    backgroundDriver.canvas_ctx.font = '12px Arial'
-
-    let hoveredBox = { x: GRID_SIZE, y: GRID_SIZE, coords: { x: 0, y: 0 } }
+    backgroundDriver.canvas_ctx.font = 'bold 14px system-ui'
 
     const grid = [];
     for (let i = 0; i < size.width; i++) {
@@ -301,12 +293,14 @@
             const gridBox = new GridBox({
                 x: i,
                 y: j
-            }, GRID_PADDING + i * GRID_SIZE, GRID_PADDING + j * GRID_SIZE, GRID_SIZE, GRID_SIZE, (i + j) % 2 === 0 ? 'rgba(7,129,0,0.4)' : 'rgba(52,52,52,0.11)');
+            }, GRID_PADDING + i * GRID_SIZE, GRID_PADDING + j * GRID_SIZE, GRID_SIZE, GRID_SIZE, (i + j) % 2 === 0 ? '#334645' : '#3a4e4b');
 
             grid[i].push(gridBox)
             backgroundDriver.components.push(gridBox)
         }
     }
+
+    let hoveredBox = grid[0][0];
 
     // Grid labels
     backgroundDriver.components.push(new class extends Driver.PassiveComponent {
@@ -314,16 +308,16 @@
             driver.canvas_ctx.textAlign = 'center'
 
             // Selected position
-            const pos = selectedTank.player.position;
+            const pos = selectedTank?.player.position;
 
             for (let i = 0; i < game.size.height; i++) {
-                driver.canvas_ctx.fillStyle = pos.y === i ? selectedTank.player.color : c_gridLabel
+                driver.canvas_ctx.fillStyle = pos?.y === i ? c_gridLabelSelected : c_gridLabel
                 driver.canvas_ctx.fillText(`${ i + 1 }`,
                     GRID_PADDING - GRID_SIZE + GRID_SIZE / 2,
                     i * GRID_SIZE + GRID_SIZE / 2 + GRID_PADDING)
             }
             for (let i = 0; i < game.size.width; i++) {
-                driver.canvas_ctx.fillStyle = pos.x === i ? selectedTank.player.color : c_gridLabel
+                driver.canvas_ctx.fillStyle = pos?.x === i ? c_gridLabelSelected : c_gridLabel
                 driver.canvas_ctx.fillText(getChar(i),
                     i * GRID_SIZE + GRID_SIZE / 2 + GRID_PADDING,
                     GRID_PADDING - GRID_SIZE + GRID_SIZE / 2)
@@ -334,31 +328,26 @@
     // --------------------------------------------TANKS-------------------------------------------------
 
     const tankDriver = initDriver(parentDiv, Driver.MODE_ACTIVE, gameDim)
-    tankDriver.canvas_ctx.save();
-    tankDriver.canvas_ctx.font = 'bold 15px Uni-Sans'
+    tankDriver.drawUnderlay = drawRangeOverlay;
 
     let selectedTank = null;
 
     let userTank;
 
     function updateTanks(firstTime = false, forced = false) {
-        Tank.count = 0;
-        tankDriver.components = game.players.map(player => new Tank(player))
+        const existing = new Map(tankDriver.components.map(tank => [tank.player._id, tank]));
+        tankDriver.components = game.players.map(player => {
+            const tank = existing.get(player._id);
+            if (!tank) return new Tank(player);
+            tank.player = player;
+            tank.move(player.position);
+            return tank;
+        });
 
-        userTank = tankDriver.components.find(tank => tank.player.user_id === game.user_id) // Init selected tank
-
-        if (firstTime || forced) {
-            if (!isDead) {
-                selectedTank = userTank
-            }
-        }
-
-        if (firstTime && userTank) {
-            centerTank(userTank)
-        }
-
-        if (!selectedTank) selectedTank = tankDriver.components[0]
-        else if (!forced) selectedTank = tankDriver.components.find(t => t.box === selectedTank.box)
+        userTank = tankDriver.components.find(tank => tank.player.user_id === game.user_id);
+        if (userTank && (firstTime || forced)) selectedTank = userTank;
+        if (!tankDriver.components.includes(selectedTank)) selectedTank = userTank || tankDriver.components[0];
+        if (firstTime && userTank) centerTank(userTank);
     }
 
     updateTanks(true);
@@ -379,7 +368,7 @@
     const attackGui = new AttackGui()
     const giveGui = new GiveGui()
 
-    actionGuis = [ moveGui, attackGui, giveGui ]
+    const actionGuis = [ moveGui, attackGui, giveGui ]
 
     if (userTank)
         guiDriver.components.push(...actionGuis)
@@ -389,6 +378,7 @@
 
     guiDriver.components.push(new SelectionSquare())
 
+    let lastLabelPosition = selectedTank?.box;
     backgroundDriver.run();
     tankDriver.run(32);
     guiDriver.run(32)
@@ -399,8 +389,13 @@
     // ---------------------------------------- INFO PANEL ------------------------------------------------------------
     function updateInfo() {
         // Info panel
-        const player = selectedTank.player;
-        const isUser = userTank === selectedTank
+        const player = selectedTank?.player || USER_PLAYER;
+        const labelPosition = selectedTank?.box;
+        if (lastLabelPosition !== labelPosition) {
+            lastLabelPosition = labelPosition;
+            backgroundDriver.redraw();
+        }
+        const isUser = player === USER_PLAYER
 
         if (isUser) {
             document.querySelector('#colorBoxDiv').style.display = 'inline-block'
@@ -408,21 +403,16 @@
             document.querySelector('#colorBoxDiv').style.display = 'none'
         }
 
-        document.querySelector('#name').innerHTML = shortenName(player.name)
-        document.querySelector('#id').innerHTML = ` &lt${ getChar(player.position.x) }${ player.position.y + 1 }&gt ${ player._id }`
-        if (isUser) {
-            document.querySelector('#actions').innerHTML = "Energy: " + player.actions + (deltaActions > 0 ? ` → ${ player.actions - deltaActions }` : '')
-        } else {
-            document.querySelector('#actions').innerHTML = "Energy: ?"
-        }
-        if (player.actions === 0) {
-            document.querySelector('#actions').style.color = 'red'
-        } else {
-            document.querySelector('#actions').style.color = 'white'
-        }
-
-        document.querySelector('#health').innerHTML = "Health: " + player.health
-        document.querySelector('#range').innerHTML = "Range: " + player.range
+        document.querySelector('#name').textContent = shortenName(player.name);
+        document.querySelector('#id').textContent = player.position
+            ? getChar(player.position.x) + (player.position.y + 1) : '';
+        const actions = document.querySelector('#actions');
+        actions.textContent = isUser
+            ? player.actions + (deltaActions > 0 ? ' → ' + (player.actions - deltaActions) : '')
+            : '—';
+        actions.classList.toggle('empty-stat', isUser && player.actions === 0);
+        document.querySelector('#health').textContent = player.health;
+        document.querySelector('#range').textContent = player.range;
     }
 
     const colorPickerInput = document.querySelector("#colorBox")
@@ -635,8 +625,13 @@
     // ---------------------------------------- STATS PANEL ------------------------------------------------------------
 
     const statsPanel = document.querySelector('#statsPanel')
+    function sizeGameHeader() {
+        document.body.style.setProperty('--stats-height', statsPanel.offsetHeight + 'px');
+    }
+    new ResizeObserver(sizeGameHeader).observe(statsPanel);
+    sizeGameHeader();
 
-    statsPanel.querySelector('#gameName').innerHTML = game.name;
+    statsPanel.querySelector('#gameName').textContent = game.name;
     if (!gameOver) {
         statsPanel.querySelector('#gameTime').innerHTML = dateTimeDiff(new Date(), new Date(game.startedAt))
         setInterval(() => {

@@ -1,8 +1,8 @@
 
 class GridBox extends Driver.PassiveComponent {
-    constructor(coords, x, y, width, height, color) {
+    constructor(coords, x, y, width, height, fillColor) {
         super();
-        this.borderColor = color;
+        this.fillColor = fillColor;
 
         this.coords = coords;
         this.x = x;
@@ -27,7 +27,9 @@ class GridBox extends Driver.PassiveComponent {
     redraw = driver => {
         const ctx = driver.canvas_ctx;
         ctx.lineWidth = 1;
-        ctx.strokeStyle = this.borderColor
-        ctx.strokeRect(this.x, this.y, this.width, this.height)
+        ctx.fillStyle = this.fillColor;
+        ctx.fillRect(this.x, this.y, this.width, this.height);
+        ctx.strokeStyle = '#667977';
+        ctx.strokeRect(this.x + 0.5, this.y + 0.5, this.width, this.height);
     }
 }

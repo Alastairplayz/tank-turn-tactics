@@ -1,6 +1,6 @@
 class GiveGui extends TargetGui {
     constructor() {
-        super(ACTION_STATES.GV, c_giveLine, () => true, game.giveRangeOffset);
+        super(ACTION_STATES.GV, c_giveLine, () => true, player => transferRange(player.range, game.giveRangeOffset));
     }
 
 
@@ -75,7 +75,7 @@ class GiveGui extends TargetGui {
         }
     }
 
-    markTargets(ctx, box, color = 'white') {
+    markTargets(ctx, box, color = c_giveRange) {
         if (this.confirming) {
             ctx.fillStyle = c_giveConfirming
             ctx.fillRect(box.x, box.y, box.width, box.height)
