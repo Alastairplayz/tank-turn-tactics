@@ -4,19 +4,13 @@ const { assignLocation } = require("../libs/game_utils.js");
 const mongoose = require("mongoose");
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require("../libs/invitations.js");
 
+const Bop = require('./BopController');
+const { VERSION, transition } = require('../libs/bop/store');
+const { GameError } = require('../libs/bop/map');
+const { playerName, participant } = require('../libs/bop/lifecycle');
+const { legacyGame, listing } = require('../libs/game_dto');
+
 // Base controllers
-
-function sanitizePlayers(players, userId, hiddenFields = ['actions']) {
-    players.forEach(p => {
-        if (!p.user_id.equals(userId)) {
-            hiddenFields.forEach(field => {
-                delete p[field]
-            })
-        }
-    })
-
-    return players
-}
 
 // Request controllers
 
@@ -27,14 +21,15 @@ function sanitizePlayers(players, userId, hiddenFields = ['actions']) {
  * @return {Promise<Document<any, any, unknown>>}
  */
 module.exports.createGameRequest = async (req, res) => {
-    const gameCfg = { ...req.body };
+    const { name, actionsPerInterval, turnTime, allowAlwaysJoin, doActionQueue } = req.body;
+    const gameCfg = { name, actionsPerInterval, turnTime, allowAlwaysJoin, doActionQueue };
 
     // Append user id
     gameCfg.creator_id = req.user.id
 
     // Reformat and append size
     // todo: Custom sizes will require different setup
-    gameCfg.size = { width: gameCfg.size, height: gameCfg.size }
+    gameCfg.size = { width: req.body.size, height: req.body.size }
 
     let gameId;
 
@@ -91,12 +86,23 @@ module.exports.joinGameRequest = async function (req, res) {
         if (!game) return res.redirect(invitationUrl('/join', reference, 'nonexistent'));
 
         const playUrl = '/play?game=' + game._id;
+        if (game.ruleset === VERSION) {
+            try {
+                await Bop.joinBop(game, req);
+                return res.redirect(playUrl);
+            } catch (error) {
+                if (!(error instanceof GameError)) throw error;
+                const code = error.status === 403 ? 'observer' : error.status === 409
+                    ? (error.message.includes('started') ? 'gameStarted' : 'unavailable') : 'name';
+                return res.redirect(invitationUrl('/join', reference, code));
+            }
+        }
         const players = await Player.find({ game_id: game._id });
         if (players.some(player => player.user_id.equals(req.user.id))) {
             return res.redirect(playUrl);
         }
 
-        const playerData = createPlayerObject(displayName, game, req.user);
+        const playerData = createPlayerObject(playerName(displayName, req.user.email), game, req.user);
         if (game.hasStarted) {
             if (!game.allowAlwaysJoin || players.filter(player => player.health > 0).length <= 1) {
                 return res.redirect(invitationUrl('/join', reference, 'gameStarted'));
@@ -131,34 +137,22 @@ module.exports.joinGameRequest = async function (req, res) {
 async function getGame(gameId, userId) {
     const game = await Game.findById(gameId).lean();
     if (!game) return null;
-    game.players = await Player.find({ game_id: game._id }).lean();
-    sanitizePlayers(game.players, userId)
-    game.user_id = userId;
-
-    return game;
-}
-
-module.exports.getGame = getGame
-
-/**
- * Takes a gameId as a GET param and sends a game object with a list of player ids attached.
- * @param req GET
- * @param {number} req.params.gameId Game ID
- * @param res
- */
-module.exports.getGameRequest = async function (req, res) {
-    const gameId = req.params.gameId
-
-    try {
-        const game = await getGame(gameId, req.user.id)
-
-        if (!game) return res.sendStatus(404);
-        res.json(game)
-    } catch (e) {
-        res.status(500).send(e)
+    const user = String(userId);
+    if (game.ruleset === VERSION) {
+        if (!participant(game.bop, user)) return null;
+        return Bop.read(game, user);
     }
+    const players = await Player.find({ game_id: game._id }).lean();
+    if (!players.some(player => String(player.user_id) === user)) return null;
+    return legacyGame(game, players, user);
 }
 
+module.exports.getGame = getGame;
+
+module.exports.getGameRequest = async (req, res) => {
+    const game = await getGame(Bop.gameId(req), req.user.id);
+    return game ? res.json(game) : res.sendStatus(404);
+};
 
 /**
  * Initializes all added player into random positions
@@ -191,92 +185,34 @@ module.exports.startGameRequest = async function (req, res) {
     res.redirect("/play?game=" + gameId)
 }
 
-module.exports.getPlayerRequest = async function (req, res) {
-    const gameId = req.params.gameId
+module.exports.getPlayerRequest = async (req, res) => {
+    const game = await getGame(Bop.gameId(req), req.user.id);
+    if (!game) return res.sendStatus(404);
+    return res.json(game.players.find(player => String(player.user_id) === String(req.user.id)));
+};
 
-    const player = await Player.find({ user_id: req.user.id, game_id: gameId })
-
-    if (player[0])
-        res.json(player[0])
-    else
-        res.status(500).send()
-}
-
-module.exports.getPlayers = async function (req, res) {
-    const gameId = req.params.gameId
-
-    const players = await Player.find({ game_id: gameId }).lean()
-
-    res.send(players)
-}
-
-// GET routes
+module.exports.getPlayers = async (req, res) => {
+    const game = await getGame(Bop.gameId(req), req.user.id);
+    return game ? res.json(game.players) : res.sendStatus(404);
+};
 
 async function getUserGames(userId) {
-    const userPlayerList = await Player.find({ user_id: mongoose.Types.ObjectId(userId) })
-
-    const gameList = await Promise.all(
-        userPlayerList.map(player => Game.findById(player.game_id).lean())
-    )
-
-    for (let i = gameList.length - 1; i >= 0; i--) {
-        const game = gameList[i];
-
-        // Check for missing game objects
-        if (!game) {
-            const players = await Player.find({})
-
-            const deletedGameIds = new Set()
-
-            for (const player of players) {
-                const game = await Game.findById(player.game_id)
-
-                if (!game) {
-                    deletedGameIds.add(player.game_id)
-                }
-            }
-
-            await Player.deleteMany({
-                'game_id': { $in: Array.from(deletedGameIds)}
-            })
-
-            gameList.splice(i, 1)
-        }
-    }
-
-    return await joinGamesWithPlayer(gameList, userId)
+    const user = String(userId);
+    const legacyPlayers = await Player.find({ user_id: userId }).select('game_id').lean();
+    const games = await Game.find({ $or: [
+        { _id: { $in: legacyPlayers.map(player => player.game_id) }, ruleset: { $ne: VERSION } },
+        { ruleset: VERSION, 'bop.players.user': user }
+    ] }).select('name startedAt hasStarted ruleset bop.status bop.players').lean();
+    return Promise.all(games.map(async game => {
+        // Lists only need the participant count and alive flag.
+        const players = game.ruleset === VERSION ? game.bop.players.map(player => ({ alive: player.hp > 0 }))
+            : (await Player.find({ game_id: game._id }).select('health').lean()).map(player => ({ alive: player.health > 0 }));
+        return listing(game, players);
+    }));
 }
 
-module.exports.getUserGames = getUserGames
-
-/**
- * Get all games belonging to the current user
- * @param req
- * @param res
- */
-module.exports.getUserGamesRequest = async function (req, res) {
-    res.json(await getUserGames(req.user.id));
-}
-
-/**
- * Appends all a games player to the game as 'players'
- * @param gameObjects
- * @param userId
- * @return {Promise<Game[]>}
- */
-async function joinGamesWithPlayer(gameObjects, userId) {
-    return await Promise.all(gameObjects.map(
-        async game => {
-
-            game.players = [];
-            game.players = sanitizePlayers(await Player.find({ game_id: mongoose.Types.ObjectId(game._id) }).lean(), userId );
-
-            return game;
-
-        }
-    ))
-}
-
+module.exports.getUserGames = getUserGames;
+module.exports.getUserGamesRequest = async (req, res) => res.json(await getUserGames(req.user.id));
 
 async function deleteGame(gameId) {
     try {
@@ -290,39 +226,49 @@ async function deleteGame(gameId) {
 }
 
 module.exports.deleteGame = deleteGame;
+module.exports.deleteGameRequest = async (req, res) => {
+    const result = await deleteGame(req.params.gameId);
+    res.sendStatus(result.status === 200 ? 204 : 500);
+};
 
-// Admin
-module.exports.deleteGameRequest = async function (req, res) {
-    const gameId = req.params.gameId;
+// The admin list exposes metadata only. Private state is on the observer route.
+module.exports.getAllGamesRequest = async (req, res) => {
+    const games = await Game.find().select('name ruleset hasStarted startedAt inviteCode creator_id bop.status bop.players.user bop.observers').lean();
+    const user = String(req.user.id);
+    const matches = OBJECT_ID_PATTERN.test(user) ? await Player.find({ user_id: user }).select('game_id').lean() : [];
+    const legacyMemberships = new Set(matches.map(player => String(player.game_id)));
+    res.json(games.map(game => ({
+        ...listing(game, []), inviteCode: game.inviteCode,
+        observing: Boolean(game.bop?.observers?.includes(user)),
+        participating: game.ruleset === VERSION ? game.bop.players.some(player => player.user === user)
+            : legacyMemberships.has(String(game._id))
+    })));
+};
 
-    const results = await deleteGame(gameId)
-
-    return res.status(results.status).send(results.message)
-}
-
-module.exports.getAllGamesRequest = async function (req, res) {
-    const gameList = await Game.find().lean()
-
-    res.json(await joinGamesWithPlayer(gameList))
-}
-
-module.exports.renamePlayerRequest = async function (req, res) {
-    try {
-        const name = req.params.name
-
-        const player = await Player.findOne({ game_id: req.params.gameId, user_id: req.user.id });
-
+module.exports.renamePlayerRequest = async (req, res) => {
+    const id = Bop.gameId(req);
+    const name = playerName(req.params.name);
+    const game = await Game.findById(id).select('ruleset').lean();
+    if (!game) return res.sendStatus(404);
+    if (game.ruleset === VERSION) {
+        const user = String(req.user.id);
+        await transition(id, { actor: user, action: 'rename',
+            authorize: state => {
+                if (!participant(state, user)) throw new GameError('Game unavailable.', 404);
+                if (state.status !== 'lobby') throw new GameError('The game has already started.', 409);
+            },
+            apply: state => {
+                const self = participant(state, user);
+                const old = self.name;
+                self.name = name;
+                return { details: { old, new: name } };
+            }
+        });
+    } else {
+        const player = await Player.findOne({ game_id: id, user_id: req.user.id });
+        if (!player) return res.sendStatus(404);
         player.name = name;
-
-        await player.save()
-
-        res.sendStatus(200)
-    } catch (e) {
-        console.log(e)
-        res.status(500).send(e)
+        await player.save();
     }
-}
-
-module.exports.editGameRequest = async function (req, res) {
-
-}
+    res.sendStatus(204);
+};

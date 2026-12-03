@@ -1,0 +1,164 @@
+const http = require('http');
+const express = require('express');
+const session = require('express-session');
+const passport = require('passport');
+const mongoose = require('mongoose');
+const DBHandler = require('./db_handler');
+const Game = require('../models/GameModel');
+const Player = require('../models/PlayerModel');
+const { createUser } = require('../controllers/AuthController');
+const { newState, join, start } = require('../libs/bop/lifecycle');
+const { VERSION } = require('../libs/bop/store');
+
+DBHandler.setup();
+
+let server;
+
+beforeAll(async () => {
+    const app = express();
+    app.set('view engine', 'ejs');
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: false }));
+    app.use(session({ secret: 'isolated-jest', resave: false, saveUninitialized: false }));
+    require('../config/passport');
+    app.use(passport.initialize(), passport.session(), require('../middlewares/csrf'));
+    require('../routes')(app);
+    app.use((error, req, res, next) => res.sendStatus(500));
+    server = await new Promise(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+});
+
+afterAll(async () => {
+    await new Promise(resolve => server.close(resolve));
+});
+
+function client() {
+    const cookies = new Map();
+    let token;
+    return async (path, method = 'GET', data, useToken = true) => {
+        const body = data === undefined ? '' : JSON.stringify(data);
+        const headers = { Cookie: [...cookies].map(([name, value]) => name + '=' + value).join('; ') };
+        if (body) {
+            headers['Content-Type'] = 'application/json';
+            headers['Content-Length'] = Buffer.byteLength(body);
+        }
+        if (useToken && token) headers['X-CSRF-Token'] = token;
+        return new Promise((resolve, reject) => {
+            const request = http.request({ hostname: '127.0.0.1', port: server.address().port, path, method, headers }, response => {
+                for (const cookie of response.headers['set-cookie'] || []) {
+                    const value = cookie.split(';')[0];
+                    const equal = value.indexOf('=');
+                    cookies.set(value.slice(0, equal), value.slice(equal + 1));
+                }
+                let text = '';
+                response.setEncoding('utf8');
+                response.on('data', chunk => { text += chunk; });
+                response.on('end', () => {
+                    const meta = text.match(/<meta name="csrf-token" content="([a-f0-9]{64})">/);
+                    if (meta) token = meta[1];
+                    resolve({ status: response.statusCode, location: response.headers.location, text, json: () => JSON.parse(text) });
+                });
+            });
+            request.on('error', reject);
+            request.end(body);
+        });
+    };
+}
+
+async function signIn(browser, email, invitation) {
+    expect((await browser('/login' + (invitation ? '?game=' + invitation : ''))).status).toBe(200);
+    const login = await browser('/auth/login', 'POST', { email, password: 'integration-test-password', game: invitation });
+    expect(login).toMatchObject({ status: 302, location: invitation ? '/join?game=' + invitation : '/' });
+    expect((await browser(login.location)).status).toBe(200);
+}
+
+test('ordinary game, lobby, history and legacy routes enforce permissions and redact private state', async () => {
+    const [alice, bob, admin, other] = await Promise.all([
+        createUser('alice@example.test', 'integration-test-password'),
+        createUser('bob@example.test', 'integration-test-password'),
+        createUser('observer@example.test', 'integration-test-password', true),
+        createUser('other@example.test', 'integration-test-password')
+    ]);
+    const a = client();
+    const b = client();
+    const observer = client();
+    const outsider = client();
+    const anonymous = client();
+    await Promise.all([signIn(a, alice.email), signIn(observer, admin.email), signIn(outsider, other.email)]);
+
+    const created = await a('/game', 'POST', { name: 'Privacy fixture', displayName: 'Alice',
+        creator_id: other.id, observer: false, password: 'MUST_NOT_LEAK', ruleset: 'legacy', hasStarted: true });
+    expect(created.status).toBe(302);
+    const id = created.location.split('=').at(-1);
+    const endpoint = '/game/' + id;
+    const adminUrl = '/admin/games/' + id;
+    let game = await Game.findById(id).lean();
+    expect(game).toMatchObject({ ruleset: VERSION, hasStarted: false });
+    expect(String(game.creator_id)).toBe(alice.id);
+    expect(game.password).toBeUndefined();
+    expect((await b('/join?game=' + game.inviteCode)).location).toBe('/login?game=' + game.inviteCode);
+    await signIn(b, bob.email, game.inviteCode);
+    expect((await b('/game/player', 'POST', { gameId: game.inviteCode.toLowerCase(), displayName: 'Bob' })).location).toBe(created.location);
+    expect((await outsider(endpoint)).status).toBe(404);
+    expect((await anonymous(endpoint)).status).toBe(401);
+    expect((await b(endpoint + '/start', 'PATCH')).status).toBe(403);
+    expect((await a(endpoint + '/start', 'PATCH', {}, false)).status).toBe(403);
+    expect((await observer(adminUrl)).status).toBe(403);
+    expect((await observer(adminUrl + '/observe', 'POST')).status).toBe(302);
+    expect((await observer(endpoint)).status).toBe(404);
+    expect((await a(adminUrl + '/history')).status).toBe(403);
+    expect((await a(endpoint + '/start', 'PATCH')).status).toBe(204);
+    expect((await a(endpoint + '/start', 'PATCH')).status).toBe(409);
+
+    game = await Game.findById(id).lean();
+    const alicePlayer = game.bop.players.find(player => player.user === alice.id);
+    const bobPlayer = game.bop.players.find(player => player.user === bob.id);
+    const enemyPrivateFields = ['user', 'user_id', 'hp', 'ap', 'wood', 'metal', 'range', 'effectiveRange', 'sight', 'vote'];
+    const privateState = {
+        'bop.players.0.position': { x: 0, y: 0 }, 'bop.players.1.position': { x: 1, y: 0 },
+        'bop.players.0.ap': 7, 'bop.players.1.ap': 1337, 'bop.players.1.metal': 4937,
+        'bop.forts': [{ x: 16, y: 16, durability: 1 }]
+    };
+    await Game.updateOne({ _id: id }, { $set: privateState });
+    const ownGame = await a(endpoint);
+    const enemy = ownGame.json().players.find(player => player._id === bobPlayer.id);
+    enemyPrivateFields.forEach(field => expect(enemy).not.toHaveProperty(field));
+    expect(ownGame.json().forts).toEqual([]);
+    expect((await a(endpoint + '/players')).json().find(player => player._id === bobPlayer.id)).toEqual(enemy);
+    expect((await a(endpoint + '/player')).json()).toMatchObject({ _id: alicePlayer.id, ap: 7 });
+    expect((await a('/play?game=' + id)).text).not.toContain('4937');
+    expect((await observer(adminUrl)).text).toContain('4937');
+
+    const separate = newState({ creator: other.id, name: 'Other', map: undefined });
+    join(separate, String(mongoose.Types.ObjectId()), 'Filler');
+    start(separate, Date.now());
+    const foreign = await Game.createWithInviteCode({ name: 'Other game', creator_id: other.id, ruleset: VERSION,
+        hasStarted: true, size: { width: 17, height: 17 }, bop: separate });
+    expect((await a('/game/' + foreign.id + '/action', 'POST', { action: 'heal' })).status).toBe(404);
+    expect((await a(endpoint + '/action', 'POST', { action: 'attack', target: separate.players[0].id, amount: 1 })).status).toBe(400);
+    expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: -1 })).status).toBe(400);
+    expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: 2 })).status).toBe(200);
+    const log = (await a(endpoint)).json().publicLog;
+    expect(log).toEqual([expect.objectContaining({ action: 'transfer', target: bobPlayer.id })]);
+    expect(log[0]).not.toHaveProperty('amount');
+    expect((await observer(adminUrl + '/history')).json().filter(event => event.action === 'transfer')).toHaveLength(1);
+
+    const adminParticipantGame = await observer('/game', 'POST', { name: 'Participating administrator', displayName: 'Observer account' });
+    const participantId = adminParticipantGame.location.split('=').at(-1);
+    expect((await observer('/admin/games/' + participantId + '/observe', 'POST')).status).toBe(403);
+    expect((await observer('/admin/games/' + participantId + '/history')).status).toBe(403);
+    expect((await observer('/admin/games/' + participantId + '/control', 'POST', { action: 'pause', reason: 'Attempt' })).status).toBe(403);
+    expect((await observer('/game/' + participantId, 'DELETE', { confirm: true, reason: 'Attempt' })).status).toBe(403);
+
+    const legacy = await Game.create({ name: 'Legacy', creator_id: alice.id, size: { width: 10, height: 10 }, password: 'private-legacy-password' });
+    await Player.create([
+        { name: 'Legacy Alice', user_id: alice.id, game_id: legacy.id },
+        { name: 'Legacy Bob', user_id: bob.id, game_id: legacy.id, health: 12, range: 9, actions: 9 }
+    ]);
+    const legacyView = await a('/game/' + legacy.id);
+    expect(legacyView.json().players.find(player => player.name === 'Legacy Bob')).toEqual(expect.objectContaining({ alive: true }));
+    expect(legacyView.json().players.find(player => player.name === 'Legacy Bob')).not.toHaveProperty('health');
+    expect(legacyView.text).not.toContain('private-legacy-password');
+    expect((await outsider('/game/' + legacy.id + '/players')).status).toBe(404);
+});

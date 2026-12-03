@@ -8,12 +8,15 @@
         <h2>Join a game</h2>
 
         <form action="/game/player" method="POST">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <%
                 const errors = new Map([
                     ['invalid', 'Enter a six-character game code using letters and numbers.'],
                     ['nonexistent', 'No game was found for this invitation. Check the code and try again.'],
                     ['gameStarted', 'This game has already started and is closed to new participants.'],
                     ['unavailable', 'There are no open tiles for new participants in this game.'],
+                    ['observer', 'An observer cannot join this game as a participant.'],
+                    ['name', 'Enter a display name of up to 80 characters.'],
                     ['server', 'The game could not be joined. Please try again.']
                 ]);
                 const message = errors.get(error);

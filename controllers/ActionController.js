@@ -205,17 +205,17 @@ async function moveReq(req, res) {
     if (!req.game.doActionQueue) {
         const result = await move(req.game, req.player, req.body);
 
-        await logAction(req.game, req.player._id, 'move', req.body, 'actionLog')
+        if (result.status === 200) await logAction(req.game, req.player._id, 'move', req.body, 'actionLog')
 
         if (result.status !== 200) console.log(result.message)
-        res.status(result.status).send(result.message)
+        res.status(result.status).send(typeof result.message === 'string' ? result.message : 'Action failed.')
     } else {
         const success = await logAction(req.game, req.player._id, 'move', req.body, 'actions')
 
         if (success) {
             res.status(200).send('ok')
         } else {
-            res.status(500).send
+            res.status(500).send()
         }
     }
 }
@@ -224,9 +224,9 @@ async function attackReq(req, res) {
     if (!req.game.doActionQueue) {
         const result = await attack(req.game, req.player, { target_id: req.params.targetId, count: req.params.count })
 
-        await logAction(req.game, req.player._id, 'attack', { target_id: req.params.targetId, killed: result.killed, count: req.params.count }, 'actionLog')
+        if (result.status === 200) await logAction(req.game, req.player._id, 'attack', { target_id: req.params.targetId, killed: result.killed }, 'actionLog')
 
-        res.status(result.status).send(result.message)
+        res.status(result.status).send(typeof result.message === 'string' ? result.message : 'Action failed.')
     } else {
         const success = await logAction(req.game, req.player._id, 'attack', { target_id: req.params.targetId, count: req.params.count }, 'actions')
 
@@ -243,12 +243,12 @@ async function upgradeReq(req, res) {
     if (!req.game.doActionQueue) {
         const result = await upgrade(req.game, req.player, { upgrade: req.params.upgrade, count: req.params.count });
 
-        await logAction(req.game, req.player._id, 'upgrade', {
+        if (result.status === 200) await logAction(req.game, req.player._id, 'upgrade', {
             upgrade: req.params.upgrade,
             count: req.params.count
         }, 'actionLog')
 
-        res.status(result.status).send(result.message)
+        res.status(result.status).send(typeof result.message === 'string' ? result.message : 'Action failed.')
     } else {
         const success = await logAction(req.game, req.player._id, 'upgrade', {
             upgrade: req.params.upgrade,
@@ -267,9 +267,9 @@ async function giveReq(req, res) {
     if (!req.game.doActionQueue) {
         const result = await give(req.game, req.player, { target_id: req.params.targetId, count: req.params.count });
 
-        await logAction(req.game, req.player._id, 'give' , { target_id: req.params.targetId, count: req.params.count }, 'actionLog')
+        if (result.status === 200) await logAction(req.game, req.player._id, 'give', { target_id: req.params.targetId, count: req.params.count }, 'actionLog')
 
-        res.status(result.status).send(result.message)
+        res.status(result.status).send(typeof result.message === 'string' ? result.message : 'Action failed.')
     } else {
         const success = await logAction(req.game, req.player._id, 'give', { target_id: req.params.targetId }, 'actions')
 
@@ -320,7 +320,7 @@ async function voteReq(req, res) {
 
     } catch (e) {
         console.log(e)
-        return res.status(501).send(e)
+        return res.status(501).send('Action failed.')
     }
 
     player[voteType] = votedPlayer._id;
@@ -330,7 +330,7 @@ async function voteReq(req, res) {
         res.status(200).send()
     } catch (e) {
         console.log(e)
-        res.status(501).send(e)
+        res.status(501).send('Action failed.')
     }
 }
 
@@ -348,7 +348,7 @@ async function patchColorReq(req, res) {
         await player.save();
         res.status(200).send()
     } catch (e) {
-        res.status(501).send(e)
+        res.status(501).send('Action failed.')
     }
 }
 

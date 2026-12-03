@@ -34,13 +34,15 @@ function generateGamesTable(tableQuery, gameObjects) {
     const tableRows = games.map(game => {
         const gameLink = document.createElement("a");
         gameLink.href = "/play?game=" + game._id
-        gameLink.innerHTML = game.name;
+        gameLink.textContent = game.name;
 
         let message = 'Day ' + dateDiffInDays(new Date(), new Date(game.startedAt));
 
-        if (!game.hasStarted) {
+        if (game.status === 'paused') {
+            message = 'Paused';
+        } else if (!game.hasStarted) {
             message = 'Lobby'
-        } else if (game.players.filter(p => p.health > 0).length <= 1) {
+        } else if (game.players.filter(p => p.alive).length <= 1) {
             message = 'Finished'
         }
 
@@ -54,51 +56,6 @@ function generateGamesTable(tableQuery, gameObjects) {
     createTable(table, tableHeaders, tableRows)
 
 }
-
-function generateAdminTable(tableQuery) {
-    // Generate games table
-    fetch('/game/all', { method: 'GET' })
-        .then(res => res.json())
-        .then(games => {
-            let table = document.querySelector(tableQuery);
-
-            const tableHeaders = [ 'Game', 'Players', 'State', 'Creator ID', 'Created', 'Updated', 'Remove' ]
-
-            const tableRows = games.map(game => {
-                const gameLink = document.createElement("button");
-                gameLink.onclick = () => {
-                    console.log(game)
-                }
-                gameLink.innerHTML = game.name;
-
-                const row = [
-                    gameLink,
-                    game.players ? game.players.length : "?",
-                    game.hasStarted ? 'Day ' + dateDiffInDays(new Date(), new Date(game.startedAt)) : 'Lobby',
-                    game.creator_id,
-                    formatDate(new Date(game.createdAt)),
-                    formatDate(new Date(game.updatedAt)),
-                ]
-
-                const deleteButton = document.createElement("button")
-                deleteButton.innerHTML = "Delete"
-
-                deleteButton.onclick = function (e) {
-                    fetch('/game/' + game._id, { method: 'DELETE' }).then(res => {
-                        console.log(res)
-                        location.reload()
-                    }).catch(err => console.log(err))
-                }
-
-                row.push(deleteButton)
-
-                return row;
-            });
-
-            createTable(table, tableHeaders, tableRows)
-        })
-}
-
 
 function createTable(container, headers, rows) {
     const table = document.createElement("table")
@@ -122,7 +79,7 @@ function createTable(container, headers, rows) {
             if (rows[i][j] instanceof HTMLElement) {
                 tableElement.appendChild(rows[i][j])
             } else {
-                tableElement.innerHTML = rows[i][j]
+                tableElement.textContent = rows[i][j]
             }
 
             tableRow.appendChild(tableElement)

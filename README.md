@@ -1,7 +1,7 @@
 # Balance of Power
 
 ## Workflow
-The `master` branch is only for deployment. All pull requests that directly affects the internal code should be merged into the `develop`. It is also recommended to fork the `develop` rather than `master` for the latest code.
+The `master` branch is used for deployment. Open changes from a feature branch for review before merging.
 
 ## Setup
 1. Copy the `sample.env` file and rename it to `.env` to set up environment variables.
@@ -53,31 +53,31 @@ root
 | ADMIN_EMAIL | Admin email |
 | ADMIN_PASSWORD | Admin password |
 
-## Game Design
+## Game rules
 
-### Design Philosophy
+New lobbies use the BOP ruleset and the 17 × 17 Riverlands C template. The map includes eight wood sites, eight metal sites, and a two-tile bridge crossing. Create Game also accepts a rectangular map as JSON with `width`, `height`, `terrainRows` and optional `resourceSites`. Dimensions may be 2 through 64. The spawn pool determines lobby capacity. Start requires two participants and chooses unique plains or forest tiles outside factory sites.
 
- - All mechanics should build either trust or distrust.
- - Dead players should continue to have a role in the game.
+| Rule | Default |
+| --- | --- |
+| HP and AP | 3 starting and maximum HP. 1 starting AP and 1 AP per round, with no game-balance reserve limit. |
+| Round interval | 24 hours. Test mode interprets the configured interval in minutes. |
+| Movement | Orthogonal. Plains, forest and bridge cost 1 AP per entry. Mountain and river cost 2 AP. |
+| Combat | 1 AP per damage. Attack range starts at 2 and can be upgraded to 3 for 2 AP. Standing on a mountain adds 1 temporary range. |
+| Transfers | Euclidean radius 2, regardless of attack range. AP, wood or metal transfer has no extra fee. |
+| Industry | Start with zero wood and metal. An owned operational factory produces 1 material per round and stores up to 2. Collection is free within one tile. |
+| Fortifications | Build on land for 5 wood, absorb 1 damage, demolish from the occupied tile for 1 AP. |
+| Bridges | Build during river entry for 2 wood and 1 AP. Demolish an unoccupied adjacent bridge or your own tile for 1 AP. |
+| Factory work | Demolish on site for 2 AP. Rebuild for 3 wood and 1 metal. |
+| Healing | 2 metal and 1 AP for 1 HP, up to the HP cap. |
+| Elimination | The unit leaves a wood and metal cache. Its AP is removed. The last survivor wins and production stops. |
+| Jury | An admin observer can record a manual AP award. |
 
-### Features
+Admins can create a lobby as an observer or enter another BOP lobby through the admin games list. Observing and participating are mutually exclusive within a game. Rate changes are scheduled for the next boundary. Editable prices take effect when saved. Observer corrections require a reason and confirmation. Moving a unit through an administrative correction does not capture a factory because it does not execute a movement action.
 
-#### The Default Game
+Existing games continue using their persisted legacy rules. The invitation code and MongoDB ID remain valid. Player views redact enemy reserves, HP, live range and votes for both rulesets.
 
- - The game is played asynchronously on a grid.
- - Each player controls a tank which start with 3 health points. If the health of the tank reaches zero, they lose.
- - They each gain action points at regular intervals.
- - Action points can be spent in 3 ways:
-    - Attack another player within the range of the tank
-    - Move one square
-    - Upgrade the range of the tank by one square
- - Dead players vote each day on which alive player to award an action point to.
+## Persistence and tests
 
-#### Extra Features
+BOP maps, participants, deadlines and revisions are stored on each game document. Action, round and observer changes use a MongoDB conditional update on the revision. Each state change and its audit entry commit together, including on a standalone test instance. There is no migration or replica-set transaction requirement. The private audit keeps the newest 200 entries up to 1 MiB per game. Use the observer dashboard to export JSON or CSV.
 
-- [ ] **Action Queue**: Actions are performed all at once at the end of the day.
-- [ ] **Fog of war**: Sight is included as a stat alongside range. Player can only see up to their sight stat, even if their range is greater.
-- [ ] **Spying**: In action queue mode, actions are not known until they are executed at the end of the day. However, actions will be broadcasted to 
-   anyone online at the moment. This would add the possibility of 'spying' on other players.
-- [x] **Loot**: Players are awarded all of the action points of those they kill.
-- [ ] **Bounty**: Each day, players are assigned the name of another random player. If they kill said player, they will receive all of that player's action points.
+Run `npm ci` and `npm test`. The Jest suite uses disposable MongoDB. For a local application smoke test, point `DB_URI` at a separate test database, set `INTERVAL_MODE=minute`, and set the lobby's round interval to 1 in the observer dashboard before starting it.

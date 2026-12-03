@@ -1,3 +1,4 @@
+const { VERSION, reconcileDueGames } = require('../libs/bop/store');
 const schedule = require('node-schedule');
 const Game = require('../models/GameModel.js')
 const Player = require('../models/PlayerModel.js')
@@ -15,7 +16,7 @@ if (process.env.INTERVAL_MODE) {
 
 schedule.scheduleJob(cronString, async function() {
     // Get all started games
-    const allGames = await Game.find({ hasStarted: true });
+    const allGames = await Game.find({ hasStarted: true, ruleset: { $ne: VERSION } });
 
     // Distribute actions
     console.log("[app] Actions distributed! - " + new Date());
@@ -32,6 +33,13 @@ schedule.scheduleJob(cronString, async function() {
         }
     }
 });
+
+function reconcile() {
+    return reconcileDueGames().catch(error => console.error('[round] Reconciliation unavailable', error.message));
+}
+
+schedule.scheduleJob('*/15 * * * * *', reconcile);
+module.exports = reconcile;
 
 async function performActions(game) {
     const players = await Player.find({ game_id: game._id });

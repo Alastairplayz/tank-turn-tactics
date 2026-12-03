@@ -13,10 +13,11 @@ const app = express();
 
 // App configs
 app.set('view engine', 'ejs')
+if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 
 // Post encoding
-app.use(express.urlencoded({ extended: true }))
-app.use(express.json())
+app.use(express.urlencoded({ extended: true, limit: '512kb' }))
+app.use(express.json({ limit: '512kb' }))
 
 // Serve static resources
 app.use(express.static(path.join(__dirname, 'public')))
@@ -29,15 +30,13 @@ const { dbUri, dbOptions } = require('./config/database.js')(app)
 app.use(session({
     secret: process.env.SESSION_SECRET,
     resave: false,
-    saveUninitialized: true,
+    saveUninitialized: false,
     store: new MongoDBStore({
         uri: dbUri,
         collection: 'sessions',
         options: dbOptions
     }),
-    cookie: { maxAge: 1000 * 60 * 60 * 24 * 14 },
-    httpOnly: true,
-    secure: true
+    cookie: { maxAge: 1000 * 60 * 60 * 24 * 14, httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' }
 }))
 
 // Passport setup
@@ -46,13 +45,18 @@ require('./config/passport.js')
 app.use(passport.initialize())
 app.use(passport.session())
 
+app.use(require('./middlewares/csrf'));
+
 // Routes setup
 require('./routes')(app)
 
 // Error handling
 app.use((err, req, res, next) => {
-    console.log(err)
-    next(err);
+    console.error(err.message);
+    if (res.headersSent) return next(err);
+    if (err.status === 413) return res.status(413).send('The request is too large.');
+    if (err.status === 400) return res.status(400).send('Invalid request.');
+    res.status(500).send('Something went wrong.');
 });
 
 app.use(function(req, res, next){
@@ -61,10 +65,10 @@ app.use(function(req, res, next){
 
 // Start game
 
-require("./config/game_runner.js")
+const reconcileRounds = require("./config/game_runner.js")
 
 app.on('ready', () => {
-    /* App started here */
+    reconcileRounds();
     const server = app.listen(process.env.PORT, () => {
 
         const address = process.env.NODE_ENV === 'development' ? `http://localhost:${ process.env.PORT }` : `port ${ process.env.PORT }`;

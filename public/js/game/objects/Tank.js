@@ -113,7 +113,7 @@ class Tank extends Driver.ActiveComponent {
         ctx.fillStyle = selected ? '#fff3d6' : '#d0d9d6';
         ctx.font = 'bold 12px system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText(this.player.health, this.x + this.width / 2, this.y + this.height / 2 + 6);
+        ctx.fillText(this.player.health ?? '', this.x + this.width / 2, this.y + this.height / 2 + 6);
         ctx.fillText(shortenName(this.player.name, 6), this.x + this.width / 2, this.y + this.height - 3, this.width - 10);
         ctx.restore();
     }

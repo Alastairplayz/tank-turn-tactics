@@ -1,0 +1,199 @@
+const { inRange } = require('../../public/js/game-engine/range-rules');
+const { stepCost } = require('../../public/js/game-engine/bop-rules');
+const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
+const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
+
+const occupiedByOther = (state, player, tile) => state.players.some(other =>
+    other !== player && other.hp > 0 && sameTile(other.position, tile));
+const factoryAt = (state, tile) => state.map.factories.find(factory => sameTile(factory, tile));
+const fortAt = (state, tile) => state.forts.find(fort => sameTile(fort, tile));
+const lootAt = (state, tile) => state.loot.find(cache => sameTile(cache, tile));
+const effectiveRange = (state, player) => player.range
+    + (player.position && terrainAt(state.map, player.position) === 'M' ? state.settings.mountainBonus : 0);
+
+function requireRule(condition, message, status) {
+    if (!condition) throw new GameError(message, status);
+}
+
+function quantity(value) {
+    requireRule(Number.isSafeInteger(value) && value > 0, 'Enter a positive whole number.');
+    return value;
+}
+
+function spend(player, cost) {
+    for (const [resource, amount] of Object.entries(cost)) {
+        requireRule(Number.isSafeInteger(amount) && player[resource] >= amount, 'Insufficient ' + resource.toUpperCase() + '.');
+    }
+    for (const [resource, amount] of Object.entries(cost)) player[resource] -= amount;
+}
+
+function eliminate(state, player) {
+    player.hp = 0;
+    player.ap = 0;
+    if (player.wood || player.metal) {
+        let cache = lootAt(state, player.position);
+        if (!cache) {
+            cache = { ...player.position, wood: 0, metal: 0 };
+            state.loot.push(cache);
+        }
+        cache.wood += player.wood;
+        cache.metal += player.metal;
+        player.wood = player.metal = 0;
+    }
+    for (const factory of state.map.factories) if (factory.owner === player.id) factory.owner = null;
+    finishIfNeeded(state);
+}
+
+function capture(state, player) {
+    const factory = factoryAt(state, player.position);
+    if (factory?.operational) factory.owner = player.id;
+}
+
+function move(state, actor, input) {
+    requireRule(Array.isArray(input.path) && input.path.length > 0, 'Provide at least one movement step.');
+    // Work on a local path projection so a rejected step leaves even the draft unchanged.
+    const rows = { ...state.map, terrainRows: [...state.map.terrainRows] };
+    const path = [];
+    let last = actor.position;
+    const cost = { ap: 0, wood: 0 };
+    for (const raw of input.path) {
+        const tile = position(state.map, raw);
+        requireRule(adjacent(last, tile), 'Each movement step must be orthogonally adjacent.');
+        requireRule(!occupiedByOther(state, actor, tile), 'A living participant occupies that tile.');
+        requireRule(raw.buildBridge === undefined || typeof raw.buildBridge === 'boolean', 'Invalid bridge option.');
+        const step = stepCost(state.settings, terrainAt(rows, tile), raw.buildBridge === true);
+        requireRule(step, 'A bridge can only be built when entering a river tile.');
+        cost.ap += step.ap;
+        cost.wood += step.wood;
+        if (raw.buildBridge) setTerrain(rows, tile, 'B');
+        path.push({ ...tile, buildBridge: raw.buildBridge === true });
+        last = tile;
+    }
+    spend(actor, cost);
+    state.map.terrainRows = rows.terrainRows;
+    for (const { x, y } of path) {
+        actor.position = { x, y };
+        capture(state, actor);
+    }
+    return { details: { path: path.map(({ x, y, buildBridge }) => buildBridge ? [x, y, true] : [x, y]), cost },
+        public: { tile: actor.position } };
+}
+
+function targetPlayer(state, actor, input, range) {
+    const target = findPlayer(state, input.target);
+    requireRule(target && target !== actor && target.hp > 0, 'Choose another living participant.');
+    requireRule(inRange(actor.position, target.position, range), 'Target is out of range.');
+    return target;
+}
+
+function attack(state, actor, input) {
+    const count = quantity(input.amount);
+    const target = targetPlayer(state, actor, input, effectiveRange(state, actor));
+    const damage = count * state.settings.attackDamage;
+    requireRule(Number.isSafeInteger(damage), 'Damage exceeds the supported integer range.');
+    spend(actor, { ap: count * state.settings.attackCost });
+    let remaining = damage;
+    const fort = fortAt(state, target.position);
+    if (fort) {
+        const absorbed = Math.min(remaining, fort.durability);
+        remaining -= absorbed;
+        fort.durability -= absorbed;
+        if (!fort.durability) state.forts.splice(state.forts.indexOf(fort), 1);
+    }
+    target.hp = Math.max(0, target.hp - remaining);
+    const defeated = target.hp === 0;
+    if (defeated) eliminate(state, target);
+    return { details: { target: target.id, count, damage, defeated }, public: { target: target.id, defeated } };
+}
+
+function transfer(state, actor, input) {
+    const count = quantity(input.amount);
+    const target = targetPlayer(state, actor, input, state.settings.transferRange);
+    requireRule(['ap', 'wood', 'metal'].includes(input.resource), 'Choose AP, wood or metal.');
+    requireRule(Number.isSafeInteger(target[input.resource] + count), 'Recipient reserve exceeds the supported integer range.');
+    spend(actor, { [input.resource]: count });
+    target[input.resource] += count;
+    return { details: { target: target.id, resource: input.resource, count }, public: { target: target.id } };
+}
+
+function terrainAction(state, actor, input) {
+    const rules = state.settings;
+    const here = actor.position;
+    const tile = input.target === undefined ? here : position(state.map, input.target);
+    const factory = factoryAt(state, tile);
+    const fort = fortAt(state, here);
+    const onTile = sameTile(here, tile);
+    const terrain = terrainAt(state.map, here);
+    switch (input.action) {
+        case 'upgrade':
+            requireRule(actor.range < rules.maxRange, 'Permanent range is already at its cap.');
+            spend(actor, { ap: rules.upgradeCost });
+            actor.range++;
+            return { details: { range: actor.range } };
+        case 'heal':
+            requireRule(actor.hp < rules.maxHp, 'HP is already at its cap.');
+            spend(actor, { metal: rules.healMetal, ap: rules.healAp });
+            actor.hp++;
+            return { details: { hp: actor.hp } };
+        case 'buildFort':
+            requireRule(isLand(terrain) && !fort, 'Build a fortification on unfortified land.');
+            spend(actor, { wood: rules.fortWood, ap: rules.fortAp });
+            state.forts.push({ ...here, durability: 1 });
+            return { details: { tile: here } };
+        case 'demolishFort':
+            requireRule(fort, 'No fortification occupies your tile.');
+            spend(actor, { ap: rules.fortDemolishAp });
+            state.forts.splice(state.forts.indexOf(fort), 1);
+            return { details: { tile: here } };
+        case 'demolishBridge':
+            requireRule((onTile || adjacent(here, tile)) && terrainAt(state.map, tile) === 'B'
+                && !occupiedByOther(state, actor, tile), 'Choose an unoccupied bridge on or adjacent to your tile.');
+            spend(actor, { ap: rules.demolishBridgeAp });
+            setTerrain(state.map, tile, 'R');
+            return { details: { tile }, public: { tile } };
+        case 'collectFactory': {
+            requireRule(factory?.operational && factory.owner === actor.id
+                && inRange(here, tile, 1) && factory.stored > 0, 'Choose an owned factory with materials within one tile.');
+            const amount = factory.stored;
+            actor[factory.resource] += amount;
+            factory.stored = 0;
+            return { details: { tile, resource: factory.resource, amount } };
+        }
+        case 'demolishFactory':
+            requireRule(onTile && factory?.operational, 'Stand on an operational factory to demolish it.');
+            spend(actor, { ap: rules.demolishFactoryAp });
+            Object.assign(factory, { operational: false, owner: null, stored: 0 });
+            return { details: { tile }, public: { tile } };
+        case 'rebuildFactory':
+            requireRule(onTile && factory && !factory.operational, 'Stand on a disabled factory to rebuild it.');
+            spend(actor, { wood: rules.rebuildFactoryWood, metal: rules.rebuildFactoryMetal, ap: rules.rebuildFactoryAp });
+            Object.assign(factory, { operational: true, owner: actor.id, stored: 0 });
+            return { details: { tile }, public: { tile } };
+        case 'collectLoot': {
+            const cache = lootAt(state, here);
+            requireRule(cache, 'No loot is present on your tile.');
+            const { wood, metal } = cache;
+            actor.wood += wood;
+            actor.metal += metal;
+            state.loot.splice(state.loot.indexOf(cache), 1);
+            return { details: { tile: here, wood, metal } };
+        }
+        default:
+            throw new GameError('Unknown action.');
+    }
+}
+
+function perform(state, user, input) {
+    requireRule(state.status === 'active', 'The game is not accepting player actions.', 409);
+    const actor = participant(state, user);
+    requireRule(actor?.hp > 0, 'Only living participants can perform this action.', 403);
+
+    switch (input.action) {
+        case 'move': return move(state, actor, input);
+        case 'attack': return attack(state, actor, input);
+        case 'transfer': return transfer(state, actor, input);
+        default: return terrainAction(state, actor, input);
+    }
+}
+
+module.exports = { occupiedByOther, factoryAt, fortAt, lootAt, effectiveRange, requireRule, eliminate, perform };

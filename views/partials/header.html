@@ -6,7 +6,13 @@
     <a class="navItem" href="/">Home</a>
     <a class="navItem" href="/join">Join</a>
     <a class="navItem" href="/create-game">Create</a>
-    <a class="navItem" href="/auth/logout" id="logout">Logout</a>
+    <% if (typeof isAdmin !== 'undefined' && isAdmin) { %>
+        <a class="navItem" href="/admin">Admin</a>
+    <% } %>
+    <form action="/auth/logout" method="post" id="logout">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit">Logout</button>
+    </form>
 
 
     <style>

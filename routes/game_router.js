@@ -1,35 +1,45 @@
 const router = require('express').Router();
-const { createGameRequest, joinGameRequest, getGameRequest, startGameRequest, getUserGamesRequest, getPlayerRequest, getPlayers, deleteGameRequest, getAllGamesRequest,
-    renamePlayerRequest,editGameRequest
-} = require('../controllers/GameController.js')
-const { isAdmin } = require("../middlewares/auth_middleware.js");
+const Game = require('../models/GameModel');
+const Player = require('../models/PlayerModel');
+const Bop = require('../controllers/BopController');
+const gameController = require('../controllers/GameController');
+const { isAdmin } = require('../middlewares/auth_middleware');
+const { VERSION } = require('../libs/bop/store');
+const { guarded, authenticate, gameId } = Bop;
 
-// Admin
+router.post('/player', guarded(gameController.joinGameRequest));
+router.use(authenticate);
 
-router.delete('/:gameId', isAdmin, deleteGameRequest)
+router.get('/all', isAdmin, guarded(gameController.getAllGamesRequest));
+router.post('/', guarded(Bop.create));
+router.get('/user', guarded(gameController.getUserGamesRequest));
+router.get('/:gameId/player', guarded(gameController.getPlayerRequest));
+router.get('/:gameId/players', guarded(gameController.getPlayers));
+router.get('/:gameId', guarded(gameController.getGameRequest));
+router.post('/:gameId/action', Bop.action);
+router.patch('/:gameId/rename/:name', guarded(gameController.renamePlayerRequest));
 
-router.get('/all', isAdmin, getAllGamesRequest)
+router.patch('/:gameId/start', guarded(async (req, res) => {
+    const id = gameId(req);
+    const game = await Game.findById(id).select('creator_id ruleset hasStarted').lean();
+    if (!game) return res.sendStatus(404);
+    if (game.ruleset === VERSION) {
+        await Bop.startBop(req, id);
+        return res.sendStatus(204);
+    }
+    if (String(game.creator_id) !== String(req.user.id)) return res.sendStatus(403);
+    if (game.hasStarted) return res.status(409).send('This game has already started.');
+    return gameController.startGameRequest(req, res);
+}));
 
-router.put('/:gameId', isAdmin, editGameRequest)
-
-// User
-
-router.post('/', createGameRequest);
-
-router.get('/user', getUserGamesRequest)
-
-router.get('/:gameId/player', getPlayerRequest)
-
-router.get('/:gameId/players', getPlayers)
-
-router.get('/:gameId', getGameRequest);
-
-router.post('/player', joinGameRequest);
-
-router.patch('/:gameId/start', startGameRequest);
-
-router.patch('/:gameId/rename/:name', renamePlayerRequest)
-
-
+router.delete('/:gameId', isAdmin, guarded(async (req, res) => {
+    const id = gameId(req);
+    const game = await Game.findById(id).select('ruleset').lean();
+    if (!game) return res.sendStatus(404);
+    if (game.ruleset === VERSION) return Bop.remove(req, res);
+    if (await Player.exists({ game_id: id, user_id: req.user.id })) return res.sendStatus(403);
+    if (req.body.confirm !== true) return res.status(400).send('Confirm deletion.');
+    return gameController.deleteGameRequest(req, res);
+}));
 
 module.exports = router;

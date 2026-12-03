@@ -31,7 +31,7 @@ class TargetGui {
     confirm() {
         console.log("Sending " + this.actionState)
         reFetching = true;
-        fetch(`/action/${ game._id }/${ this.actionState }/${ this.selectedTarget.player._id }/actions/${ this.count }`, { method: 'POST' })
+        sessionRequest(`/action/${ game._id }/${ this.actionState }/${ this.selectedTarget.player._id }/actions/${ this.count }`, { method: 'POST' })
             .then(() => {
                 console.log("Success")
             })

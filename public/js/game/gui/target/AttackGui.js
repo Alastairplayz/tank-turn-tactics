@@ -1,6 +1,6 @@
 class AttackGui extends TargetGui {
     constructor() {
-        super(ACTION_STATES.ATK, c_atkMarkedTarget, count => count < this.selectedTarget.player.health);
+        super(ACTION_STATES.ATK, c_atkMarkedTarget, () => true);
     }
 
     update(driver) {

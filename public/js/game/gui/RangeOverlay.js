@@ -20,9 +20,7 @@ function drawRangeOverlay(ctx) {
             if (tile !== userTank.box) add(tile);
         });
     } else {
-        const choosingTarget = actionState === ACTION_STATES.ATK && userTank;
-        const sources = choosingTarget ? [userTank]
-            : rangeDisplay === RANGE_DISPLAY.ALL ? tankDriver.components : [selectedTank];
+        const sources = userTank && (actionState === ACTION_STATES.ATK || selectedTank === userTank) ? [userTank] : [];
         for (const tank of sources) {
             visitRangeTiles(grid, tank.box.coords, tank.player.range, inRange, tile => {
                 if (tile !== tank.box) add(tile);

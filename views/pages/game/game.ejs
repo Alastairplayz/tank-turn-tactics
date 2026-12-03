@@ -11,11 +11,6 @@
     <span id="gameTime"></span>
     <span id="actionInterval"></span>
     <span id="actionsPerInterval"></span>
-    <label class="options" for="rangeDisplay">Attack range</label>
-    <select id="rangeDisplay">
-        <option value="SELECTED">Selected unit</option>
-        <option value="ALL">All units</option>
-    </select>
     <%- include('../../partials/game/invitation.ejs', { game }) %>
     <div class="map-legend" aria-label="Map legend">
         <span class="move-key">Move</span>
@@ -93,17 +88,6 @@
 <script type="text/javascript" src="js/game/gui/target/AttackGui.js"></script>
 <script type="text/javascript" src="js/game/gui/target/GiveGui.js"></script>
 
-<script>
-    const RANGE_DISPLAY = { SELECTED: 'SELECTED', ALL: 'ALL' };
-    const rangeDisplayControl = document.querySelector('#rangeDisplay');
-    let rangeDisplay = localStorage.getItem('rangeDisplay') === RANGE_DISPLAY.ALL ? RANGE_DISPLAY.ALL : RANGE_DISPLAY.SELECTED;
-    rangeDisplayControl.value = rangeDisplay;
-    rangeDisplayControl.addEventListener('change', () => {
-        rangeDisplay = rangeDisplayControl.value;
-        localStorage.setItem('rangeDisplay', rangeDisplay);
-    });
-</script>
-
 <script type="application/json" id="game-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
 <script>
     let game;
@@ -142,16 +126,16 @@
         document.querySelector('.participant-count').textContent = ALL_PLAYERS.length === 1
             ? '1 participant' : ALL_PLAYERS.length + ' participants';
 
-        game.players = game.players.filter(p => p.health > 0)
+        game.players = game.players.filter(p => p.alive)
 
-        isDead = USER_PLAYER.health <= 0;
+        isDead = !USER_PLAYER.alive;
         if (isDead) {
             document.querySelector("#openVote").style.display = 'inline-block'
         }
 
         gameOver = false;
 
-        if (game.players.filter(player => player.health > 0).length <= 1) {
+        if (game.players.filter(player => player.alive).length <= 1) {
             gameOver = true;
 
             document.querySelector("#winScreen").style.display = 'block'
@@ -411,8 +395,8 @@
             ? player.actions + (deltaActions > 0 ? ' → ' + (player.actions - deltaActions) : '')
             : '—';
         actions.classList.toggle('empty-stat', isUser && player.actions === 0);
-        document.querySelector('#health').textContent = player.health;
-        document.querySelector('#range').textContent = player.range;
+        document.querySelector('#health').textContent = player.health ?? '—';
+        document.querySelector('#range').textContent = player.range ?? '—';
     }
 
     const colorPickerInput = document.querySelector("#colorBox")
@@ -422,12 +406,18 @@
     colorPickerInput.onchange = e => {
         const color = encodeURIComponent(e.target.value)
         console.log(`/action/${ game._id }/color/${ color }`)
-        fetch(`/action/${ game._id }/color/${ color }`, { method: 'PATCH' })
+        sessionRequest(`/action/${ game._id }/color/${ color }`, { method: 'PATCH' })
             .then(() => console.log("Colors updated!"))
     }
 
     // ---------------------------------------- LOG PANEL ------------------------------------------------------------
 
+
+    function escapeLogName(name) {
+        const text = document.createElement('span');
+        text.textContent = name;
+        return text.innerHTML;
+    }
 
     function updateLogs(forced = true) {
         // Logs
@@ -460,7 +450,7 @@
 
             if (player) {
                 playerStyle = player._id === USER_PLAYER._id ? 'userPlayerName' : 'playerName'
-                playerName = shortenName(player.name)
+                playerName = escapeLogName(shortenName(player.name))
             }
 
             let targetName;
@@ -468,7 +458,7 @@
 
             if (target) {
                 targetStyle = target._id === USER_PLAYER._id ? 'userPlayerName' : 'playerName'
-                targetName = shortenName(target.name)
+                targetName = escapeLogName(shortenName(target.name))
             }
 
             let divStyle
@@ -483,8 +473,8 @@
                     break;
                 case 'attack':
                     const symbol = action.killed ? '💀' : '⚔'
-                    if (target._id === USER_PLAYER._id && action.killed) {
-                        statsPanel.querySelector('#deathMessage').innerHTML = `You were killed by ${ player.name }`
+                    if (target?._id === USER_PLAYER._id && action.killed) {
+                        statsPanel.querySelector('#deathMessage').textContent = `You were killed by ${ player.name }`
                     }
                     message += `<span class="${ playerStyle }">${ playerName }</span> ${ symbol } <span class="${ targetStyle }">${ targetName }</span>`
                     break;
@@ -517,10 +507,10 @@
         }
 
         document.querySelector('#hintPanel').style.display = 'block';
-        document.querySelector('#hintPanel h3').innerHTML = title;
-        document.querySelector('#hintPanel p').innerHTML = text;
+        document.querySelector('#hintPanel h3').textContent = title;
+        document.querySelector('#hintPanel p').textContent = text;
 
-        document.querySelector('#hintPanel #minorHint').innerHTML = minorHint
+        document.querySelector('#hintPanel #minorHint').textContent = minorHint
         if (minorHint === ".") {
             document.querySelector('#hintPanel #minorHint').classList.add("hidden")
         } else {
@@ -608,7 +598,7 @@
         disableUpgrades()
 
         const fetchPromises = Object.keys(actionsToAdd).map(k =>
-            fetch(`/action/${ game._id }/upgrade/${ k }/actions/${ actionsToAdd[k] }`, { method: 'POST' })
+            sessionRequest(`/action/${ game._id }/upgrade/${ k }/actions/${ actionsToAdd[k] }`, { method: 'POST' })
         )
 
         Promise.all(fetchPromises).then(() => {
@@ -655,7 +645,6 @@
 
         let voteType = "vote_jury"
 
-        const votes = calculateVotePercentages(voteType)
 
         let message;
 
@@ -671,11 +660,11 @@
         voteScreen.querySelector("div#votes").innerHTML = ""
 
         game.players.forEach(p => {
-            voteScreen.querySelector("div#votes").appendChild(createVoteRadio(p, votes[p._id], voteType))
+            voteScreen.querySelector("div#votes").appendChild(createVoteRadio(p, voteType))
         })
     }
 
-    function createVoteRadio(player, percent, name) {
+    function createVoteRadio(player, name) {
         const radioDiv = document.createElement("div")
 
         const radioInput = document.createElement("input")
@@ -689,7 +678,7 @@
             showLoading()
             initVoteScreen()
             radioDiv.querySelectorAll("input").forEach(i => i.disabled = true)
-            fetch(`/action/${ game._id }/vote/${ name }/player/${ e.target.value }`, { method: "PATCH" })
+            sessionRequest(`/action/${ game._id }/vote/${ name }/player/${ e.target.value }`, { method: "PATCH" })
                 .catch(e => {
                     alert(e)
                     initVoteScreen()
@@ -702,47 +691,14 @@
 
         const label = document.createElement("label")
         label.htmlFor = player._id
-        label.innerHTML = player.name
+        label.textContent = player.name
         label.style.color = player.color;
-
-        const text = document.createElement("span")
-        text.innerHTML = ": " + percent + "%";
 
         radioDiv.appendChild(radioInput)
         radioDiv.appendChild(label)
-        radioDiv.appendChild(text)
         radioDiv.appendChild(document.createElement("br"))
 
         return radioDiv;
-    }
-
-    function calculateVotePercentages(voteType) {
-        const deadPlayers = ALL_PLAYERS.filter(p => p.health <= 0)
-
-        const votes = {}
-
-        game.players.forEach(p => votes[p._id] = 0)
-
-        let voteCount = 0;
-
-        for (const voter of deadPlayers) {
-            if (voter[voteType]) {
-                votes[voter[voteType]]++;
-                voteCount++;
-            }
-        }
-
-        const votePercent = votes;
-
-        Object.keys(votePercent).forEach(k => {
-            if (voteCount > 0) {
-                votePercent[k] = votePercent[k]/voteCount*100;
-            } else {
-                votePercent[k] = 0;
-            }
-        })
-
-        return votePercent;
     }
 
     document.querySelector("#openVote").onclick = () => {
