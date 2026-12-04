@@ -1,0 +1,52 @@
+<div class="setup-fields" id="setup-fields">
+    <% const labels = {
+        startingAp:'Starting AP', apIncome:'AP per round', roundInterval:'Round duration',
+        startingHp:'Starting HP', maxHp:'Maximum HP', attackCost:'Attack cost (AP per unit)', attackDamage:'Damage per attack unit',
+        baseRange:'Base range (tiles)', maxRange:'Maximum permanent range', mountainBonus:'Mountain range bonus',
+        upgradeCost:'First range upgrade (AP)', upgradeCostStep:'Extra AP per range tier',
+        transferRange:'Transfer radius (tiles)', plainsCost:'Plains entry (AP)', forestCost:'Forest entry (AP)',
+        mountainCost:'Mountain entry (AP)', riverCost:'River entry (AP)', bridgeCost:'Bridge entry (AP)',
+        production:'Factory production per round', storageCap:'Factory storage cap', factoryCollectionRange:'Collection radius (tiles)',
+        demolishFactoryAp:'Demolish factory (AP)', rebuildFactoryAp:'Rebuild factory (AP)', rebuildFactoryWood:'Rebuild factory (wood)',
+        rebuildFactoryMetal:'Rebuild factory (metal)', healMetal:'Heal (metal per HP)', healAp:'Heal (AP per HP)',
+        fortWood:'Build fort (wood)', fortAp:'Build fort (AP)', fortDemolishAp:'Demolish fort (AP)',
+        buildBridgeWood:'Build and cross (wood)', buildBridgeAp:'Build and cross (AP)', demolishBridgeAp:'Demolish bridge (AP)'
+    };
+    const groups = [
+        ['Round economy', ['roundInterval','startingAp','apIncome']],
+        ['Combat', ['startingHp','maxHp','attackCost','attackDamage','baseRange','maxRange','mountainBonus','upgradeCost','upgradeCostStep']],
+        ['Logistics', ['transferRange','plainsCost','forestCost','mountainCost','riverCost','bridgeCost']],
+        ['Industry', ['production','storageCap','factoryCollectionRange','demolishFactoryAp','rebuildFactoryAp','rebuildFactoryWood','rebuildFactoryMetal']],
+        ['Construction and healing', ['healMetal','healAp','fortWood','fortAp','fortDemolishAp','buildBridgeWood','buildBridgeAp','demolishBridgeAp']]
+    ]; %>
+    <% for (const [group,keys] of groups) { %>
+        <details class="setup-group" <%= group === 'Round economy' ? 'open' : '' %>>
+            <summary><%= group %></summary>
+            <div class="setup-grid">
+                <% for (const key of keys) {
+                    const bound = setupConfig.limits[key];
+                    const enabled = editable && !(typeof lockedSettings !== 'undefined' && lockedSettings.has(key));
+                    const actual = settings[key] ?? (key === 'factoryCollectionRange' ? 1 : key === 'upgradeCostStep' ? 0 : setupConfig.defaults[key]); %>
+                    <div class="setup-field">
+                        <label for="rule-<%= key %>"><%= labels[key] %></label>
+                        <input type="number" id="rule-<%= key %>" data-rule="<%= key %>" min="<%= bound.min %>" max="<%= bound.max %>" step="1" value="<%= actual %>" <%= enabled ? '' : 'disabled' %>>
+                        <% if (key === 'roundInterval' && setupConfig.timing === 2) { %>
+                        <label>Unit <select id="setup-unit" <%= enabled ? '' : 'disabled' %>><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>
+                        <% } else if (key === 'roundInterval') { %><span><%= setupConfig.minuteMode ? 'minutes (stored)' : 'hours (stored)' %></span><% } %>
+                        <small id="bounds-<%= key %>"><%= bound.min %>–<%= bound.max %> <%= key === 'roundInterval' && setupConfig.timing === 2 ? 'minutes after conversion' : '' %> · default <%= setupConfig.defaults[key] %></small>
+                        <small class="error" data-rule-error="<%= key %>"></small>
+                    </div>
+                <% } %>
+            </div>
+            <% if (group === 'Combat') { %><p id="upgrade-ladder"></p><% } %>
+        </details>
+    <% } %>
+    <details class="setup-group">
+        <summary>Map and deployment</summary>
+        <p id="setup-map-count"></p>
+        <div class="bop-grid-scroll setup-map-scroll"><div id="setup-map" class="bop-map" aria-label="Setup map preview"></div></div>
+        <% if (editable && (typeof mapEditable === 'undefined' || mapEditable)) { %><label>Custom map JSON <textarea id="setup-map-json" rows="4" placeholder="Leave blank to retain the current map"></textarea></label>
+        <button type="button" id="setup-preview-map">Preview custom map</button><% } %>
+        <p class="error" id="setup-map-error" role="status"></p>
+    </details>
+</div>

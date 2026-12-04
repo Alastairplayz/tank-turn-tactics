@@ -47,6 +47,9 @@
                 </details>
             <% } %>
             <% if (game.bop.status === 'active' || game.bop.status === 'paused') { %>
+                <% if (game.bop.status === 'active' && game.bop.clockMode !== 'manual') { %>
+                <button type="button" data-admin="forceRound">Advance one round and restart deadline</button>
+                <% } %>
                 <button type="button" data-admin="<%= game.bop.status === 'active' ? 'pause' : 'resume' %>"><%= game.bop.status === 'active' ? 'Pause' : 'Resume' %></button>
                 <fieldset>
                     <legend>Adjust reserves or award jury AP</legend>
@@ -83,14 +86,9 @@
         <% if (game.bop.status !== 'finished') { %>
             <h2>Game settings</h2>
             <p>AP income, production and interval changes take effect at the next round boundary once play begins.</p>
-            <div class="admin-fields" id="game-settings">
-                <% for (const [key, value] of Object.entries(game.bop.settings)) { %>
-                    <label><%= key.replace(/([A-Z])/g, ' $1').toLowerCase() %>
-                        <input type="number" data-setting="<%= key %>" value="<%= game.bop.pending[key] ?? value %>"
-                            <%= game.bop.status !== 'lobby' && lockedSettings.has(key) ? 'disabled' : '' %>>
-                    </label>
-                <% } %>
-            </div>
+            <%- include('../../partials/game/setup-fields.ejs',{
+                settings:{...game.bop.settings,...game.bop.pending}, editable:true, lockedSettings, mapEditable:false
+            }) %>
             <button type="button" data-admin="settings">Save changed settings</button>
         <% } %>
         </section>

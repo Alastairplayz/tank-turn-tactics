@@ -49,7 +49,7 @@ root
 | PORT | Default port |
 | DB_URI | MongoDB Uri |
 | SESSION_SECRET | Session encryption key |
-| INTERVAL_MODE | Unit of interval (hour/minute) |
+| INTERVAL_MODE | Legacy scheduler and old game compatibility. New BOP clocks are stored per game. |
 | ADMIN_EMAIL | Admin email |
 | ADMIN_PASSWORD | Admin password |
 
@@ -60,7 +60,7 @@ New lobbies use the BOP ruleset and the 17 × 17 Riverlands C template. The map 
 | Rule | Default |
 | --- | --- |
 | HP and AP | 3 starting and maximum HP. 1 starting AP and 1 AP per round, with no game-balance reserve limit. |
-| Round interval | 24 hours. Test mode interprets the configured interval in minutes. |
+| Round interval | 24 hours by default. New timed games store 1–43,200 minutes and accept minutes, hours or days on setup. Existing BOP intervals retain their original stored units. |
 | Movement | Orthogonal. Plains, forest and bridge cost 1 AP per entry. Mountain and river cost 2 AP. |
 | Combat | 1 AP per damage. For new games, permanent range starts at 2 and caps at 5. Upgrade prices are 2, 4 and 6 AP. Standing on a mountain adds 1 temporary range. |
 | Transfers | Euclidean radius 2, regardless of attack range. AP, wood or metal transfer has no extra fee. |
@@ -80,7 +80,7 @@ Existing games continue using their persisted legacy rules. The invitation code 
 
 BOP maps, participants, deadlines and revisions are stored on each game document. Action, round and observer changes use a MongoDB conditional update on the revision. Each state change and its audit entry commit together, including on a standalone test instance. There is no migration or replica-set transaction requirement. The private audit keeps the newest 200 entries up to 1 MiB per game. Use the observer dashboard to export JSON or CSV.
 
-Run `npm ci` and `npm test`. The Jest suite uses disposable MongoDB. For a local application smoke test, point `DB_URI` at a separate test database, set `INTERVAL_MODE=minute`, and set the lobby's round interval to 1 in the observer dashboard before starting it.
+Run `npm ci` and `npm test`. The Jest suite uses disposable MongoDB. For a local smoke test, point the app at a separate test database and select the Quick test preset or a manual sandbox.
 
 ## Command board and Planning
 
@@ -90,6 +90,16 @@ Planning is a local hypothetical workspace. Current snapshots use your observed 
 
 Only explicitly saved plans reach the server. The owner can edit and delete their own plans. Enrolled admin observers can review and export plans saved for that game. The plan store limits each owner to 20 saved plans per game, 500 commands, 256 KiB and 4,000 characters of notes per plan. Export includes the saved baseline, commands and replayed audit of hypothetical effects. Existing games without a stored opening can use starting assumptions on current positions.
 
-The map offers a lowest-AP route under the selected river-entry policy. Compare wading, bridge construction and per-tile bridge choices. The live movement overlay separately considers both AP and wood to determine which tiles are reachable. Per-step and combined arrows use the exact stored hypothetical order costs.
+Draw movement as explicit orthogonal steps. Click or tap each tile, or drag through adjacent tiles from the actor or route endpoint. The route keeps loops and returns. Choose bridge construction per step, use Undo last step or trim to a specific step, and confirm the displayed route. Reachability highlights never fill in or replace steps. Per-step and combined arrows use the exact stored hypothetical order costs.
 
 Portrait uploads use Sharp to decode PNG, JPEG or WebP and re-encode a 256 × 256 WebP with metadata removed. The maximum upload is 2 MiB. Portraits are served through membership-checked game routes. Use Node.js 20.9 or newer.
+
+## Setup and sandbox
+
+Choose **Standard** for the normal presets, **Custom** to edit lobby rules or upload a map, or **New sandbox** for a separate test game. A host can explicitly switch a Standard lobby to Custom before start. The host and enrolled observer share a revision-checked setup editor. Save pending changes before confirming Start.
+
+New timed games default to 1,440 minutes. The Quick test preset uses one minute. Sandbox starts on a manual clock by default. An enrolled administrator can advance one exceptional round in an active timed game with a reason and confirmation. The operation settles overdue rounds first and uses a fresh deadline; a stale request returns a conflict. Old deadlines, paused time and saved intervals are read in their original units, so no migration is required.
+
+For a solo test, create a quick sandbox with the four fictional actors and confirm the lobby start. Select an actor, open **Test controls** to set reserves, and use **Orders** to draw and confirm a short route. Select a nearby recipient and transfer a resource bundle. Advance rounds in **Test controls**, then confirm **Reset to opening** to restore the starting test state. Invited players must acknowledge the controller powers before joining. Fictional actors are game-local and have no account.
+
+A reset preserves membership and starts a new test epoch. Earlier saved plans remain available as historical projections. Active roster replacement, arbitrary terrain painting and named sandbox checkpoints are outside this release. A mouse drag that skips cells stops at the last valid tile; continue manually from that endpoint.

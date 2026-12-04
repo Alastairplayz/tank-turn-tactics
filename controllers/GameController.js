@@ -87,6 +87,9 @@ module.exports.joinGameRequest = async function (req, res) {
 
         const playUrl = '/play?game=' + game._id;
         if (game.ruleset === VERSION) {
+            if (game.bop?.mode === 'sandbox' && req.body.sandboxAcknowledged !== 'on' && req.body.sandboxAcknowledged !== true) {
+                return res.redirect(invitationUrl('/join', reference, 'sandbox'));
+            }
             try {
                 await Bop.joinBop(game, req);
                 return res.redirect(playUrl);
@@ -196,23 +199,28 @@ module.exports.getPlayers = async (req, res) => {
     return game ? res.json(game.players) : res.sendStatus(404);
 };
 
-async function getUserGames(userId) {
+async function getUserGames(userId, administrator = false) {
     const user = String(userId);
     const legacyPlayers = await Player.find({ user_id: userId }).select('game_id').lean();
     const games = await Game.find({ $or: [
         { _id: { $in: legacyPlayers.map(player => player.game_id) }, ruleset: { $ne: VERSION } },
-        { ruleset: VERSION, 'bop.players.user': user }
-    ] }).select('name startedAt hasStarted ruleset bop.status bop.players').lean();
+        { ruleset: VERSION, 'bop.players.user': user },
+        { ruleset: VERSION, creator_id: user, 'bop.mode': 'sandbox' },
+        ...(administrator ? [{ ruleset: VERSION, 'bop.observers': user }] : [])
+    ] }).select('name startedAt hasStarted ruleset creator_id inviteCode bop.status bop.mode bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.hp bop.players.user bop.observers').lean();
     return Promise.all(games.map(async game => {
         // Lists only need the participant count and alive flag.
         const players = game.ruleset === VERSION ? game.bop.players.map(player => ({ alive: player.hp > 0 }))
             : (await Player.find({ game_id: game._id }).select('health').lean()).map(player => ({ alive: player.health > 0 }));
-        return listing(game, players);
+        const observing = administrator && Boolean(game.bop?.observers?.includes(user));
+        const controller = game.bop?.mode === 'sandbox' && (String(game.creator_id) === user || observing);
+        return { ...listing(game,players), inviteCode: game.inviteCode, observing, controller,
+            round: game.bop?.roundNumber, nextRoundAt:game.bop?.nextRoundAt, clockMode:game.bop?.clockMode };
     }));
 }
 
 module.exports.getUserGames = getUserGames;
-module.exports.getUserGamesRequest = async (req, res) => res.json(await getUserGames(req.user.id));
+module.exports.getUserGamesRequest = async (req, res) => res.json(await getUserGames(req.user.id, req.user.admin === true));
 
 async function deleteGame(gameId) {
     try {
@@ -233,12 +241,14 @@ module.exports.deleteGameRequest = async (req, res) => {
 
 // The admin list exposes metadata only. Private state is on the observer route.
 module.exports.getAllGamesRequest = async (req, res) => {
-    const games = await Game.find().select('name ruleset hasStarted startedAt inviteCode creator_id bop.status bop.players.user bop.observers').lean();
+    const games = await Game.find().select('name ruleset hasStarted startedAt inviteCode creator_id bop.status bop.mode bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.user bop.observers').lean();
     const user = String(req.user.id);
     const matches = OBJECT_ID_PATTERN.test(user) ? await Player.find({ user_id: user }).select('game_id').lean() : [];
     const legacyMemberships = new Set(matches.map(player => String(player.game_id)));
     res.json(games.map(game => ({
         ...listing(game, []), inviteCode: game.inviteCode,
+        participantCount:game.bop?.players?.length, round:game.bop?.roundNumber,
+        controller:game.bop?.mode==='sandbox' && String(game.creator_id)===user,
         observing: Boolean(game.bop?.observers?.includes(user)),
         participating: game.ruleset === VERSION ? game.bop.players.some(player => player.user === user)
             : legacyMemberships.has(String(game._id))

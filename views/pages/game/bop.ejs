@@ -1,12 +1,17 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
 <body>
-<main class="bop-page command-page">
+<main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
-        <button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button>
+        <% if (!game.controller) { %><button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button><% } else { %>
+        <strong class="sandbox-label">SANDBOX · actual test state</strong>
+        <label>Act as <select id="sandbox-actor"></select></label>
+        <% if (game.players.some(player => player.user_id === game.user_id)) { %><a href="/play?game=<%= game._id %>&amp;as=participant">Play as participant / Planning</a><% } %>
+        <% } %>
         <%- include('../../partials/game/invitation.ejs', { game }) %>
     </header>
+    <% if (game.mode === 'sandbox' && !game.controller) { %><p class="sandbox-label">Sandbox participant · controllers may intervene in this test game.</p><% } %>
     <section id="live-workspace">
         <p class="command-status"><strong>Live</strong> <span id="round-status"></span> <span id="your-stats" class="bop-stats"></span></p>
         <div class="bop-layout">
@@ -31,7 +36,8 @@
                 <nav class="workspace-tabs" aria-label="Live workspace">
                     <button type="button" data-live-tab="orders" aria-pressed="true">Orders</button>
                     <button type="button" data-live-tab="details" aria-pressed="false">Details</button>
-                    <button type="button" data-live-tab="history" aria-pressed="false">History</button>
+                    <% if (game.controller) { %><button type="button" data-live-tab="controls" aria-pressed="false">Test controls</button><% } %>
+                    <button type="button" data-live-tab="history"  aria-pressed="false">History</button>
                 </nav>
                 <p id="action-status" role="status"></p>
                 <section class="bop-panel" data-live-pane="orders">
@@ -44,9 +50,9 @@
                     <p id="mode-hint"></p>
                     <div id="action-options">
                         <div id="bridge-option">
-                            <label><input type="checkbox" id="build-cross"> Prefer building bridges on this route</label>
-                            <button type="button" id="live-waypoint">Add waypoint</button>
-                            <button type="button" id="live-unwaypoint">Undo waypoint</button><div id="live-bridge-steps"></div>
+                            <label><input type="checkbox" id="build-cross"> Build on newly selected river steps</label>
+
+                            <button type="button" id="live-undo-step">Undo last step</button><ol id="live-bridge-steps"></ol>
                         </div>
                         <p id="amount-option"><label>Attack amount <input type="number" id="action-amount" value="1" step="1" min="1"></label></p>
                         <fieldset id="live-bundle"><legend>Transfer bundle</legend>
@@ -72,6 +78,7 @@
                     <h2>Game history</h2><div id="public-log"></div>
                     <h2>Personal activity</h2><div id="personal-log"></div>
                 </section>
+                <% if (game.controller) { %><%- include('../../partials/game/sandbox-controls.ejs') %><% } %>
             </aside>
         </div>
         <nav class="command-dock" aria-label="Mobile live controls">
@@ -83,13 +90,15 @@
             </div>
         </nav>
     </section>
-    <%- include('../../partials/game/planning.ejs', { readonlyPlan: false }) %>
+    <% if (!game.controller) { %><%- include('../../partials/game/planning.ejs', { readonlyPlan:false }) %><% } %>
 </main>
 <script type="application/json" id="bop-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
 <script src="/js/game-engine/range-rules.js"></script>
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
-<%- include('../../partials/game/planning-scripts.html') %>
+<% if (!game.controller) { %><%- include('../../partials/game/planning-scripts.html') %><% } else { %>
+<script src="/js/game-engine/bop-path.js"></script><script src="/js/game/bop-plan-arrows.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
+<% } %>
 <script src="/js/game/bop-player.js"></script>
 <%- include('../../partials/footer.html') %>
 </body>

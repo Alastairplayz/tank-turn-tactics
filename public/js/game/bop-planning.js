@@ -5,7 +5,7 @@
     const readonly = Boolean(e('saved-plan-data'));
     const engine = bopPlanner;
     const { fields, bounds, forecast } = bopEstimates;
-    const { same, key, route } = bopPath;
+    const { same, key, trace } = bopPath;
     let live = e('bop-data') ? JSON.parse(e('bop-data').textContent) : null;
     const endpoint = live && '/game/' + live._id + '/plans';
     let plan;
@@ -22,8 +22,7 @@
     let mode = 'move';
     let tab = 'orders';
     let intelTab = 'reserves';
-    let waypoints = [];
-    const bridgeChoices = new Map();
+    let steps = [];
     let destination = null;
     let pending = null;
     let armed = false;
@@ -32,6 +31,8 @@
     let previewPath;
     let draftSequence = 0;
     const drafts = new Map();
+    const intelDrafts = new Map();
+    const intelErrors = new Map();
     const text = (id, value) => { e(id).textContent = value; };
     const actor = () => engine.find(view, actorId);
     const subject = () => engine.find(view, intelId);
@@ -64,7 +65,14 @@
         node.value = String(selectedValue);
     }
 
+    const editingDrafts = id => {
+        if (!intelDrafts.has(id)) intelDrafts.set(id, new Map());
+        return intelDrafts.get(id);
+    };
+    const hasIntelDrafts = () => [...intelDrafts.values()].some(entries => entries.size);
     function setPlan(input, changed = false) {
+        intelDrafts.clear();
+        intelErrors.clear();
         plan = input;
         commands = [...input.commands];
         latest = engine.replay(plan.baseline, commands);
@@ -78,7 +86,7 @@
         selected = actor()?.position || { x: 0, y: 0 };
         pending = destination = null;
         armed = false;
-        waypoints = [];
+        steps = [];
         returnSelection = null;
         highlighted = null;
         e('plan-name').value = plan.name;
@@ -94,7 +102,7 @@
     }
 
     function newPlan(stage) {
-        if (!canEdit() || dirty && !confirm('Discard unsaved work and create a new scenario?')) return;
+        if (!canEdit() || (dirty || hasIntelDrafts()) && !confirm('Discard unsaved work and create a new scenario?')) return;
         create(stage);
     }
 
@@ -103,11 +111,11 @@
     }
 
     function historyTo(index) {
-        if (review === null && index !== commands.length) returnSelection = { selected, actorId, intelId, destination, pending, waypoints, armed };
+        if (review === null && index !== commands.length) returnSelection = { selected, actorId, intelId, destination, pending, steps, armed };
         review = index === commands.length ? null : index;
         view = review === null ? latest : engine.replay(plan.baseline, commands.slice(0, index));
         if (review === null && returnSelection) {
-            ({ selected, actorId, intelId, destination, pending, waypoints, armed } = returnSelection);
+            ({ selected, actorId, intelId, destination, pending, steps, armed } = returnSelection);
             returnSelection = null;
         }
         message();
@@ -125,14 +133,15 @@
         dirty = true;
         pending = destination = null;
         armed = false;
-        waypoints = [];
+        steps = [];
         highlighted = null;
         message(kind === 'undo' ? 'Undid one hypothetical command.' : 'Reapplied one hypothetical command.');
         render(true);
     }
 
     function apply(command, clear = false, renderAfter = true) {
-        if (!canEdit() || commands.length >= 500) return false;
+        if (!canEdit()) { message('Historical checkpoints and observer reviews are read-only.'); return false; }
+        if (commands.length >= 500) { message('This plan has reached 500 commands. Start a fresh scenario or undo a command.'); return false; }
         const result = engine.run(latest, command);
         if (result.error) {
             message(result.error);
@@ -146,7 +155,7 @@
         if (clear) {
             pending = destination = null;
             armed = false;
-            waypoints = [];
+            steps = [];
             e('plan-outcome').replaceChildren();
         }
         if (renderAfter) {
@@ -166,8 +175,7 @@
         mode = value;
         pending = destination = null;
         armed = false;
-        waypoints = [];
-        bridgeChoices.clear();
+        steps = [];
         message();
         render(false);
     }
@@ -179,18 +187,34 @@
         mode = 'move';
         pending = destination = null;
         armed = false;
-        waypoints = [];
-        bridgeChoices.clear();
+        steps = [];
         message();
     }
 
+    function appendStep(tile) {
+        const active = actor();
+        if (!canEdit() || !active?.alive || !active.position) return false;
+        if (trace(view, active.position, steps).error) { message('Trim or clear the invalid route.'); return false; }
+        const built = steps.some(step => step.buildBridge && same(step,tile));
+        const point = { ...tile, buildBridge: !built && view.terrainRows[tile.y][tile.x] === 'R' && e('plan-bridge').checked };
+        const preview = trace(view, active.position, [...steps, point]);
+        if (preview.error) { message(preview.error); return false; }
+        steps.push(point);
+        destination = selected = tile;
+        pending = null;
+        message();
+        render(false);
+        return true;
+    }
+
     function select(tile, event) {
+        const occupant = view.players.find(player => player.alive && same(player.position,tile));
+        if (mode === 'move' && canEdit() && !event?.shiftKey
+            && (steps.length || !occupant)) { appendStep(tile); return; }
         selected = tile;
         armed = true;
-        const occupant = target();
         if (occupant) intelId = occupant._id;
         if (occupant && (mode === 'inspect' || mode === 'move' || event?.shiftKey)) chooseActor(occupant._id);
-        if (!occupant && mode === 'move' && canEdit()) destination = tile;
         pending = null;
         e('plan-outcome').replaceChildren();
         render(true);
@@ -201,9 +225,10 @@
         if (!active?.alive || !active.position || !canEdit()) return null;
         if (pending) return pending;
         const start = { actor: actorId };
-        if (mode === 'move' && destination) {
-            previewPath = route(view, active.position, [...waypoints, destination], e('plan-bridge').checked, bridgeChoices);
-            if (previewPath?.path.length) return { type: 'move', ...start, path: previewPath.path };
+        if (mode === 'move' && steps.length) {
+            const hi = field => bounds(active.stats[field])?.[1];
+            previewPath = trace(view, active.position, steps, { ap: hi('ap'), wood: hi('wood') });
+            if (!previewPath.error) return { type: 'move', ...start, path: [...steps] };
         }
         if (armed && mode === 'attack' && target() && target()._id !== actorId) {
             return { type: 'attack', ...start, target: target()._id, amount: asNumber(e('plan-amount')),
@@ -251,12 +276,6 @@
             view.factories.filter(factory => same(selected, factory));
         drawBopMap(board, mapState(), {
             selected, actor: actorId, onSelect: select,
-            onDrag: canEdit() ? (id, tile) => {
-                if (!engine.find(view, id)?.alive || view.players.some(player => player.alive && same(player.position, tile))) return;
-                chooseActor(id);
-                selected = destination = tile;
-                render(true);
-            } : null,
             badge: player => ({
                 text: e('plan-expanded').checked ? ['ap', 'wood', 'metal'].map(field => describe(player.stats[field], true)).join('/') : describe(player.stats.ap, true),
                 label: fields.map(field => field.toUpperCase() + ' ' + describe(player.stats[field])).join('; ')
@@ -302,8 +321,10 @@
         const classification = { guaranteed: 'Guaranteed within estimates', conditional: 'Conditional within estimates',
             unaffordable: 'Unaffordable within estimates', unknown: 'Unknown required estimate' }[result?.classification];
         const subtitle = result ? [classification, costs.length ? costs.join(' + ') : result.error ? '' : 'Free', ...beforeAfter(result), result.recipient && 'Recipient ' + result.recipient, result.error].filter(Boolean).join(' · ')
-            : mode === 'move' && destination ? 'No legal route to this destination.' : 'Select a destination, target or tile operation.';
-        text('plan-cost', subtitle);
+            : mode === 'move' && destination ? (previewPath?.error || 'Select each orthogonally adjacent tile.') : 'Select a destination, target or tile operation.';
+        const capture = previewPath?.captures?.filter(site=>site.owner!==actor()?._id) || [];
+        text('plan-cost', subtitle + (capture.length ? ' · Captures ' + capture.map(coordinateLabel).join(', ') : ''));
+        text('plan-clear',mode==='move'?'Clear route':'Cancel order');
         const assumptions = (result?.assumptions || []).map(({ actor, field, previous, value }) => {
             const p = document.createElement('p');
             p.textContent = engine.find(view, actor).name + ' · ' + field.toUpperCase() + ' ' + describe(previous, true)
@@ -315,8 +336,14 @@
         button.textContent = result?.assumptions.length ? 'Simulate under this assumption' : 'Simulate';
         button.disabled = !canEdit() || !result || Boolean(result.error) || commands.length >= 500;
         button.onclick = () => order && apply({ ...order, confirm: true }, true);
-        const riverTiles = (order?.path || []).filter(step => view.terrainRows[step.y][step.x] === 'R');
-        renderBridgeChoices(e('plan-bridge-steps'), riverTiles, bridgeChoices, () => drawOrders(true));
+        listManualRoute(e('plan-bridge-steps'), previewPath?.error ? null : previewPath, {
+            trim: length => { steps = steps.slice(0, length); destination = steps.at(-1) || null; selected = destination || actor().position; drawOrders(true); },
+            bridge: (index, build) => {
+                steps[index] = { ...steps[index], buildBridge: build };
+                if (build) steps = steps.map((step,i) => i > index && same(step, steps[index]) ? { ...step, buildBridge:false } : step);
+                drawOrders(true);
+            }
+        });
         const buying = e('plan-forecast').checked && result && (result.forecast || (order?.type && result.classification !== 'blocked'
             && !result.error && result.cost.ap > 0 && forecast(actor().stats.ap, result.cost.ap, view.round, view.settings.apIncome, view.pending.apIncome)));
         text('plan-forecast-message', buying ? 'AP only · earliest possible ' + (buying.possible === null ? 'not reachable within forecast' : 'R' + buying.possible)
@@ -356,47 +383,99 @@
         }, !canEdit())));
     }
 
+    function draftSummary(player) {
+        const fields = player ? [...editingDrafts(player._id).keys()] : [];
+        text('plan-draft-status', fields.length ? 'Unapplied edits: ' + fields.map(field => field.toUpperCase()).join(', ') : '');
+        e('plan-apply-estimates').disabled = !canEdit() || !fields.length;
+        e('plan-apply-estimates').onclick = () => player && applyEstimates(player);
+    }
+
+    function applyEstimates(player, only) {
+        if (!canEdit()) return;
+        const drafts = editingDrafts(player._id);
+        const fieldsToApply = only ? [only] : [...drafts.keys()];
+        const values = {};
+        let invalid = false;
+        for (const field of fieldsToApply) {
+            const draft = drafts.get(field);
+            if (!draft) continue;
+            const num = value => typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+            const input = draft.kind === 'exact' ? { kind: 'exact', value: num(draft.first) }
+                : draft.kind === 'interval' ? { kind: 'interval', min: num(draft.first), max: num(draft.second) }
+                : { kind: 'unknown' };
+            const id = player._id + '-' + field;
+            try {
+                values[field] = bopEstimates.normalize(input, field, view.settings, player.alive);
+                intelErrors.delete(id);
+            } catch (error) {
+                intelErrors.set(id, error.message);
+                invalid = true;
+            }
+        }
+        if (invalid) { message('Correct the marked estimates. None were applied.'); showIntel(); return; }
+        if (!Object.keys(values).length) return;
+        if (apply({ type: 'estimates', actor: player._id, values }, false, false)) {
+            for (const field of fieldsToApply) drafts.delete(field);
+            message('Estimates applied together.');
+            render(true);
+        }
+    }
+
     function fieldEditor(player, field) {
         const estimate = player.stats[field];
+        const saved = editingDrafts(player._id).get(field);
+        const id = player._id + '-' + field;
         const row = document.createElement('fieldset');
         const legend = document.createElement('legend');
         legend.textContent = field.toUpperCase() + ' · ' + describe(estimate);
         const label = document.createElement('label');
         label.textContent = field.toUpperCase() + ' estimate type ';
         const kind = document.createElement('select');
+        kind.id = 'intel-kind-' + id;
         options(kind, [['exact', 'Exact'], ['interval', 'Interval'], ['unknown', 'Unknown']],
-            estimate.kind === 'unknown' ? 'exact' : estimate.kind);
+            saved?.kind ?? (estimate.kind === 'unknown' ? 'exact' : estimate.kind));
         label.append(kind);
         const [first, second] = ['Value or minimum', 'Maximum'].map((caption, index) => {
             const wrapper = document.createElement('label');
             wrapper.textContent = field.toUpperCase() + ' ' + caption + ' ';
             const control = document.createElement('input');
-            control.type = 'number';
-            control.step = '1';
-            control.min = field === 'hp' || field === 'range' ? '1' : '0';
-            control.max = String(bopEstimates.limit(field, view.settings));
-            control.value = bounds(estimate)?.[index] ?? '';
+            control.id = 'intel-value-' + index + '-' + id;
+            control.type = 'text';
+            control.inputMode = 'numeric';
+            control.autocomplete = 'off';
+            control.value = saved ? (index ? saved.second : saved.first) : bounds(estimate)?.[index] ?? '';
+            control.setAttribute('aria-describedby', 'intel-error-' + id);
             wrapper.append(control);
             return { wrapper, control };
         });
+        const error = document.createElement('p');
+        error.id = 'intel-error-' + id;
+        error.className = 'error';
+        error.textContent = intelErrors.get(id) || '';
+        if (error.textContent) for (const input of [first.control, second.control]) input.setAttribute('aria-invalid', 'true');
         function toggle() {
             first.wrapper.hidden = kind.value === 'unknown';
             second.wrapper.hidden = kind.value !== 'interval';
         }
-        kind.onchange = toggle;
+        const capture = () => {
+            editingDrafts(player._id).set(field, { kind: kind.value, first: first.control.value, second: second.control.value });
+            draftSummary(player);
+        };
+        kind.onchange = () => { toggle(); capture(); };
+        first.control.oninput = second.control.oninput = capture;
         toggle();
-        row.append(legend, label, first.wrapper, second.wrapper, actionButton('Apply ' + field.toUpperCase(), () => {
-            const value = kind.value === 'exact' ? { kind: 'exact', value: asNumber(first.control) }
-                : kind.value === 'interval' ? { kind: 'interval', min: asNumber(first.control), max: asNumber(second.control) }
-                : { kind: 'unknown' };
-            apply({ type: 'estimate', actor: player._id, field, value });
-        }, !canEdit() || !player.alive));
+        row.append(legend, label, first.wrapper, second.wrapper, error,
+            actionButton('Apply ' + field.toUpperCase(), () => applyEstimates(player, field), !canEdit() || !player.alive));
         row.disabled = !canEdit() || !player.alive;
         return row;
     }
 
     function showIntel() {
         const player = subject();
+        const active = document.activeElement;
+        const activeId = active?.id;
+        const selection = active?.type === 'text' ? [active.selectionStart,active.selectionEnd,active.selectionDirection] : null;
+        draftSummary(player);
         const inputs = player ? (intelTab === 'range' ? ['range'] : ['hp', 'ap', 'wood', 'metal']).map(field => fieldEditor(player, field)) : [];
         if (player && intelTab === 'range') {
             const current = bounds(player.stats.range);
@@ -412,6 +491,11 @@
             }, !canEdit()));
         }
         e('plan-fields').replaceChildren(...inputs);
+        if (activeId?.startsWith('intel-')) {
+            const replacement = e(activeId);
+            replacement?.focus({ preventScroll: true });
+            if (replacement && selection && replacement.type === 'text') replacement.setSelectionRange(...selection);
+        }
 
         const box = e('plan-edit-extras');
         const blocks = [];
@@ -495,6 +579,7 @@
             + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
         text('plan-meta', plan.name + ' · ' + (dirty ? 'Unsaved changes' : 'Saved')
             + ' · Live revision ' + plan.baseline.baseRevision
+            + (live?.epoch && plan.baseline.epoch !== live.epoch ? ' · Earlier test epoch' : '')
             + (live && live.revision > plan.baseline.baseRevision ? ' · Live has advanced' : '')
             + (plan.parent ? ' · Forked from ' + plan.parent.name + ' at R' + plan.parent.round + ' #' + plan.parent.checkpoint : '')
             + (plan.updatedAt ? ' · Saved ' + new Date(plan.updatedAt).toLocaleString() : ''));
@@ -523,11 +608,26 @@
         e('plan-bundle').disabled = !canEdit();
         e('plan-edit-target').disabled = !target();
         e('plan-act-selected').disabled = !target() || !canEdit();
-        const log = view.events.slice().reverse().map(event => actionButton(
-            'R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type
-            + (event.assumptions?.length ? ' · ' + event.assumptions.map(item => item.field + ' ' + describe(item.value, true)).join(', ') : ''),
-            () => { highlighted = event.checkpoint; drawOrders(true); }
-        ));
+        const log = view.events.slice().reverse().map(event => {
+            const button = actionButton('R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type
+                + (event.assumptions?.length ? ' · ' + event.assumptions.map(item => item.field + ' ' + describe(item.value, true)).join(', ') : ''),
+                () => { highlighted = event.checkpoint; drawOrders(true); });
+            if (!event.steps?.length) return button;
+            const entry = document.createElement('div');
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = 'Route from ' + coordinateLabel(event.from) + ' · ' + event.steps.length + ' steps';
+            const list = document.createElement('ol');
+            for (const step of event.steps) {
+                const row = document.createElement('li');
+                row.textContent = coordinateLabel(step) + ' · ' + step.cost.ap + ' AP'
+                    + (step.cost.wood ? ' + ' + step.cost.wood + ' wood' : '') + (step.buildBridge ? ' · Built bridge' : '');
+                list.append(row);
+            }
+            details.append(summary,list);
+            entry.append(button,details);
+            return entry;
+        });
         e('plan-history').replaceChildren(...log);
         if (updateIntel) showIntel();
         tileOptions();
@@ -545,7 +645,7 @@
     async function list() {
         const saved = await request(endpoint);
         options(e('plan-select'), [['', 'Choose a saved plan'],
-            ...saved.map(item => [item.id, item.name + ' · R' + item.round]),
+            ...saved.map(item => [item.id, item.name + ' · R' + item.round + (live.epoch && item.epoch !== live.epoch ? ' · Earlier test epoch' : '')]),
             ...[...drafts].map(([id, item]) => [id, item.name + ' · local draft'])], plan?.id || '');
     }
     async function save() {
@@ -560,13 +660,14 @@
             plan = saved;
             dirty = false;
             await list();
-            message('Saved. Enrolled observers can review this copy.');
+            message(hasIntelDrafts() ? 'Saved applied estimates. Unapplied intelligence drafts remain local.' : 'Saved. Enrolled observers can review this copy.');
         } catch (error) { message(error.message); }
         finally { working = false; render(true); }
     }
 
     function fork(name, index) {
         if (readonly || working) return;
+        if (hasIntelDrafts() && !confirm('Unapplied intelligence drafts are excluded from branches. Discard those drafts?')) return;
         if (dirty) {
             draftSequence++;
             drafts.set('draft-' + draftSequence, { ...plan, commands: [...commands] });
@@ -600,8 +701,13 @@
         'plan-arrow-type', 'plan-forecast', 'plan-outcome', 'plan-bridge'].forEach(id => { e(id).onchange = () => drawOrders(true); });
     e('plan-actor').onchange = event => { chooseActor(event.target.value); render(true); };
     e('plan-intel-actor').onchange = event => { intelId = event.target.value; showIntel(); };
-    e('plan-waypoint').onclick = () => { if (destination && canEdit()) { waypoints.push(destination); destination = null; drawOrders(true); } };
-    e('plan-unwaypoint').onclick = () => { waypoints.pop(); drawOrders(true); };
+    e('plan-undo-step').onclick = () => {
+        steps.pop();
+        destination = steps.at(-1) || null;
+        selected = destination || actor()?.position || selected;
+        drawOrders(true);
+    };
+    manualRoutePointer(board, () => mode === 'move' && canEdit() ? steps.at(-1) || actor()?.position : null, appendStep, message);
     e('plan-clear').onclick = () => setMode(mode);
     e('plan-clear-bundle').onclick = () => { for (const field of ['ap', 'wood', 'metal']) e('plan-send-' + field).value = 0; drawOrders(); };
     e('plan-checkpoint').onchange = event => historyTo(Number(event.target.value));
@@ -651,7 +757,7 @@
     e('plan-duplicate').onclick = () => fork(plan.name.slice(0, 68) + ' · copy', commands.length);
     e('plan-select').onchange = async event => {
         const id = event.target.value;
-        if (!id || working || (dirty && !confirm('Discard unsaved changes and open another plan?'))) {
+        if (!id || working || ((dirty || hasIntelDrafts()) && !confirm('Discard unsaved changes and open another plan?'))) {
             e('plan-select').value = plan?.id || '';
             return;
         }
@@ -673,5 +779,5 @@
             message('Saved plan deleted.');
         } catch (error) { message(error.message); }
     };
-    window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('beforeunload', event => { if (dirty || hasIntelDrafts()) { event.preventDefault(); event.returnValue = ''; } });
 })();

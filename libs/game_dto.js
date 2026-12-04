@@ -21,7 +21,7 @@ function legacyPlayer(player, viewer) {
 
 function listing(game, players) {
     return { _id: game._id, name: game.name, startedAt: game.startedAt, hasStarted: game.hasStarted,
-        ruleset: game.ruleset || 'legacy', status: game.bop?.status, players };
+        ruleset: game.ruleset || 'legacy', status: game.bop?.status, mode: game.ruleset === 'bop-002' ? game.bop?.mode || 'standard' : 'legacy', players };
 }
 
 function legacyGame(game, players, viewer) {
@@ -41,8 +41,9 @@ function bopGame(game, viewer, portraits = new Set()) {
     const self = viewer == null ? undefined : state.players.find(player => player.user === viewer);
     const see = self?.hp > 0;
     const players = state.players.map(player => {
-        const data = { _id: player.id, name: player.name, color: player.color, position: coords(player.position),
+        const data = { _id: player.id, name: player.name, color: player.color, position: coords(state.status === 'lobby' && state.mode === 'sandbox' ? player.spawn : player.position),
             alive: player.hp > 0 };
+        if (state.mode === 'sandbox') data.fictional = Boolean(player.fictional);
         if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id;
         if (player === self) Object.assign(data, {
             user_id: viewer, hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
@@ -66,18 +67,18 @@ function bopGame(game, viewer, portraits = new Set()) {
     });
     const publicLog = state.audit.flatMap(event => event.public
         ? [{ timestamp: event.timestamp, round: event.round, action: event.action,
-            actor: state.players.find(player => player.user === event.actor)?.id || null, ...event.public }]
+            actor: event.details?.actingId || state.players.find(player => player.user === event.actor)?.id || null, ...event.public }]
         : []);
 
     const activity = self ? state.audit.flatMap(event => {
         const details = event.details || {};
-        const ownAction = event.actor === viewer;
+        const ownAction = event.details?.actingId ? event.details.actingId === self.id : event.actor === viewer;
         const received = details.target === self.id;
         const entry = { action: event.action, round: event.round, timestamp: event.timestamp };
         if (['transfer', 'transferBundle'].includes(event.action) && (ownAction || received)) {
             return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
                 amounts: details.amounts || { [details.resource]: details.count },
-                other: ownAction ? details.target : state.players.find(player => player.user === event.actor)?.id }];
+                other: ownAction ? details.target : event.details?.actingId || state.players.find(player => player.user === event.actor)?.id }];
         }
         if (event.action === 'attack' && (ownAction || received)) {
             return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
@@ -103,7 +104,21 @@ function bopGame(game, viewer, portraits = new Set()) {
         factories, forts, loot, publicLog, winner: state.winner,
         revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt,
         settingsVersion: state.settingsVersion, settings: { ...state.settings }, pending: { ...state.pending },
-        minuteMode: state.minuteMode };
+        minuteMode: state.minuteMode, timingVersion: state.timingVersion, clockMode: state.clockMode || 'timed',
+        epoch: state.epoch, capacity: state.status === 'lobby' ? require('./bop/map').spawnCandidates(state.map).length : undefined };
 }
 
-module.exports = { legacyGame, legacyPlayer, bopGame, listing };
+function sandboxGame(game, viewer, portraits) {
+    const state = game.bop;
+    const view = bopGame(game,viewer,portraits);
+    const players = state.players.map((actor,index) => ({
+        ...view.players[index], fictional: Boolean(actor.fictional),
+        hp: actor.hp, ap: actor.ap, wood: actor.wood, metal: actor.metal, range: actor.range,
+        effectiveRange: effectiveRange(state,actor)
+    }));
+    return { ...view, controller: true, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
+        interventions: state.audit.filter(event => event.details?.test || event.details?.actingId).map(event =>
+            ({ actor: event.actor === viewer ? 'You' : 'Another authorized controller', round:event.round, action:event.action, details:event.details })) };
+}
+
+module.exports = { sandboxGame, legacyGame, legacyPlayer, bopGame, listing };

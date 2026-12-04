@@ -64,8 +64,8 @@
                 <button type="button" id="plan-edit-actor">Edit acting player estimates</button>
                 <button type="button" id="plan-edit-target">Edit selected player estimates</button>
                 <button type="button" id="plan-act-selected">Act as selected player</button>
-                <p id="plan-bridge-option"><label><input type="checkbox" id="plan-bridge"> Prefer bridge construction on route</label>
-                    <button type="button" id="plan-waypoint">Add waypoint</button><button type="button" id="plan-unwaypoint">Undo waypoint</button></p><div id="plan-bridge-steps"></div>
+                <p id="plan-bridge-option"><label><input type="checkbox" id="plan-bridge"> Build on newly selected river steps</label>
+                    <button type="button" id="plan-undo-step">Undo last step</button></p><ol id="plan-bridge-steps"></ol>
                 <p id="plan-attack-amount"><label>Attack amount <input type="number" id="plan-amount" min="1" value="1" step="1"></label></p>
                 <fieldset id="plan-bundle"><legend>Transfer bundle</legend>
                     <% for (const field of ['ap','wood','metal']) { %>
@@ -95,6 +95,8 @@
                     <button type="button" data-plan-intel="reserves" aria-pressed="true">Intelligence estimates</button>
                     <button type="button" data-plan-intel="range" aria-pressed="false">Upgrades</button>
                 </div>
+                <p id="plan-draft-status" role="status"></p>
+                <button type="button" id="plan-apply-estimates">Apply estimates</button>
                 <div id="plan-fields"></div>
                 <div id="plan-edit-extras"></div>
             </section>

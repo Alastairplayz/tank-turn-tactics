@@ -1,0 +1,11 @@
+<nav class="shell-nav" aria-label="Game navigation">
+    <a href="/">Balance of Power</a>
+    <a href="/create-game">Create game</a>
+    <a href="/join">Join by code</a>
+    <% if (typeof isAdmin !== 'undefined' && isAdmin) { %><a href="/admin">Admin</a><% } %>
+    <a href="/how-to-play">How to play</a>
+    <a href="/credits">Credits</a>
+    <form action="/auth/logout" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>"><button type="submit">Sign out</button>
+    </form>
+</nav>

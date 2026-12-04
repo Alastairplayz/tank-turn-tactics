@@ -3,18 +3,22 @@
     const section = e('live-workspace');
     const board = e('bop-map');
     let game = JSON.parse(e('bop-data').textContent);
-    const self = () => game.players.find(player => player.user_id === game.user_id);
-    const endpoint = '/game/' + game._id;
+    const controller = game.controller === true;
+    let actorId = game.players.find(player => player.user_id === game.user_id && player.alive)?._id
+        || game.players.find(player => player.alive)?._id;
+    const self = () => controller ? game.players.find(player => player._id === actorId) || game.players[0]
+        : game.players.find(player => player.user_id === game.user_id);
+    const endpoint = '/game/' + game._id + (controller ? '/sandbox' : '');
     const { inRange } = rangeRules;
     const { same } = bopPath;
     let selected = self().position || { x: 0, y: 0 };
     let mode = 'inspect';
-    let waypoints = [];
+    let steps = [];
     let queued = null;
-    const bridgeChoices = new Map();
     let requested = false;
     let busy = false;
     let fetching = false;
+    let updateSandbox;
     const amount = id => e(id).value === '' ? NaN : e(id).valueAsNumber;
     const terrain = tile => game.terrainRows[tile.y][tile.x];
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
@@ -40,10 +44,11 @@
         if (queued) return queued;
         if (!self().position || !requested) return null;
         if (mode === 'move') {
-            const route = bopPath.route(game, self().position, [...waypoints, selected], e('build-cross').checked, bridgeChoices);
-            return route?.path.length ? { action: mode, title: 'Move to ' + coordinateLabel(selected), path: route.path,
-                steps: route.path.map((step, i) => ({ ...step, cost: route.costs[i] })), cost: { ap: route.ap, wood: route.wood } }
-                : { reason: 'Choose a reachable open destination.', cost: {} };
+            if (!steps.length) return null;
+            const trace = bopPath.trace(game, self().position, steps, self());
+            return trace.error ? { cost: {}, reason: 'Step ' + (trace.index + 1) + ': ' + trace.error }
+                : { action: mode, title: 'Move to ' + coordinateLabel(steps.at(-1)), path: steps, trace,
+                    steps: steps.map((step, i) => ({ ...step, cost: trace.costs[i] })), cost: { ap: trace.ap, wood: trace.wood } };
         }
         if (!['attack', 'transferBundle'].includes(mode)) return null;
         const target = occupant();
@@ -100,7 +105,24 @@
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
     }
+    function appendStep(tile) {
+        if (stateReason() || !self().position) return false;
+        const before = bopPath.trace(game, self().position, steps);
+        if (before.error) { write('action-status', 'The board changed. Trim or clear the invalid route.'); return false; }
+        const built = steps.some(step => step.buildBridge && same(step, tile));
+        const candidate = { ...tile, buildBridge: !built && terrain(tile) === 'R' && e('build-cross').checked };
+        const trace = bopPath.trace(game, self().position, [...steps, candidate]);
+        if (trace.error) { write('action-status', trace.error); return false; }
+        steps.push(candidate);
+        selected = tile;
+        requested = true;
+        queued = null;
+        write('action-status', '');
+        draw();
+        return true;
+    }
     function select(tile) {
+        if (mode === 'move') { if (!steps.length && same(tile,self().position)) return; appendStep(tile); return; }
         selected = tile;
         requested = true;
         queued = null;
@@ -111,8 +133,7 @@
         mode = value;
         requested = false;
         queued = null;
-        waypoints = [];
-        bridgeChoices.clear();
+        steps = [];
         write('action-status', '');
         draw();
     }
@@ -133,13 +154,16 @@
         const player = self();
         const tile = occupant();
         const terrainCost = bopRules.stepCost(game.settings, terrain(selected));
+        const cache = game.loot.find(item => same(item,selected));
         const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(),
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
-            game.loot.some(cache => same(cache, selected)) && 'Loot cache'];
+            cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
         write('tile-details', info.filter(Boolean).join(' · '));
         write('live-inspector', info.filter(Boolean).join(' · ') + (tile && tile !== player ? ' · Opponent reserves, HP and range unknown.' : ''));
-        write('opponent-stats', tile && tile !== player ? 'Opponent reserves, HP and range unknown.' : '');
-        write('live-mobile-selected', coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
+        write('opponent-stats', tile && tile !== player ? (controller
+            ? 'HP ' + tile.hp + ' · AP ' + tile.ap + ' · Wood ' + tile.wood + ' · Metal ' + tile.metal + ' · Range ' + tile.range
+            : 'Opponent reserves, HP and range unknown.') : '');
+        write('live-mobile-selected', (game.mode === 'sandbox' ? 'Sandbox · ' : '') + coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
     }
 
     function orders() {
@@ -154,12 +178,19 @@
             const builds = current.path.filter(tile => tile.buildBridge).length;
             preview = (captures.length ? ' · Captures ' + captures.map(coordinateLabel).join(', ') : '') + (builds ? ' · Builds ' + builds + ' bridge tiles' : '');
         }
-        write('mode-hint', stateReason() || (mode === 'move' ? 'Select a destination. Compare routes with or without bridge construction.'
+        write('mode-hint', stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
             : mode === 'attack' ? 'Choose a target. Exact effects depend on hidden HP and defenses.'
             : mode === 'transferBundle' ? 'Select one recipient and enter all amounts to send together.' : 'Select a tile to inspect or choose an order.'));
         write('primary-reason', current ? [current.title, price(current.cost), before, reason].filter(Boolean).join(' · ') + preview : reason);
-        const riverTiles = (current?.path || []).filter(step => terrain(step) === 'R');
-        renderBridgeChoices(e('live-bridge-steps'), riverTiles, bridgeChoices, draw);
+        listManualRoute(e('live-bridge-steps'), current?.trace, {
+            trim: length => { steps = steps.slice(0, length); selected = steps.at(-1) || self().position; draw(); },
+            bridge: (index, build) => {
+                steps[index] = { ...steps[index], buildBridge: build };
+                if (build) steps = steps.map((step,i) => i > index && same(step, steps[index]) ? { ...step, buildBridge:false } : step);
+                draw();
+            }
+        });
+        write('clear-path',mode==='move'?'Clear route':'Cancel order');
         const commit = e('primary-action');
         commit.disabled = !current?.action || Boolean(reason);
         commit.textContent = current?.title ? 'Confirm ' + current.title : 'Confirm order';
@@ -184,6 +215,10 @@
             let value = actor ? actor + ' · ' + event.action + (target ? ' → ' + target : '') : event.action;
             if (event.action === 'settings') value = 'Rules changed · ' + Object.entries(event.changes).map(([key,v]) => key + ' ' + v).join(', ');
             if (event.action === 'jury') value = target + ' received a jury award of ' + event.amount + ' AP';
+            if (event.action === 'forceRound') value = 'An observer advanced one round and restarted the deadline.';
+            if (event.action === 'sandbox:reset') value = 'A controller restored the opening test setup.';
+            if (event.action === 'sandbox:advance') value = 'A controller advanced the manual test clock.';
+            if (event.action === 'sandbox:clock') value = 'A controller changed the test clock.';
             return line('R' + event.round + ' · ' + value);
         }));
         e('personal-log').replaceChildren(...(game.activity || []).slice().reverse().map(event => line('R' + event.round + ' · '
@@ -198,7 +233,7 @@
         const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - Date.now()) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
         write('round-status', 'R' + game.roundNumber + ' · ' + (winner ? winner.name + ' won' : game.status)
-            + ' · ' + game.players.filter(p => p.alive).length + '/' + game.players.length + ' living'
+            + (game.clockMode === 'manual' ? ' · Manual clock' : '') + ' · ' + game.players.filter(p => p.alive).length + '/' + game.players.length + ' living'
             + (seconds === null ? '' : ' · Next in ' + Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds / 60) % 60 + 'm ' + seconds % 60 + 's'));
     }
 
@@ -234,6 +269,7 @@
         details();
         orders();
         displayHistory();
+        updateSandbox?.(false);
     }
 
     function publish() { document.dispatchEvent(new CustomEvent('bop-live', { detail: game })); }
@@ -247,6 +283,7 @@
             if (!force && latest.revision <= game.revision) return;
             if (latest.revision < game.revision) return;
             game = latest;
+            updateSandbox?.(false);
             queued = null;
             publish();
             if (!section.hidden) draw();
@@ -262,7 +299,7 @@
             const { action, target, path, amount, amounts } = current;
             const response = await sessionRequest(endpoint + '/action', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision })
+                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision, ...(controller ? { actor: actorId } : {}) })
             });
             if (!response.ok) {
                 write('action-status', (await response.text()) + ' Review the updated order and confirm again.');
@@ -274,9 +311,8 @@
             if (action === 'transferBundle') for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0;
             write('action-status', current.title + ' completed.');
             requested = false;
-            waypoints = [];
-            bridgeChoices.clear();
-            queued = null;
+            steps = [];
+                queued = null;
             publish();
         } catch (error) {
             write('action-status', 'The request could not be confirmed. Review state before trying again.');
@@ -300,10 +336,11 @@
     }; });
     for (const id of ['action-amount', 'live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
     e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
-    e('live-waypoint').onclick = () => { if (order()?.path) { waypoints.push(selected); requested = false; draw(); } };
-    e('live-unwaypoint').onclick = () => { waypoints.pop(); draw(); };
+    e('live-undo-step').onclick = () => { steps.pop(); selected = steps.at(-1) || self().position || selected; draw(); };
+    manualRoutePointer(board, () => mode === 'move' && !stateReason() ? steps.at(-1) || self().position : null,
+        appendStep, message => write('action-status', message));
     e('clear-path').onclick = () => setMode(mode);
-    e('build-cross').onchange = e('live-factories').onchange = draw;
+    e('live-factories').onchange = draw;
     section.addEventListener('keydown', event => {
         if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
         const hotkey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
@@ -312,7 +349,29 @@
     });
     e('live-wood-icon').prepend(factorySymbol('wood'));
     e('live-metal-icon').prepend(factorySymbol('metal'));
-    e('planning-toggle').addEventListener('click', () => queueMicrotask(() => { if (!section.hidden) draw(); }));
+    e('planning-toggle')?.addEventListener('click', () => queueMicrotask(() => { if (!section.hidden) draw(); }));
+    if (controller) {
+        updateSandbox = sandboxControls({
+            getGame:()=>game, getActor:self, getTile:()=>selected,
+            choose:id=>{actorId=id;selected=self().position||selected;steps=[];queued=null;requested=false;},
+            changed:draw,
+            request:async (payload,kind)=>{
+                if(busy)return;
+                busy=true;
+                try{
+                    const response=await sessionRequest(endpoint+'/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+                    if(!response.ok){write('action-status',await response.text());if(response.status===409)await refresh(true);return;}
+                    game=await response.json();
+                    if(kind==='reset'||kind==='position'){steps=[];queued=null;requested=false;selected=self().position||selected;}
+                    updateSandbox(true);
+                    write('action-status',kind==='reset'?'Opening restored · test epoch '+game.epoch:'Test intervention recorded.');
+                }catch(error){write('action-status',error.message);}
+                finally{busy=false;draw();}
+            }
+        });
+        updateSandbox(true);
+    }
+
     async function portrait(method) {
         const image = e('live-portrait').files[0];
         if (method === 'PUT' && !image) return write('action-status', 'Choose a PNG, JPEG or WebP first.');

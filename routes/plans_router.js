@@ -10,7 +10,7 @@ const planner = require('../public/js/game-engine/bop-planner');
 const { ID, MAX_PLANS, validatePlan } = require('../libs/bop/plan_validation');
 
 const summary = ({ baseline, commands, notes, ...plan }) => ({
-    ...plan, baseRevision: baseline.baseRevision, baseRound: baseline.round, steps: commands?.length ?? plan.checkpoint
+    ...plan, baseRevision: baseline.baseRevision, baseRound: baseline.round, epoch:baseline.epoch, steps: commands?.length ?? plan.checkpoint
 });
 
 const membership = guarded(async (req, res, next) => {
@@ -42,7 +42,7 @@ function checkRevision(req) {
 
 router.use(authenticate, membership);
 const summaryFields = 'owner plans.id plans.name plans.schemaVersion plans.revision plans.updatedAt plans.round '
-    + 'plans.checkpoint plans.parent plans.baseline.baseRevision plans.baseline.round';
+    + 'plans.checkpoint plans.parent plans.baseline.baseRevision plans.baseline.round plans.baseline.epoch';
 
 router.get('/', guarded(async (req, res) => {
     const archive = await BopPlan.findOne(req.planScope).select(summaryFields).lean();

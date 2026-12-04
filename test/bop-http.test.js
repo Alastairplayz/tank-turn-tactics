@@ -108,7 +108,8 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     expect((await observer(adminUrl + '/observe', 'POST')).status).toBe(302);
     expect((await observer(endpoint)).status).toBe(404);
     expect((await a(adminUrl + '/history')).status).toBe(403);
-    expect((await a(endpoint + '/start', 'PATCH')).status).toBe(204);
+    const currentLobby = (await a(endpoint)).json();
+    expect((await a(endpoint + '/start', 'PATCH', {revision:currentLobby.revision})).status).toBe(204);
     expect((await a(endpoint + '/start', 'PATCH')).status).toBe(409);
 
     game = await Game.findById(id).lean();
@@ -218,4 +219,103 @@ test('saved plans are isolated, revision checked, and available only to owner an
     expect((await observer(archive)).json()).toHaveLength(1);
     expect((await Game.findById(game.id).lean()).bop.players).toEqual(state.players);
     await BopPlan.deleteMany({ game:game.id });
+});
+
+test('Task 004 scopes lobby edits, timed advances and authoritative sandbox controls', async () => {
+    const [host, guest, admin] = await Promise.all([
+        createUser('task4host@example.test','integration-test-password'),
+        createUser('task4guest@example.test','integration-test-password'),
+        createUser('task4admin@example.test','integration-test-password',true)
+    ]);
+    const owner=client(), invited=client(), observer=client();
+    await Promise.all([signIn(owner,host.email),signIn(invited,guest.email),signIn(observer,admin.email)]);
+    const gameFor=async (session,input)=>{
+        const result=await session('/game','POST',input);
+        expect(result.status).toBe(302);
+        const id=result.location.split(/[=/]/).at(-1);
+        return { id,base:'/game/'+id, data:await Game.findById(id).lean() };
+    };
+    const standard=await gameFor(owner,{name:'Standard'});
+    const quick=await gameFor(owner,{name:'Quick',mode:'custom',duration:{value:1,unit:'minutes'}});
+    expect(standard.data.bop.settings.roundInterval).toBe(1440);
+    expect(quick.data.bop.settings.roundInterval).toBe(1);
+    expect((await invited(standard.base+'/setup','PATCH',{revision:0,customize:true,settings:{apIncome:2}})).status).toBe(403);
+    expect((await owner(standard.base+'/setup','PATCH',{revision:0,settings:{apIncome:2}})).status).toBe(400);
+    expect((await invited('/game/player','POST',{gameId:standard.data.inviteCode})).status).toBe(302);
+    expect((await invited(standard.base+'/setup','PATCH',{revision:1,customize:true})).status).toBe(403);
+    const observed='/admin/games/'+standard.id;
+    expect((await observer(observed+'/observe','POST',{})).status).toBe(302);
+    expect((await observer(observed)).text).toContain('Game setup');
+    const l=(await owner(standard.base)).json();
+    expect((await observer(standard.base+'/setup','PATCH',{revision:l.revision,customize:true,duration:{value:24,unit:'hours'},settings:{apIncome:2}})).status).toBe(200);
+    expect((await owner(standard.base+'/start','PATCH',{revision:l.revision})).status).toBe(409);
+    const latest=(await owner(standard.base)).json();
+    const simultaneous=await Promise.all([
+        owner(standard.base+'/start','PATCH',{revision:latest.revision}),
+        observer(standard.base+'/setup','PATCH',{revision:latest.revision,settings:{apIncome:3}})
+    ]);
+    expect(simultaneous.filter(result=>result.status<300)).toHaveLength(1);
+    expect(simultaneous.filter(result=>result.status===409)).toHaveLength(1);
+    const afterRace=(await owner(standard.base)).json();
+    if(!afterRace.hasStarted)expect((await owner(standard.base+'/start','PATCH',{revision:afterRace.revision})).status).toBe(204);
+    const running=(await owner(standard.base)).json();
+    expect((await owner(standard.base+'/action','POST',{actor:running.players[0]._id,action:'heal',revision:running.revision})).status).toBe(400);
+    expect((await owner(standard.base+'/sandbox')).status).toBe(404);
+    expect((await owner(standard.base+'/sandbox/control','POST',{action:'reset',revision:running.revision})).status).toBe(404);
+    expect((await owner(observed+'/control','POST',{action:'forceRound',confirm:true,reason:'Test',revision:running.revision})).status).toBe(403);
+    const forced=await observer(observed+'/control','POST',{action:'forceRound',confirm:true,reason:'Timing verification',revision:running.revision});
+    expect(forced.status).toBe(200);
+    const advanced=(await owner(standard.base)).json();
+    expect(advanced.roundNumber).toBe(1);
+    expect(advanced.publicLog.at(-1).action).toBe('forceRound');
+    expect(advanced.publicLog.at(-1)).not.toHaveProperty('reason');
+
+    expect((await owner('/game','POST',{mode:'sandbox',name:'Without warning'})).status).toBe(400);
+    const box=await gameFor(owner,{mode:'sandbox',name:'Solo',confirmSandbox:true});
+    expect(box.data.bop.players).toHaveLength(4);
+    expect(await Player.countDocuments({game_id:box.id})).toBe(0);
+    expect((await owner(box.base)).status).toBe(404);
+    const setup=(await owner(box.base+'/sandbox')).json();
+    expect(setup.controller).toBe(true);
+    expect((await invited('/game/player','POST',{gameId:box.data.inviteCode})).location).toContain('error=sandbox');
+    expect((await invited('/join?game='+box.data.inviteCode)).text).toContain('controller powers');
+    expect((await invited('/game/player','POST',{gameId:box.data.inviteCode,sandboxAcknowledged:true})).status).toBe(302);
+    expect((await invited(box.base+'/sandbox')).status).toBe(404);
+    expect((await invited(box.base+'/sandbox/action','POST',{action:'heal',actor:setup.players[0]._id})).status).toBe(404);
+    const fresh=(await owner(box.base+'/sandbox')).json();
+    expect((await owner(box.base+'/start','PATCH',{revision:fresh.revision})).status).toBe(204);
+    const started=(await owner(box.base+'/sandbox')).json();
+    expect(started.nextRoundAt).toBeNull();
+    const direct={action:'reserves',target:started.players[0]._id,values:{ap:8,wood:9},reason:'Test fixture',confirm:true,revision:started.revision};
+    expect((await owner(box.base+'/sandbox/control','POST',direct,false)).status).toBe(403);
+    expect((await owner(box.base+'/sandbox/control','POST',{...direct,target:advanced.players[0]._id})).status).toBe(400);
+    expect((await owner(box.base+'/sandbox/control','POST',direct)).status).toBe(200);
+    expect((await owner(box.base+'/sandbox/control','POST',direct)).status).toBe(409);
+    const snapshot=(await owner(box.base+'/sandbox')).json();
+    expect(snapshot.players[0]).toMatchObject({ap:8,wood:9});
+    const startTile = snapshot.players[0].position;
+    const nextTile = [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>({x:startTile.x+dx,y:startTile.y+dy}))
+        .find(tile=>snapshot.terrainRows[tile.y]?.[tile.x]
+            && !snapshot.players.some(player=>player.position.x===tile.x&&player.position.y===tile.y));
+    expect(nextTile).toBeDefined();
+    const moved = await owner(box.base+'/sandbox/action','POST',{action:'move',actor:snapshot.players[0]._id,path:[nextTile],revision:snapshot.revision});
+    expect(moved.status).toBe(200);
+    expect(moved.json().players[0].position).toEqual(nextTile);
+    const audit = (await Game.findById(box.id).lean()).bop.audit.at(-1);
+    expect(audit).toMatchObject({actor:host.id,action:'move',details:{actingId:snapshot.players[0]._id}});
+    const redacted=(await invited(box.base)).json();
+    expect(redacted.players.find(p=>p._id===snapshot.players[0]._id)).not.toHaveProperty('ap');
+    expect(redacted).not.toHaveProperty('interventions');
+    const planner = require('../public/js/game-engine/bop-planner');
+    const saved = await invited(box.base+'/plans','POST',{name:'Before reset',notes:'',baseline:planner.baseline(redacted),commands:[]});
+    expect(saved.status).toBe(201);
+    expect((await owner(box.base+'/sandbox/control','POST',{action:'advance',count:2,revision:moved.json().revision,confirm:true,reason:'Test time'})).status).toBe(200);
+    const reset=(await owner(box.base+'/sandbox')).json();
+    expect(reset.roundNumber).toBe(2);
+    const restored=await owner(box.base+'/sandbox/control','POST',{action:'reset',revision:reset.revision,confirm:true,reason:'Repeat'});
+    expect(restored.status).toBe(200);
+    expect(restored.json()).toMatchObject({epoch:2,roundNumber:0,nextRoundAt:null});
+    expect(restored.json().players).toHaveLength(5);
+    expect((await invited(box.base+'/plans')).json()[0]).toMatchObject({id:saved.json().id,epoch:1});
+    expect((await owner(standard.base)).json().revision).toBe(advanced.revision);
 });

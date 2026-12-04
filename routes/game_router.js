@@ -17,6 +17,10 @@ router.get('/:gameId/portrait/:playerId', Bop.portrait);
 router.get('/:gameId/player', guarded(gameController.getPlayerRequest));
 router.get('/:gameId/players', guarded(gameController.getPlayers));
 router.get('/:gameId', guarded(gameController.getGameRequest));
+router.get('/:gameId/sandbox', Bop.sandboxRead);
+router.post('/:gameId/sandbox/action', Bop.sandboxAction);
+router.post('/:gameId/sandbox/control', Bop.sandboxEdit);
+router.patch('/:gameId/setup', Bop.setup);
 router.post('/:gameId/action', Bop.action);
 router.patch('/:gameId/rename/:name', guarded(gameController.renamePlayerRequest));
 

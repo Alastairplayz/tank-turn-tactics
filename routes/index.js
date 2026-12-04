@@ -3,13 +3,14 @@ const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const Bop = require('../controllers/BopController');
+const defaultMap = require('../config/maps/riverlands-c.json');
 const { VERSION } = require('../libs/bop/store');
 const { getUserGames, getGame } = require("../controllers/GameController.js");
 
 // Pages
 router.get('/', Bop.guarded(async (req, res) => {
     if (req.isAuthenticated()) {
-        const games = await getUserGames(req.user.id)
+        const games = await getUserGames(req.user.id, req.user.admin === true)
 
         res.render('pages/index', { user: req.user.email, games: games, isAdmin: req.user.admin === true })
     } else {
@@ -32,10 +33,11 @@ router.get('/login', (req, res) => {
 
 // Join/create
 router.get('/create-game', isLoggedIn, (req, res) => {
-    res.render('pages/game/create', { name: req.user.email, isAdmin: req.user.admin === true } )
+    res.render('pages/game/create', { name: req.user.email, isAdmin: req.user.admin === true,
+        sandbox: req.query.mode === 'sandbox', defaultMap, setupConfig: Bop.formConfig() })
 })
 
-router.get('/join/:gameId?', (req, res) => {
+router.get('/join/:gameId?', Bop.guarded(async (req, res) => {
     const reference = req.params.gameId ?? req.query.game;
     const invitation = normalizeInvitation(reference);
     const error = req.query.error || (reference && !invitation ? 'invalid' : '');
@@ -43,8 +45,10 @@ router.get('/join/:gameId?', (req, res) => {
     if (!req.isAuthenticated()) {
         return res.redirect(invitationUrl('/login', invitation, error === 'invalid' ? 'invite' : undefined));
     }
-    res.render('pages/game/join', { name: req.user.email, invitation, error });
-})
+    const mode = invitation ? await Game.findOne(OBJECT_ID_PATTERN.test(invitation) ? { _id: invitation } : { inviteCode: invitation })
+        .select('bop.mode').lean() : null;
+    res.render('pages/game/join', { name: req.user.email, invitation, error, isAdmin:req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
+}))
 
 // Play
 router.get('/play', isLoggedIn, async (req, res, next) => {
@@ -56,16 +60,18 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
     try {
         const header = await Game.findById(gameId).select('creator_id').lean();
         if (!header) return res.redirect('/join?error=nonexistent');
-        const game = await getGame(gameId, req.user.id);
+        const game = await Bop.playPage(req,gameId) || await getGame(gameId, req.user.id);
         if (!game) return res.redirect(invitationUrl('/join', gameId));
 
         if (!game.inviteCode) game.inviteCode = await Game.ensureInviteCode(gameId);
         if (!game.inviteCode) return res.redirect('/join?error=nonexistent');
 
         if (game.hasStarted) {
-            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game });
+            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game) });
         } else {
-            res.render('pages/game/lobby', { isCreator: String(header.creator_id) === String(req.user.id), game });
+            const isCreator = String(header.creator_id) === String(req.user.id) || Boolean(game.controller);
+            if (game.ruleset === VERSION) res.render('pages/game/bop-lobby', { game, isCreator, setupConfig:Bop.formConfig(game), observer:false });
+            else res.render('pages/game/lobby', { game, isCreator });
         }
     } catch (error) {
         next(error);
@@ -90,6 +96,7 @@ router.get('/changelog', (req, res) => {
 router.get('/admin', isAdmin, (req, res) => res.render('pages/admin/admin-table'));
 router.get('/admin/games/:gameId', isAdmin, Bop.adminPage);
 router.post('/admin/games/:gameId/observe', isAdmin, Bop.enroll);
+router.get('/admin/games/:gameId/lobby-data', isAdmin, Bop.observerLobbyData);
 router.get('/admin/games/:gameId/history', isAdmin, Bop.history);
 router.post('/admin/games/:gameId/control', isAdmin, Bop.edit);
 
