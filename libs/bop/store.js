@@ -45,7 +45,7 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
 
 async function reconcileDueGames() {
     const cursor = Game.find({ ruleset: VERSION, 'bop.status': 'active',
-        'bop.nextRoundAt': { $lte: Date.now() } }).select('_id').lean().cursor();
+        'bop.clockMode': { $ne: 'manual' }, 'bop.nextRoundAt': { $type: 'number', $lte: Date.now() } }).select('_id').lean().cursor();
     for await (const { _id } of cursor) {
         try {
             await transition(_id);

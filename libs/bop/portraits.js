@@ -21,7 +21,7 @@ async function preparePortrait(buffer) {
 }
 
 async function portraitOwners(game) {
-    const ids = game.bop.players.map(player => player.user);
+    const ids = game.bop.players.map(player => player.user).filter(Boolean);
     const accounts = await User.find({ _id: { $in: ids }, 'portrait.id': { $exists: true } }).select('_id').lean();
     return new Set(accounts.map(account => String(account._id)));
 }

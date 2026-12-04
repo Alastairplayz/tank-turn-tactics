@@ -4,7 +4,7 @@ const sameBopTile = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y);
 const columnLabel = index => index < 26 ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] : columnLabel(Math.floor(index / 26) - 1) + columnLabel(index % 26);
 const coordinateLabel = tile => columnLabel(tile.x) + (tile.y + 1);
 
-function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, onDrag, overlay } = {}) {
+function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, overlay } = {}) {
     const focusKey = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const { width, height } = state.size;
     container.style.setProperty('--columns', width);
@@ -94,20 +94,6 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
             }
             tile.setAttribute('aria-label', tile.title);
             if (onSelect) tile.onclick = event => onSelect(position, event);
-            if (onDrag && player) {
-                tile.draggable = true;
-                tile.ondragstart = event => {
-                    event.dataTransfer.setData('text/plain', player._id);
-                    event.dataTransfer.effectAllowed = 'move';
-                };
-            }
-            if (onDrag) {
-                tile.ondragover = event => event.preventDefault();
-                tile.ondrop = event => {
-                    event.preventDefault();
-                    onDrag(event.dataTransfer.getData('text/plain'), position);
-                };
-            }
             markup.append(tile);
         }
     }
@@ -182,15 +168,70 @@ function boardControls(board, toolbar, size, locate) {
     requestAnimationFrame(fit);
 }
 
-function renderBridgeChoices(container, steps, choices, redraw) {
-    const entries = new Map(steps.map(step => [tileKey(step), step]));
-    container.replaceChildren(...[...entries].map(([id, step]) => {
-        const label = document.createElement('label');
-        const toggle = document.createElement('input');
-        toggle.type = 'checkbox';
-        toggle.checked = choices.get(id) ?? step.buildBridge;
-        toggle.onchange = () => { choices.set(id, toggle.checked); redraw(); };
-        label.append(toggle, ' Build on ' + coordinateLabel(step));
-        return label;
-    }));
+function manualRoutePointer(board, endpoint, append, feedback) {
+    let drag;
+    let suppress = false;
+    const tileAt = event => {
+        const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-key]');
+        if (!tile || !board.contains(tile)) return null;
+        const [x, y] = tile.dataset.key.split(',').map(Number);
+        return { x, y };
+    };
+    board.addEventListener('pointerdown', event => {
+        suppress = false;
+        const tile = tileAt(event);
+        if (event.pointerType === 'touch' || event.button !== 0 || !sameBopTile(tile, endpoint())) return;
+        drag = { id: event.pointerId, tile, x: event.clientX, y: event.clientY, started: false, stopped: false };
+    });
+    board.addEventListener('pointermove', event => {
+        if (!drag || drag.id !== event.pointerId || drag.stopped || !event.buttons) return;
+        if (!drag.started) {
+            if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+            drag.started = suppress = true;
+            board.setPointerCapture(event.pointerId);
+        }
+        const tile = tileAt(event);
+        if (sameBopTile(tile, drag.tile)) return;
+        if (!tile || Math.abs(tile.x - drag.tile.x) + Math.abs(tile.y - drag.tile.y) !== 1 || !append(tile)) {
+            drag.stopped = true;
+            feedback('Route stopped. Continue from its endpoint by selecting an adjacent tile.');
+            return;
+        }
+        drag.tile = tile;
+    });
+    const stop = () => { drag = undefined; };
+    board.addEventListener('pointerup', stop);
+    board.addEventListener('pointercancel', stop);
+    board.addEventListener('lostpointercapture', stop);
+    board.addEventListener('click', event => {
+        if (suppress && event.detail > 0) { event.stopImmediatePropagation(); suppress = false; }
+    }, true);
+}
+
+function listManualRoute(container, preview, options) {
+    const items = (preview?.path || []).map((step, index) => {
+        const row = document.createElement('li');
+        const price = preview.costs[index];
+        row.textContent = coordinateLabel(step) + ' · ' + price.ap + ' AP'
+            + (price.wood ? ' + ' + price.wood + ' wood' : '')
+            + (preview.unaffordable === index ? ' · first unaffordable step' : '');
+        if (price.terrain === 'R') {
+            const label = document.createElement('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = Boolean(step.buildBridge);
+            checkbox.onchange = () => options.bridge(index, checkbox.checked);
+            label.append(checkbox, ' Build bridge');
+            row.append(' ', label);
+        }
+        if (index < preview.path.length - 1) {
+            const trim = document.createElement('button');
+            trim.type = 'button';
+            trim.textContent = 'Trim through step ' + (index + 1);
+            trim.onclick = () => options.trim(index + 1);
+            row.append(' ', trim);
+        }
+        return row;
+    });
+    container.replaceChildren(...items);
 }

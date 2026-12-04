@@ -67,6 +67,11 @@
     boardControls(element('admin-map'), element('admin-map-tools'), () => map.size, () => selected);
     roster();
     draw();
+    const setupMap = element('setup-map');
+    if (setupMap) {
+        drawBopMap(setupMap,{...map,players:[]});
+        element('setup-map-count').textContent = map.size.width+'×'+map.size.height+' · Current map';
+    }
     reflect();
 
     async function savedPlans() {
@@ -102,8 +107,13 @@
         const input = { action, reason, revision: state.revision };
         if (action === 'settings') {
             input.settings = {};
-            for (const field of document.querySelectorAll('[data-setting]:enabled')) {
-                if (field.value !== field.defaultValue) input.settings[field.dataset.setting] = field.valueAsNumber;
+            for (const field of document.querySelectorAll('[data-rule]:enabled')) {
+                const key=field.dataset.rule;
+                if (key==='roundInterval' && element('setup-unit')) {
+                    const unit=element('setup-unit').value;
+                    const factor={minutes:1,hours:60,days:1440}[unit];
+                    if(field.valueAsNumber*factor!==Number(field.defaultValue))input.duration={value:field.valueAsNumber,unit};
+                } else if (field.value !== field.defaultValue) input.settings[key] = field.valueAsNumber;
             }
         }
         if (action === 'adjust' || action === 'jury' || action === 'correction') input.target = element('admin-target').value;
@@ -127,7 +137,8 @@
         const status = element('admin-status');
         try {
             const input = buildRequest(action);
-            if (!window.confirm('Confirm ' + action + ' for this game?')) return;
+            const prompt = action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
+            if (!window.confirm(prompt)) return;
             input.confirm = true;
             busy = true;
             const gameUrl = '/game/' + id;

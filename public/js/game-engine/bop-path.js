@@ -77,6 +77,37 @@ const bopPath = ((rules) => {
         reached.delete(key(actor));
         return new Set(reached.keys());
     }
-    return { route, affordable, key, same };
+    function trace(world, actor, steps, budget = {}) {
+        const built = new Set();
+        const captures = new Map();
+        const costs = [];
+        let previous = actor;
+        let ap = 0;
+        let wood = 0;
+        let unaffordable = -1;
+        const occupied = new Set(world.players.filter(p => p.alive && p.position && !same(p.position, actor)).map(p => key(p.position)));
+        for (let i = 0; i < steps.length; i++) {
+            const step = steps[i];
+            const id = key(step);
+            const source = built.has(id) ? 'B' : world.terrainRows[step.y]?.[step.x];
+            if (!source || Math.abs(step.x - previous.x) + Math.abs(step.y - previous.y) !== 1) {
+                return { error: 'Select the next orthogonally adjacent tile.', index: i };
+            }
+            if (occupied.has(id)) return { error: 'A living unit occupies that tile.', index: i };
+            const cost = rules.stepCost(world.settings, source, step.buildBridge === true);
+            if (!cost) return { error: 'A bridge can only be built when entering a river tile.', index: i };
+            if (step.buildBridge) built.add(id);
+            ap += cost.ap;
+            wood += cost.wood;
+            if (unaffordable === -1 && (ap > (budget.ap ?? Infinity) || wood > (budget.wood ?? Infinity))) unaffordable = i;
+            costs.push({ ...cost, terrain: source });
+            const site = world.factories?.find(factory => key(factory) === id);
+            if (site?.operational) captures.set(id, site);
+            previous = step;
+        }
+        return { path: steps, costs, ap, wood, unaffordable, captures: [...captures.values()] };
+    }
+
+    return { route, affordable, trace, key, same };
 })(typeof module === 'undefined' ? bopRules : require('./bop-rules'));
 if (typeof module !== 'undefined') module.exports = bopPath;

@@ -48,7 +48,7 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
 
 function validateBaseline(value, game, owner) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
-        'settings', 'pending', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
+        'settings', 'pending', 'timingVersion', 'clockMode', 'epoch', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
     check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
         && (!value.annotations || !Object.keys(value.annotations).length)
         && ['snapshot', 'opening', 'starting'].includes(value.stage) && typeof value.finished === 'boolean'
@@ -57,11 +57,13 @@ function validateBaseline(value, game, owner) {
     check(Array.isArray(value.factories), 'Invalid factories.');
     check(!game.size || (game.size.width === value.size.width && game.size.height === value.size.height), 'Invalid baseline dimensions.');
     const map = makeMap({ ...value.size, terrainRows: value.terrainRows, resourceSites: value.factories });
-    const settings = validateSettings(value.settings, {});
+    const settings = validateSettings(value.settings, {}, false, value.timingVersion);
     check(Object.keys(DEFAULTS).every(k => Object.hasOwn(settings, k) || ['upgradeCostStep', 'factoryCollectionRange'].includes(k)),
         'Incomplete public baseline settings.');
+    check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed'].includes(value.clockMode)
+        && (value.epoch === undefined || integer(value.epoch,1)), 'Invalid baseline timing or epoch.');
     object(value.pending, [...BOUNDARY_KEYS], 'pending rules');
-    validateSettings(value.pending, settings);
+    validateSettings(value.pending, settings, false, value.timingVersion);
     const players = new Map(game.bop.players.map(p => [p.id, p]));
     const self = players.get(value.self);
     check(self?.user === owner && Array.isArray(value.players) && value.players.length <= players.size, 'Invalid baseline members.');
@@ -112,7 +114,7 @@ function validateBaseline(value, game, owner) {
 }
 
 const commandFields = {
-    estimate: ['actor', 'field', 'value'], starting: ['actor'], eliminate: ['actor'], position: ['actor', 'tile'],
+    estimate: ['actor', 'field', 'value'], estimates: ['actor', 'values'], starting: ['actor'], eliminate: ['actor'], position: ['actor', 'tile'],
     fort: ['tile', 'value'], stock: ['tile', 'value'], loot: ['tile', 'field', 'value'],
     annotate: ['tile', 'kind', 'text'], advance: [],
     move: ['actor', 'path', 'confirm'], attack: ['actor', 'target', 'amount', 'outcome', 'confirm'],
@@ -135,6 +137,14 @@ function validatePlan(body, game, owner) {
         if (command.path) {
             check(Array.isArray(command.path) && command.path.length <= 4096, 'Invalid path.');
             command.path.forEach(point => coordinate(initial.size, point, true));
+        }
+        if (command.type === 'estimates') {
+            object(command.values, fields, 'grouped estimates');
+            const values = Object.fromEntries(Object.entries(command.values).map(([field,input]) => {
+                const { source, ...value } = estimate(input, field, initial.settings, true, 'assumed', false);
+                return [field, value];
+            }));
+            return { ...command, values };
         }
         if (['estimate', 'loot'].includes(command.type)) {
             const normalized = estimate(command.value, command.field, initial.settings, true, 'assumed', false);

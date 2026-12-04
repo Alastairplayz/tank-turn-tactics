@@ -36,6 +36,8 @@ function eliminate(state, player) {
             cache = { ...player.position, wood: 0, metal: 0 };
             state.loot.push(cache);
         }
+        requireRule(Number.isSafeInteger(cache.wood + player.wood) && Number.isSafeInteger(cache.metal + player.metal),
+            'The resulting loot cache would exceed the supported integer range.');
         cache.wood += player.wood;
         cache.metal += player.metal;
         player.wood = player.metal = 0;
@@ -177,6 +179,7 @@ function terrainAction(state, actor, input) {
             requireRule(factory?.operational && factory.owner === actor.id
                 && inRange(here, tile, collectionRange(rules)) && factory.stored > 0, 'Choose an owned factory with materials within one tile.');
             const amount = factory.stored;
+            requireRule(Number.isSafeInteger(actor[factory.resource] + amount), 'The resulting reserve would exceed the supported integer range.');
             actor[factory.resource] += amount;
             factory.stored = 0;
             return { details: { tile, resource: factory.resource, amount, owner: actor.id } };
@@ -195,6 +198,8 @@ function terrainAction(state, actor, input) {
             const cache = lootAt(state, here);
             requireRule(cache, 'No loot is present on your tile.');
             const { wood, metal } = cache;
+            requireRule(Number.isSafeInteger(actor.wood + wood) && Number.isSafeInteger(actor.metal + metal),
+                'The resulting reserves would exceed the supported integer range.');
             actor.wood += wood;
             actor.metal += metal;
             state.loot.splice(state.loot.indexOf(cache), 1);
@@ -206,8 +211,11 @@ function terrainAction(state, actor, input) {
 }
 
 function perform(state, user, input) {
+    return performAs(state, participant(state, user), input);
+}
+
+function performAs(state, actor, input) {
     requireRule(state.status === 'active', 'The game is not accepting player actions.', 409);
-    const actor = participant(state, user);
     requireRule(actor?.hp > 0, 'Only living participants can perform this action.', 403);
 
     switch (input.action) {
@@ -219,4 +227,4 @@ function perform(state, user, input) {
     }
 }
 
-module.exports = { occupiedByOther, factoryAt, fortAt, lootAt, effectiveRange, requireRule, eliminate, perform };
+module.exports = { occupiedByOther, factoryAt, fortAt, lootAt, effectiveRange, requireRule, eliminate, perform, performAs };

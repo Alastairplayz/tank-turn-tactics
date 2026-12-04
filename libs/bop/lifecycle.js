@@ -1,6 +1,6 @@
-const { randomBytes } = require('crypto');
-const { GameError, makeMap, sampleSpawns, spawnCandidates } = require('./map');
-const { validateSettings } = require('./settings');
+const { randomBytes, randomInt } = require('crypto');
+const { GameError, makeMap, sampleSpawns, spawnCandidates, key } = require('./map');
+const { validateSettings, TIMED_DEFAULTS, TIMING_VERSION } = require('./settings');
 
 const AUDIT_LIMIT = 200;
 const AUDIT_BYTES = 1024 * 1024;
@@ -16,14 +16,15 @@ function newPlayer(user, name) {
     return { id: randomBytes(12).toString('hex'), user, name, color: '#90b9ac', position: null, hp: 0, ap: 0, range: 0, wood: 0, metal: 0 };
 }
 
-function newState({ map, settings = {}, creator, name, observer, minuteMode }) {
+function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', controllerOnly = false }) {
     const state = {
         revision: 0, captureOpening: true, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
-        roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings),
+        roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings, mode ? TIMED_DEFAULTS : undefined, false, mode ? TIMING_VERSION : undefined),
+        ...(mode ? { mode, timingVersion: TIMING_VERSION, clockMode } : {}),
         minuteMode: Boolean(minuteMode), map: makeMap(map), players: [], observers: observer ? [creator] : [],
         forts: [], loot: [], winner: null, audit: []
     };
-    if (!observer) join(state, creator, name);
+    if (!observer && !controllerOnly) join(state, creator, name);
     return state;
 }
 
@@ -32,7 +33,7 @@ function findPlayer(state, user) {
 }
 
 function participant(state, user) {
-    return state.players.find(player => player.user === user);
+    return user ? state.players.find(player => player.user === user) : undefined;
 }
 
 function join(state, user, name) {
@@ -47,13 +48,13 @@ function join(state, user, name) {
 }
 
 function intervalMs(state) {
-    return state.settings.roundInterval * (state.minuteMode ? 60000 : 3600000);
+    return state.settings.roundInterval * (state.timingVersion === TIMING_VERSION || state.minuteMode ? 60000 : 3600000);
 }
 
 function start(state, now) {
     if (state.status !== 'lobby') throw new GameError('This game has already started.', 409);
     if (state.players.length < 2) throw new GameError('At least two participants are needed to start.', 409);
-    const positions = sampleSpawns(state.map, state.players.length);
+    const positions = state.mode === 'sandbox' ? sandboxPositions(state) : sampleSpawns(state.map, state.players.length);
     state.players.forEach((player, i) => {
         Object.assign(player, {
             position: positions[i], hp: state.settings.startingHp, ap: state.settings.startingAp,
@@ -65,13 +66,20 @@ function start(state, now) {
             terrainRows: [...state.map.terrainRows],
             factories: state.map.factories.map(({ x, y, resource, operational, owner }) => ({ x, y, resource, operational, owner })),
             players: state.players.map(({ id, position }) => ({ id, position: { ...position } })),
-            settings: { ...state.settings }
+            settings: { ...state.settings },
+            ...(state.timingVersion ? { timingVersion: state.timingVersion, clockMode: state.clockMode } : {})
         };
         delete state.captureOpening;
     }
     state.status = 'active';
     state.startedAt = now;
-    state.nextRoundAt = now + intervalMs(state);
+    state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
+    if (state.mode === 'sandbox') {
+        state.epoch = 1;
+        state.sandboxOpening = JSON.parse(JSON.stringify({
+            map: state.map, players: state.players, settings: state.settings, clockMode: state.clockMode, opening: state.opening
+        }));
+    }
     return state.players.map(({ id, position }) => ({ id, position }));
 }
 
@@ -89,33 +97,55 @@ function record(state, now, actor, action, details, announcement) {
     if (first > 0) state.audit.splice(0, first);
 }
 
-function settleRounds(state, now) {
-    if (state.status !== 'active' || state.nextRoundAt > now) return false;
+function sandboxPositions(state) {
+    const candidates = new Map(spawnCandidates(state.map).map(tile => [key(tile), tile]));
+    for (const actor of state.players) if (actor.spawn) {
+        if (!candidates.delete(key(actor.spawn))) throw new GameError('A manual spawn is occupied or ineligible.', 409);
+    }
+    if (candidates.size < state.players.filter(actor => !actor.spawn).length) {
+        throw new GameError('The map has too few eligible spawn tiles.', 409);
+    }
+    const pool = [...candidates.values()];
+    return state.players.map(actor => {
+        if (actor.spawn) return actor.spawn;
+        const index = randomInt(pool.length);
+        const tile = pool[index];
+        pool[index] = pool.at(-1);
+        pool.pop();
+        return tile;
+    });
+}
 
-    const firstBoundary = state.nextRoundAt;
-    const previousRound = state.roundNumber;
+function accrueRounds(state, count) {
+    if (state.status !== 'active' || !Number.isSafeInteger(count) || count < 1) throw new GameError('Advance a positive number of rounds in an active game.');
     const effective = { ...state.pending };
-    // Income and production apply to the first due round. The interval changes
-    // the time from that boundary to the following one.
-    Object.assign(state.settings, effective);
+    const settings = { ...state.settings, ...effective };
+    const round = state.roundNumber + count;
+    const gain = count * settings.apIncome;
+    if (!Number.isSafeInteger(round) || !Number.isSafeInteger(gain)
+        || state.players.some(player => player.hp > 0 && !Number.isSafeInteger(player.ap + gain))) {
+        throw new GameError('Round accrual would exceed the supported integer range.');
+    }
+    state.settings = settings;
     state.pending = {};
-    const interval = intervalMs(state);
+    const from = state.roundNumber + 1;
+    state.roundNumber = round;
+    for (const player of state.players) if (player.hp > 0) player.ap += gain;
+    for (const factory of state.map.factories) if (factory.operational && factory.owner) {
+        factory.stored = Math.min(settings.storageCap, factory.stored + count * settings.production);
+    }
+    return { from, to: round, apIncome: settings.apIncome, production: settings.production, storageCap: settings.storageCap, effective };
+}
+
+function settleRounds(state, now) {
+    if (state.status !== 'active' || state.clockMode === 'manual' || !Number.isSafeInteger(state.nextRoundAt) || state.nextRoundAt > now) return false;
+    const firstBoundary = state.nextRoundAt;
+    const interval = (state.pending?.roundInterval ?? state.settings.roundInterval)
+        * (state.timingVersion === TIMING_VERSION || state.minuteMode ? 60000 : 3600000);
     const count = 1 + Math.floor((now - firstBoundary) / interval);
-    state.roundNumber += count;
-    state.nextRoundAt += count * interval;
-    state.players.forEach(player => {
-        if (player.hp > 0) player.ap += count * state.settings.apIncome;
-    });
-    state.map.factories.forEach(factory => {
-        if (factory.operational && factory.owner) {
-            factory.stored = Math.min(state.settings.storageCap, factory.stored + count * state.settings.production);
-        }
-    });
-    record(state, now, null, 'rounds', {
-        from: previousRound + 1, to: state.roundNumber, firstBoundary, nextBoundary: state.nextRoundAt,
-        apIncome: state.settings.apIncome, production: state.settings.production,
-        storageCap: state.settings.storageCap, effective
-    });
+    const details = accrueRounds(state, count);
+    state.nextRoundAt = firstBoundary + count * interval;
+    record(state, now, null, 'rounds', { ...details, firstBoundary, nextBoundary: state.nextRoundAt });
     return true;
 }
 
@@ -128,4 +158,4 @@ function finishIfNeeded(state) {
     state.remainingMs = null;
 }
 
-module.exports = { playerName, newState, findPlayer, participant, join, start, record, settleRounds, finishIfNeeded, intervalMs };
+module.exports = { playerName, newPlayer, newState, findPlayer, participant, join, start, record, settleRounds, accrueRounds, finishIfNeeded, intervalMs };

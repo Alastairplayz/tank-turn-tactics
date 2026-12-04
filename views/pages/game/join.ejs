@@ -1,12 +1,9 @@
 <%- include('../../partials/head.html') %>
 
-<body>
-<div class="container">
-    <%- include('../../partials/header.html') %>
-
-    <div>
-        <h2>Join a game</h2>
-
+<link rel="stylesheet" href="/css/bop.css">
+<body><main class="bop-page game-shell">
+    <%- include('../../partials/game/shell-nav.ejs') %>
+    <section class="bop-panel"><h1>Join by code</h1>
         <form action="/game/player" method="POST">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <%
@@ -17,6 +14,7 @@
                     ['unavailable', 'There are no open tiles for new participants in this game.'],
                     ['observer', 'An observer cannot join this game as a participant.'],
                     ['name', 'Enter a display name of up to 80 characters.'],
+                    ['sandbox', 'Acknowledge the sandbox controller powers before joining.'],
                     ['server', 'The game could not be joined. Please try again.']
                 ]);
                 const message = errors.get(error);
@@ -25,13 +23,17 @@
 
             <label for="gameId">Game code</label>
             <input id="gameId" name="gameId" value="<%= invitation %>"
-                   required spellcheck="false" autocomplete="off" autocapitalize="characters">
+                   required autofocus spellcheck="false" autocomplete="off" autocapitalize="characters">
 
             <%- include('../../partials/player_creation_card.ejs') %>
 
-            <button type="submit">Join</button>
+            <% if (sandbox) { %>
+            <p class="sandbox-label">Experimental sandbox. The creator and enrolled administrator controllers can inspect exact test state, issue orders as your actor, edit reserves, and reset the game.</p>
+            <p><label><input type="checkbox" name="sandboxAcknowledged" required> I understand these controller powers</label></p>
+            <% } %>
+            <button type="submit" class="shell-primary">Join</button>
         </form>
-    </div>
-</div>
+    </section>
+</main>
 <%- include('../../partials/footer.html') %>
 </body>

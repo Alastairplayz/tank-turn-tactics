@@ -18,6 +18,9 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         const round = opening ? 0 : game.roundNumber;
         const state = {
             baseRevision: game.revision, settingsVersion: game.settingsVersion, round, checkpoint: 0,
+            ...(game.timingVersion ? { timingVersion: opening?.timingVersion || game.timingVersion,
+                clockMode: opening?.clockMode || game.clockMode } : {}),
+            ...(game.epoch ? { epoch: game.epoch } : {}),
             self: game.players.find(player => player.user_id)?._id,
             stage: opening ? 'opening' : starting ? 'starting' : 'snapshot',
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
@@ -90,6 +93,16 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         const point = command.tile && position(state, command.tile);
         const now = mark(state);
         switch (command.type) {
+            case 'estimates': {
+                require(actor?.alive, 'Only estimates for living participants can change.');
+                const entries = Object.entries(command.values || {});
+                require(entries.length > 0 && entries.every(([field]) => fields.includes(field)), 'Choose valid estimate fields.');
+                const values = Object.fromEntries(entries.map(([field, input]) =>
+                    [field, normalize(input, field, state.settings, actor.alive, { source: 'assumed', ...now })]));
+                const previous = Object.fromEntries(entries.map(([field]) => [field, actor.stats[field]]));
+                Object.assign(actor.stats, values);
+                return { type: 'estimates', actor: actor._id, previous, values };
+            }
             case 'estimate': {
                 require(actor?.alive, 'Only estimates for living participants can change.');
                 const value = normalize(command.value, command.field, state.settings, actor.alive, { source: 'assumed', ...now });

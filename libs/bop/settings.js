@@ -19,15 +19,45 @@ const ZERO_ALLOWED = new Set(['startingAp', 'mountainBonus', 'upgradeCostStep', 
     'fortDemolishAp', 'buildBridgeWood', 'demolishBridgeAp', 'demolishFactoryAp',
     'rebuildFactoryWood', 'rebuildFactoryMetal', 'rebuildFactoryAp']);
 
-function validateSettings(patch, current = DEFAULTS, active = false) {
+const TIMING_VERSION = 2;
+const MAX_MINUTES = 43200;
+const TIMED_DEFAULTS = Object.freeze({ ...DEFAULTS, roundInterval: 1440 });
+const MODES = ['standard', 'custom', 'sandbox'];
+
+function durationMinutes(duration) {
+    if (!duration || typeof duration !== 'object' || Object.keys(duration).some(key => !['value','unit'].includes(key))) {
+        throw new GameError('Choose a whole round duration and its unit.');
+    }
+    const units = { minutes: 1, hours: 60, days: 1440 };
+    const multiplier = Object.hasOwn(units, duration.unit) && units[duration.unit];
+    const minutes = duration.value * multiplier;
+    if (!Number.isSafeInteger(duration.value) || duration.value < 1 || !multiplier
+        || !Number.isSafeInteger(minutes) || minutes > MAX_MINUTES) {
+        throw new GameError('Round duration must be between 1 and 43,200 minutes (30 days).');
+    }
+    return minutes;
+}
+
+function unitsToSettings(state, input = {}, duration) {
+    if (duration === undefined) return input;
+    if (state.timingVersion !== TIMING_VERSION) throw new GameError('Use the stored interval units for this older game.');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new GameError('Settings must be an object.');
+    return { ...input, roundInterval: durationMinutes(duration) };
+}
+
+function boundsFor(key, timingVersion) {
+    return { min: ZERO_ALLOWED.has(key) ? 0 : 1, max: key === 'roundInterval' ? (timingVersion === TIMING_VERSION ? MAX_MINUTES : 720) : 100 };
+}
+
+function validateSettings(patch, current = DEFAULTS, active = false, timingVersion) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new GameError('Settings must be an object.');
     const result = { ...current };
     for (const [key, value] of Object.entries(patch)) {
         if (!Object.prototype.hasOwnProperty.call(DEFAULTS, key) || (active && LOCKED_ACTIVE.has(key))) {
             throw new GameError('This setting cannot be edited: ' + key);
         }
-        const max = key === 'roundInterval' ? 720 : 100;
-        if (!Number.isInteger(value) || value < (ZERO_ALLOWED.has(key) ? 0 : 1) || value > max) {
+        const { min, max } = boundsFor(key, timingVersion);
+        if (!Number.isSafeInteger(value) || value < min || value > max) {
             throw new GameError('Invalid integer for ' + key + '.');
         }
         result[key] = value;
@@ -38,4 +68,4 @@ function validateSettings(patch, current = DEFAULTS, active = false) {
     return result;
 }
 
-module.exports = { DEFAULTS, BOUNDARY_KEYS, LOCKED_ACTIVE, validateSettings };
+module.exports = { DEFAULTS, TIMED_DEFAULTS, TIMING_VERSION, MODES, durationMinutes, unitsToSettings, boundsFor, BOUNDARY_KEYS, LOCKED_ACTIVE, validateSettings };

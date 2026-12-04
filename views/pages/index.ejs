@@ -1,63 +1,20 @@
 <%- include('../partials/head.html') %>
-
-<body>
-
-<script type="text/javascript" src="js/games_table.js"></script>
-<div id="gameTableContainer" class="container">
-    <%- include('../partials/header.html') %>
-    <div id="gamesCard">
-        <h2>Welcome, <%= user %></h2>
-        <h3>Games:</h3>
-        <div id="tableContainer">
-            <div id="gameTable"></div>
-        </div>
-    </div>
-</div>
-
-<script type="application/json" id="game-list-data"><%- JSON.stringify(games).replace(/</g, '\\u003c') %></script>
-<script>
-    generateGamesTable('#gameTable', JSON.parse(document.querySelector('#game-list-data').textContent))
-</script>
-
-</body>
-
-<style>
-    @keyframes tableOpen {
-        0% {
-            max-height: 0;
-        }
-
-        100% {
-            max-height: 500px;
-        }
-    }
-
-    #tableContainer {
-        position: relative;
-        overflow-y: scroll;
-        height: 75%;
-    }
-
-    #tableContainer:after {
-        content: "";
-        position: absolute;
-        bottom: -10px;
-        height: 3px;
-        margin: 5px 0 0;
-        opacity: 1;
-        left: 0;
-        background-color: white;
-        width: 0;
-        transition: width 0.3s;
-    }
-
-    .table--slide-down {
-        animation: 0.5s ease-out 0s 1 tableOpen;
-        overflow: hidden;
-    }
-
-    #gameTable {
-    }
-</style>
-
-<%- include('../partials/footer.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<body><main class="bop-page game-shell">
+    <%- include('../partials/game/shell-nav.ejs') %>
+    <header class="shell-heading"><h1>My games</h1>
+        <div class="mode-buttons"><a class="shell-primary" href="/create-game">Create game</a>
+            <a class="shell-button" href="/join">Join by code</a>
+            <a class="shell-button" href="/create-game?mode=sandbox">New sandbox</a></div>
+    </header>
+    <section class="bop-panel">
+        <div class="mode-buttons shell-filters"><label>Search games <input type="search" id="games-search" autocomplete="off"></label>
+            <label>Filter <select id="games-filter"><option value="">All games</option><option value="active">Active</option><option value="lobby">Lobbies</option><option value="sandbox">Sandboxes</option><option value="finished">Completed</option></select></label>
+            <button type="button" id="games-refresh">Refresh</button></div>
+        <p id="games-feedback" role="status"></p>
+        <div id="my-games"></div>
+    </section>
+</main>
+<script type="application/json" id="my-games-data"><%- JSON.stringify(games).replace(/</g,'\\u003c') %></script>
+<script src="/js/game/bop-home.js"></script>
+<%- include('../partials/footer.html') %></body>

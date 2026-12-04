@@ -1,6 +1,6 @@
 const { GameError, makeMap, spawnCandidates, position, terrainAt, isLand, setTerrain } = require('./map');
-const { findPlayer } = require('./lifecycle');
-const { validateSettings, BOUNDARY_KEYS } = require('./settings');
+const { findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
+const { validateSettings, BOUNDARY_KEYS, unitsToSettings } = require('./settings');
 const { requireRule, eliminate, occupiedByOther, factoryAt, fortAt } = require('./actions');
 
 function adminCommand(state, input, now) {
@@ -8,9 +8,18 @@ function adminCommand(state, input, now) {
     requireRule(reason.length > 0 && reason.length <= 300, 'A reason of up to 300 characters is required.');
     let result;
     switch (input.action) {
-        case 'settings': result = changeSettings(state, input.settings); break;
+        case 'settings': result = changeSettings(state, unitsToSettings(state, input.settings, input.duration)); break;
+        case 'forceRound': {
+            requireRule(input.confirm === true && state.status === 'active' && state.clockMode !== 'manual',
+                'Confirm advancing one active timed round and restarting its deadline.');
+            const oldDeadline = state.nextRoundAt;
+            const accrual = accrueRounds(state,1);
+            state.nextRoundAt = now + intervalMs(state);
+            result = { ...accrual, oldDeadline, newDeadline: state.nextRoundAt, public: { nextRoundAt: state.nextRoundAt } };
+            break;
+        }
         case 'pause':
-            requireRule(state.status === 'active', 'Only an active game can be paused.', 409);
+            requireRule(state.status === 'active' && state.clockMode !== 'manual', 'Only an active timed game can be paused.', 409);
             state.remainingMs = state.nextRoundAt - now;
             state.nextRoundAt = null;
             state.status = 'paused';
@@ -38,11 +47,13 @@ function adminCommand(state, input, now) {
     return { details: { ...details, reason }, public: announcement };
 }
 
-function changeSettings(state, patch) {
+function changeSettings(state, patch, sandbox = false) {
     requireRule(state.status !== 'finished', 'A finished game cannot be rebalanced.', 409);
     const active = state.status !== 'lobby';
     const current = { ...state.settings, ...state.pending };
-    const validated = validateSettings(patch, current, active);
+    const validated = validateSettings(patch, current, active && !sandbox, state.timingVersion);
+    requireRule(state.players.every(player => player.hp <= validated.maxHp && player.range <= validated.maxRange),
+        'Existing actors exceed the proposed cap. Correct reserves before reducing it.');
     requireRule(state.map.factories.every(factory => factory.stored <= validated.storageCap),
         'Existing factory stock exceeds the proposed storage cap.');
     const old = {};
@@ -132,4 +143,4 @@ function correct(state, input) {
         old, new: next, public: input.publish === true ? {} : undefined };
 }
 
-module.exports = { adminCommand };
+module.exports = { adminCommand, changeSettings };

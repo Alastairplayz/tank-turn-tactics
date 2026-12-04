@@ -190,3 +190,48 @@ body > footer { position: static; background: none; }
 .command-page .game-invitation .invite-code { width: 8.5ch; }
 #primary-action:disabled, #plan-commit:disabled { opacity: .6; }
 #live-bridge-steps label, #plan-bridge-steps label { display: inline-block; margin-right: .45rem; }
+
+.game-shell { max-width: 1140px; margin-inline: auto; padding: 1rem; }
+.game-shell h1 { font: 750 clamp(1.65rem,4vw,2.5rem) system-ui; }
+.game-shell h2 { font: 700 1.08rem system-ui; }
+.shell-nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .7rem; margin-bottom: 1rem; }
+.shell-nav a { color: #f1e8d2; margin: 0; }
+.shell-nav a:first-child { font-weight: 750; }
+.shell-nav form { margin-left: auto; }
+.shell-eyebrow { margin: 0 0 .2rem; color: #d3d8a8; font: 600 .85rem system-ui; text-transform: capitalize; }
+.shell-primary, .shell-button { display: inline-flex; align-items: center; padding: .4rem .75rem; min-height: 2rem;
+    border: 1px solid #8cab89; border-radius: .25rem; color: #ecf4e7; background: #304540; text-decoration: none; }
+.shell-primary { background: #436149; font-weight: 700; }
+.shell-danger { background: #573735; border-color: #b28075; }
+.shell-game { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    border-top: 1px solid #586d69; padding: .55rem 0; }
+.shell-game h3 { margin: 0; }
+.setup-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .6rem; align-items: start; }
+.setup-grid label, .setup-field, .setup-field > label { min-width: 0; }
+.setup-field small { display: block; }
+.setup-group { margin-block: .6rem; padding: .55rem .65rem; border: 1px solid #596a66; border-radius: .3rem; }
+.setup-group summary { cursor: pointer; font-weight: 650; }
+.setup-group[open] summary { margin-bottom: .55rem; }
+.setup-map-scroll { max-height: 360px; }
+.setup-map-scroll .bop-map { --tile: 24px; }
+.sandbox-label { border: 1px solid #b79558; border-radius: .25rem; padding: .32rem .55rem; background: #46392b; color: #fff0c8; }
+.lobby-layout { grid-template-columns: minmax(0, .8fr) minmax(0,1.2fr); }
+#lobby-roster { padding-inline-start: 1.2rem; }
+#live-bridge-steps, #plan-bridge-steps { max-height: 15rem; overflow: auto; padding-inline-start: 1.4rem; }
+#live-bridge-steps:empty, #plan-bridge-steps:empty { display: none; }
+#game-setup-form input:not([type=checkbox]), #setup-map-json, .shell-game { box-sizing:border-box; max-width:100%; }
+#sandbox-create textarea { display:block; max-width:22rem; }
+@media(max-width:850px) {
+    .game-shell { padding: .65rem .65rem 1rem; }
+    .lobby-layout { grid-template-columns:minmax(0,1fr); }
+    .game-shell button,.game-shell .shell-button,.game-shell .shell-primary { min-height:44px; }
+    .game-shell input:not([type=checkbox]),.game-shell select,.game-shell textarea { max-width:100%; }
+    .game-shell nav a { min-height:44px; display:inline-flex; align-items:center; }
+}
+.bop-map .tile { user-select: none; }
+.shell-filters button { flex: 0 0 auto; }
+.setup-grid > label { display: grid; justify-items: start; gap: .15rem; }
+#plan-fields input[type="text"] { width: min(8ch,100%); }
+@media (min-width: 851px) {
+    .sandbox-command > .command-header { position: sticky; top: 0; z-index: 9; background: #202c2e; padding-block: .3rem; }
+}
