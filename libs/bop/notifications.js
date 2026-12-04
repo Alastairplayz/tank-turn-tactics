@@ -1,0 +1,53 @@
+const { randomBytes } = require('crypto');
+const privateActions = new Set(['attack', 'transfer', 'transferBundle']);
+const limit = 60;
+const otherActor = (state, event) => event.details?.actingId || state.players.find(player => player.user === event.actor)?.id;
+const transferAmounts = details => details.amounts || { [details.resource]: details.count };
+
+function deliver(state, event) {
+    const { action, details } = event;
+    const actors = new Set(state.players.map(player => player.id));
+    const capacity = Math.min(limit, Math.max(2, Math.floor(16000 / state.players.length)));
+    function send(actor, data) {
+        if (!actor || !actors.has(actor)) return;
+        state.inbox ||= {};
+        const entries = (state.inbox[actor] ||= []);
+        entries.push({ id: randomBytes(12).toString('hex'), version: event.version, round: event.round,
+            timestamp: event.timestamp, ...(state.epoch ? { epoch: state.epoch } : {}),
+            ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) });
+        if (entries.length > capacity) entries.splice(0, entries.length - capacity);
+    }
+    if (action === 'attack') {
+        send(details.target, { action, other: otherActor(state, event),
+            damage: details.hpLost, absorbed: details.absorbed, defeated: details.defeated });
+        for (const site of details.lostFactories || []) send(details.target, {
+            action: 'loseFactory', x: site.x, y: site.y, resource: site.resource
+        });
+    }
+    if (action === 'transfer' || action === 'transferBundle') send(details.target, { action: 'transfer',
+        other: otherActor(state, event), amounts: transferAmounts(details) });
+    if (action === 'move') for (const site of details.captured || []) {
+        send(otherActor(state, event), { action: 'captureFactory', x: site.x, y: site.y, resource: site.resource });
+        send(site.previousOwner, { action: 'loseFactory', x: site.x, y: site.y, resource: site.resource });
+    }
+    const kind = action === 'sandbox:advance' || action === 'forceRound' ? 'rounds' : action;
+    if (['rounds', 'pause', 'resume', 'terminate', 'settings'].includes(kind)) {
+        for (const player of state.players) if (player.user || state.mode === 'sandbox') send(player.id, {
+            action: kind, from: kind === 'rounds' ? details.from : undefined,
+            to: kind === 'rounds' ? details.to : undefined,
+            reason: kind === 'terminate' ? details.reason : undefined
+        });
+    }
+}
+
+function unread(entry, reads) {
+    return entry.version > (reads?.through ?? 0) && !reads?.ids?.includes(entry.id);
+}
+
+function notificationView(state, reads, actor) {
+    return (state?.inbox?.[actor] || []).map(({ version, ...entry }) => ({
+        ...entry, unread: unread({ ...entry, version }, reads?.[actor])
+    })).reverse();
+}
+
+module.exports = { privateActions, otherActor, transferAmounts, deliver, unread, notificationView };

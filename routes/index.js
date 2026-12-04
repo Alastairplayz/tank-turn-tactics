@@ -3,6 +3,7 @@ const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const Bop = require('../controllers/BopController');
+const Backups = require('../controllers/BackupController');
 const defaultMap = require('../config/maps/riverlands-c.json');
 const { VERSION } = require('../libs/bop/store');
 const { getUserGames, getGame } = require("../controllers/GameController.js");
@@ -46,8 +47,8 @@ router.get('/join/:gameId?', Bop.guarded(async (req, res) => {
         return res.redirect(invitationUrl('/login', invitation, error === 'invalid' ? 'invite' : undefined));
     }
     const mode = invitation ? await Game.findOne(OBJECT_ID_PATTERN.test(invitation) ? { _id: invitation } : { inviteCode: invitation })
-        .select('bop.mode').lean() : null;
-    res.render('pages/game/join', { name: req.user.email, invitation, error: error || (invitation && !mode ? 'nonexistent' : ''),
+        .select('bop.mode bop.status').lean() : null;
+    res.render('pages/game/join', { name: req.user.email, invitation, error: error || (mode?.bop?.status === 'terminated' ? 'terminated' : invitation && !mode ? 'nonexistent' : ''),
         isAdmin: req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
 }))
 
@@ -67,6 +68,9 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
         if (!game.inviteCode) game.inviteCode = await Game.ensureInviteCode(gameId);
         if (!game.inviteCode) return res.redirect('/join?error=nonexistent');
 
+        if (game.status === 'terminated' && !game.hasStarted) {
+            return res.render('pages/game/terminated-lobby', { game, observer: false });
+        }
         if (game.hasStarted) {
             res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game) });
         } else {
@@ -94,6 +98,9 @@ router.get('/changelog', (req, res) => {
 })
 
 // Admin
+router.get('/backup/recover', isLoggedIn, Backups.page);
+router.post('/backup/recover', Bop.authenticate, require('express').json({ limit: '24mb' }), Backups.restore);
+router.get('/admin/games/:gameId/backup', isAdmin, Backups.competitiveExport);
 router.get('/admin', isAdmin, (req, res) => res.render('pages/admin/admin-table'));
 router.get('/admin/games/:gameId', isAdmin, Bop.adminPage);
 router.post('/admin/games/:gameId/observe', isAdmin, Bop.enroll);

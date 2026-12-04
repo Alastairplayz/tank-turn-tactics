@@ -141,8 +141,8 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: -1 })).status).toBe(400);
     expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: 2 })).status).toBe(200);
     const log = (await a(endpoint)).json().publicLog;
-    expect(log).toEqual([expect.objectContaining({ action: 'transfer', target: bobPlayer.id })]);
-    expect(log[0]).not.toHaveProperty('amount');
+    expect(log).toEqual([]);
+    expect((await a(endpoint)).json().activity[0]).toMatchObject({ action: 'transfer', other: bobPlayer.id, amounts: { ap: 2 } });
     expect((await observer(adminUrl + '/history')).json().filter(event => event.action === 'transfer')).toHaveLength(1);
 
     const adminParticipantGame = await observer('/game', 'POST', { name: 'Participating administrator', displayName: 'Observer account' });
@@ -468,4 +468,206 @@ test('sandbox grants change only the chosen AP reserve and require controller au
     expect(after.players.slice(1)).toEqual(before.players.slice(1));
     const event = (await Game.findById(id).lean()).bop.audit.at(-1);
     expect(event).toMatchObject({ actor: tester.id, action: 'sandbox:grantAp', details: { actorId: actor._id, amount: 5 } });
+});
+
+test('private combat, private transfers, read state and protected recovery work for three accounts', async () => {
+    const password = 'integration-test-password';
+    const [alice, bob, carol, observer] = await Promise.all(['a', 'b', 'c', 'observer'].map(name =>
+        createUser('task005-' + name + '@example.test', password, name === 'observer')));
+    const [a, b, c, admin] = [client(), client(), client(), client()];
+    await Promise.all([[a, alice], [b, bob], [c, carol], [admin, observer]].map(([request, user]) => signIn(request, user.email)));
+    const state = newState({ creator: alice.id, name: 'Alice', mode: 'custom',
+        settings: { startingAp: 20, startingWood: 3, startingMetal: 3 },
+        map: { width: 6, height: 6, terrainRows: Array(6).fill('......') } });
+    join(state, bob.id, 'Bob');
+    join(state, carol.id, 'Carol');
+    start(state, Date.now());
+    const [aa, bb, cc] = state.players;
+    aa.position = { x: 0, y: 0 };
+    bb.position = { x: 2, y: 0 };
+    cc.position = { x: 5, y: 5 };
+    state.forts = [{ x: 2, y: 0, durability: 1 }];
+    state.observers = [observer.id];
+    // Older records have public announcements; only the authorized private view may retain the relationship.
+    state.audit.push({ version: 0, round: 0, timestamp: 1234567, actor: alice.id, action: 'attack',
+        details: { target: bb.id, hpLost: 1 }, public: { target: bb.id, defeated: false } },
+    { version: 0, round: 0, timestamp: 1234568, actor: alice.id, action: 'transferBundle',
+        details: { target: bb.id, amounts: { ap: 1 } }, public: { target: bb.id } });
+    const game = await Game.createWithInviteCode({ name: 'Private combat drill', creator_id: alice.id, ruleset: VERSION,
+        size: { width: 6, height: 6 }, hasStarted: true, startedAt: new Date(state.startedAt), bop: state });
+    const endpoint = '/game/' + game.id;
+    const observerUrl = '/admin/games/' + game.id;
+    const attack = (revision, amount) => a(endpoint + '/action', 'POST', { action: 'attack', target: bb.id, revision, amount });
+    expect((await attack(0, 2)).status).toBe(200);
+    expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bb.id, revision: 1, resource: 'ap', amount: 1 })).status).toBe(200);
+    const transfer = { action: 'transferBundle', target: bb.id, revision: 2, amounts: { ap: 2, wood: 1, metal: 1 } };
+    expect((await Promise.all([a(endpoint + '/action', 'POST', transfer), a(endpoint + '/action', 'POST', transfer)]))
+        .map(result => result.status).sort()).toEqual([200, 409]);
+    expect((await attack(3, 2)).status).toBe(200);
+    const viewA = (await a(endpoint)).json(), viewB = (await b(endpoint)).json(), viewC = (await c(endpoint)).json();
+    expect(viewA.activity.filter(item => item.action === 'attack')).toContainEqual(expect.objectContaining({ other: bb.id, damageInflicted: 2, defeated: true }));
+    expect(viewB.notifications).toEqual([
+        expect.objectContaining({ action: 'attack', other: aa.id, damage: 2, defeated: true, unread: true }),
+        expect.objectContaining({ action: 'transfer', other: aa.id, amounts: { ap: 2, wood: 1, metal: 1 } }),
+        expect.objectContaining({ action: 'transfer', other: aa.id, amounts: { ap: 1 } }),
+        expect.objectContaining({ action: 'attack', other: aa.id, damage: 1, absorbed: 1 })
+    ]);
+    expect(viewC.publicLog).toEqual([]);
+    expect(viewC.activity).toEqual([]);
+    expect(viewC.notifications).toEqual([]);
+    expect(viewC.players.find(item => item._id === bb.id)).toMatchObject({ alive: false, position: bb.position });
+    expect(viewC.players.find(item => item._id === aa.id)).not.toHaveProperty('ap');
+    const rendered = (await c('/play?game=' + game.id)).text;
+    expect(rendered).not.toContain('1234567');
+    expect(rendered).not.toContain('"action":"attack"');
+    const initial = require('../public/js/game-engine/bop-planner').baseline(viewC);
+    expect(initial.events).toEqual([]);
+    expect(initial.players.find(item => item._id === aa.id).stats.ap.kind).toBe('unknown');
+    expect((await admin(observerUrl + '/history')).json().map(item => item.action)).toEqual([
+        'attack', 'transferBundle', 'attack', 'transfer', 'transferBundle', 'attack'
+    ]);
+
+    const notice = viewB.notifications[0];
+    expect((await c(endpoint + '/notifications', 'PATCH', { id: notice.id })).status).toBe(409);
+    expect((await b(endpoint + '/notifications', 'PATCH', { id: notice.id }, false)).status).toBe(403);
+    expect((await b(endpoint + '/notifications', 'PATCH', { id: notice.id })).json()[0].unread).toBe(false);
+    const reconnected = client();
+    await signIn(reconnected, bob.email);
+    expect((await reconnected('/game/user')).json().find(item => item._id === game.id).unread).toBe(3);
+    expect((await reconnected(endpoint)).json().revision).toBe(4);
+    expect((await c('/game/user')).json().find(item => item._id === game.id).unread).toBe(0);
+
+    const plan = await c(endpoint + '/plans', 'POST', { name: 'Saved recovery baseline', notes: '',
+        baseline: initial, commands: [] });
+    expect(plan.status).toBe(201);
+    const previousKey = process.env.BOP_BACKUP_KEY;
+    process.env.BOP_BACKUP_KEY = 'disposable-test-backup-key';
+    try {
+        expect((await a(endpoint + '/backup')).status).toBe(403);
+        expect((await c(observerUrl + '/backup')).status).toBe(403);
+        const downloaded = await admin(observerUrl + '/backup');
+        expect(downloaded.status).toBe(200);
+        const backup = downloaded.json();
+        expect(backup.payload).toMatchObject({ schemaVersion: 1, sourceRevision: 4, sourceId: game.id });
+        expect(downloaded.text).not.toContain('disposable-test-backup-key');
+        expect(downloaded.text).not.toContain('"hash"');
+        expect((await c('/backup/recover', 'POST', { backup })).status).toBe(403);
+        const tampered = JSON.parse(downloaded.text);
+        tampered.payload.state.players[0].ap = 999;
+        expect((await admin('/backup/recover', 'POST', { backup: tampered })).status).toBe(400);
+        expect((await admin('/backup/recover', 'POST', { backup }, false)).status).toBe(403);
+        const preview = (await admin('/backup/recover', 'POST', { backup })).json();
+        expect(preview).toMatchObject({ revision: 4, recoverAs: 'paused', plans: 1 });
+        const restored = await admin('/backup/recover', 'POST', { backup, confirm: true, sourceRevision: 4 });
+        expect(restored.status).toBe(201);
+        const recoveredUrl = restored.json().url;
+        const recoveredId = recoveredUrl.split('/').at(-1);
+        expect(recoveredId).not.toBe(game.id);
+        const recoveredEndpoint = '/game/' + recoveredId;
+        expect((await b(recoveredEndpoint)).json()).toMatchObject({ revision: 4, status: 'paused', nextRoundAt: null,
+            notifications: (await b(endpoint)).json().notifications });
+        expect((await c(recoveredEndpoint + '/plans')).json()[0]).toMatchObject({ name: 'Saved recovery baseline' });
+        expect((await admin(recoveredUrl + '/control', 'POST', { action: 'resume', reason: 'Recovery drill', revision: 4 })).status).toBe(200);
+        expect((await b(recoveredEndpoint)).json()).toMatchObject({ roundNumber: 0, status: 'active' });
+        expect((await b(endpoint)).json()).toMatchObject({ roundNumber: 0, status: 'active', revision: 4 });
+    } finally {
+        if (previousKey === undefined) delete process.env.BOP_BACKUP_KEY;
+        else process.env.BOP_BACKUP_KEY = previousKey;
+    }
+
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 3 })).status).toBe(409);
+    expect((await a(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 4 })).status).toBe(403);
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 4 })).status).toBe(200);
+    expect((await b(endpoint)).json()).toMatchObject({ winner: null, status: 'terminated', termination: { reason: 'Drill complete' }, nextRoundAt: null });
+    expect((await c(endpoint + '/plans')).json()).toHaveLength(1);
+    expect((await c(endpoint + '/plans', 'POST', { name: 'No edits', notes: '', baseline: initial, commands: [] })).status).toBe(409);
+    expect((await attack(5, 1)).status).toBe(409);
+
+    const lobby = await admin('/game', 'POST', { name: 'Terminate before starting', observer: true });
+    const lobbyUrl = lobby.location;
+    expect((await admin(lobbyUrl + '/control', 'POST', { action: 'terminate', reason: 'Not enough people', confirm: true, revision: 0 })).status).toBe(200);
+    const lobbyId = lobbyUrl.split('/').at(-1);
+    expect(await Game.findById(lobbyId).lean()).toMatchObject({ hasStarted: false, startedAt: null, bop: { status: 'terminated', startedAt: null } });
+    expect((await admin(lobbyUrl)).text).toContain('Terminated before play began');
+});
+
+test('scheduled play survives persisted catch-up and locks competitive timing for both roles', async () => {
+    const { transition } = require('../libs/bop/store');
+    const clock = require('../libs/bop/session_clock');
+    const [host, guest, observer] = await Promise.all(['host', 'guest', 'observer'].map(name =>
+        createUser('session-' + name + '@example.test', 'integration-test-password', name === 'observer')));
+    const [owner, player, admin] = [client(), client(), client()];
+    await Promise.all([[owner, host], [player, guest], [admin, observer]].map(([request, account]) => signIn(request, account.email)));
+    const body = { zone: 'Asia/Singapore', duration: 120, weekly: [], once: [
+        { start: '2026-12-05T19:00' }, { start: '2026-12-06T19:00' }
+    ] };
+    const create = await owner('/game', 'POST', { name: 'Scheduled fixture', mode: 'custom', clockMode: 'session',
+        duration: { value: 30, unit: 'minutes' }, sessionSchedule: body });
+    expect(create.status).toBe(302);
+    const id = create.location.split('=').at(-1);
+    const endpoint = '/game/' + id;
+    const observerUrl = '/admin/games/' + id;
+    const stored = await Game.findById(id).lean();
+    await player('/game/player', 'POST', { gameId: stored.inviteCode, displayName: 'Guest' });
+    await admin(observerUrl + '/observe', 'POST', {});
+    expect((await player(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: body })).status).toBe(403);
+    expect((await admin(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: { ...body, duration: 90 } })).status).toBe(200);
+    expect((await owner(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: body })).status).toBe(409);
+    expect((await owner(endpoint + '/setup', 'PATCH', { revision: 3, sessionSchedule: body })).status).toBe(200);
+    const beginning = clock.resolveLocal('2026-12-05T18:30', body.zone);
+    // Hold the wall clock constant in the disposable database, then race two fresh reads after both windows.
+    await transition(id, { revision: 4, clock: () => beginning, action: 'start', apply: state => { start(state, beginning); } });
+    const ending = clock.resolveLocal('2026-12-06T22:00', body.zone);
+    const settled = await Promise.all([1, 2, 3].map(() => transition(id, { clock: () => ending })));
+    expect(settled.map(game => game.bop.roundNumber)).toEqual([8, 8, 8]);
+    expect(settled[0].bop.players.map(actor => actor.ap)).toEqual([9, 9]);
+    expect(settled[0].bop.audit.filter(entry => entry.action === 'rounds')).toHaveLength(1);
+    const latest = settled[0].bop.revision;
+    expect((await owner(endpoint + '/setup', 'PATCH', { revision: latest, sessionSchedule: body })).status).toBe(409);
+    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest, clockMode: 'timed' })).status).toBe(409);
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'settings', reason: 'Attempt',
+        revision: latest, settings: { roundInterval: 25 } })).status).toBe(409);
+    expect((await owner(endpoint + '/action', 'POST', { action: 'upgrade', revision: latest })).status).toBe(409);
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'pause', reason: 'Pause fixture', revision: latest })).status).toBe(200);
+    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest + 1, sessionSchedule: body })).status).toBe(409);
+});
+
+test('sandbox controller and ordinary invitees receive different combat scope; collection commits once', async () => {
+    const [owner, targetAccount, thirdAccount] = await Promise.all(['owner', 'target', 'third'].map(name =>
+        createUser('stock-' + name + '@example.test', 'integration-test-password')));
+    const [controller, target, third] = [client(), client(), client()];
+    await Promise.all([[controller, owner], [target, targetAccount], [third, thirdAccount]].map(([request, account]) =>
+        signIn(request, account.email)));
+    const create = await controller('/game', 'POST', { name: 'Sandbox industry', mode: 'sandbox', confirmSandbox: true });
+    const id = create.location.split('=').at(-1);
+    const path = '/game/' + id;
+    const box = path + '/sandbox';
+    const original = await Game.findById(id).lean();
+    for (const request of [target, third]) await request('/game/player', 'POST', { gameId: original.inviteCode, sandboxAcknowledged: true });
+    const lobby = (await controller(box)).json();
+    expect((await controller(path + '/start', 'PATCH', { revision: lobby.revision })).status).toBe(204);
+    const game = await Game.findById(id).lean();
+    const players = game.bop.players;
+    // Deterministic non-overlapping positions and eligible stock for an atomic API race.
+    const positions = [{ x: 2, y: 1 }, { x: 16, y: 16 }, { x: 15, y: 16 }, { x: 14, y: 16 }, { x: 2, y: 2 }, { x: 10, y: 16 }];
+    players.forEach((player, index) => { player.position = positions[index]; });
+    players[0].ap = 10;
+    const captured = game.bop.map.factories.filter(site => site.y === 1 && [1, 3].includes(site.x));
+    captured.forEach(factory => { factory.owner = players[0].id; factory.stored = 2; });
+    await Game.updateOne({ _id: id }, { $set: { 'bop.players': players, 'bop.map.factories': game.bop.map.factories } });
+    const collect = { action: 'collectAllFactories', revision: game.bop.revision, actor: players[0].id };
+    expect((await Promise.all([controller(box + '/action', 'POST', collect), controller(box + '/action', 'POST', collect)]))
+        .map(item => item.status).sort()).toEqual([200, 409]);
+    const collected = (await controller(box)).json();
+    expect(collected.players[0]).toMatchObject({ wood: 2, metal: 2 });
+    expect(collected.factories.filter(site => site.owner === players[0].id).map(site => site.stored)).toEqual([0, 0]);
+    const hit = { action: 'attack', actor: players[0].id, target: players[4].id, amount: 1, revision: collected.revision };
+    expect((await controller(box + '/action', 'POST', hit)).status).toBe(200);
+    expect((await controller(box)).json().interventions.at(-1)).toMatchObject({ action: 'attack', actingId: players[0].id });
+    expect((await target(path)).json().notifications[0]).toMatchObject({ action: 'attack', other: players[0].id, damage: 1 });
+    const unrelated = (await third(path)).json();
+    expect(unrelated.publicLog).toEqual([]);
+    expect(unrelated.notifications).toEqual([]);
+    expect(unrelated.factories.every(site => !Object.hasOwn(site, 'stored'))).toBe(true);
+    expect((await third(box)).status).toBe(404);
 });

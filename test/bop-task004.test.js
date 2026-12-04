@@ -138,9 +138,9 @@ test('sandbox executes move, transfer, move, upgrade, collection and reset witho
     performAs(state,a,{action:'move',path:[position(0,0),position(1,0),position(2,0)]});
     expect(a.ap).toBe(0);
     expect(state.map.factories[0].owner).toBe(a.id);
-    command(state,'advance',{count:2});
+    command(state,'advance',{count:4});
     performAs(state,a,{action:'upgrade'});
-    expect(a.range).toBe(3);
+    expect(a.range).toBe(4);
     performAs(state,a,{action:'collectFactory',target:{x:1,y:0}});
     expect(a.wood).toBe(2);
     command(state,'reserves',{target:a.id,values:{ap:2}});

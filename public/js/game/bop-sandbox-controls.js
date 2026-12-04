@@ -3,6 +3,8 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
     const fields = ['hp', 'ap', 'wood', 'metal', 'range'];
     const number = id => e(id).valueAsNumber;
     const actorMenu = e('sandbox-actor');
+    const schedule = sessionForm('sandbox-session');
+    e('sandbox-clock').onchange = () => schedule.show(e('sandbox-clock').value === 'session');
     const controls = [...document.querySelectorAll('[data-sandbox-action]')];
     const grants = [...document.querySelectorAll('[data-sandbox-grant]')];
     const drafts = new Map();
@@ -82,6 +84,8 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
         e('sandbox-tile').textContent = 'Selected tile ' + coordinateLabel(getTile());
         if (initialize) {
             e('sandbox-clock').value = game.clockMode;
+            schedule.fill(game.sessionSchedule);
+            schedule.show(game.clockMode === 'session');
             e('sandbox-minutes').value = game.settings.roundInterval;
             for (const field of document.querySelectorAll('[data-rule]')) field.value = game.pending[field.dataset.rule] ?? game.settings[field.dataset.rule];
             if (e('setup-unit')) e('setup-unit').value = 'minutes';
@@ -100,6 +104,7 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
             advance: game.clockMode !== 'manual' || game.status !== 'active',
             pause: game.clockMode !== 'timed' || game.status !== 'active',
             resume: game.status !== 'paused',
+            openSession: game.clockMode !== 'session' || game.status !== 'active' || game.session?.open,
             grantAp: !actor.alive || !['active', 'paused'].includes(game.status)
         };
         for (const button of controls) button.disabled = isBusy() || Boolean(unavailable[button.dataset.sandboxAction]);
@@ -116,7 +121,9 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
         const payload = { action, kind, target: actor._id, tile: getTile(), revision: game.revision, confirm: true, reason: e('sandbox-reason').value };
         if (kind === 'grantAp') payload.amount = grant ?? number('sandbox-grant-amount');
         if (kind === 'advance') payload.count = number('sandbox-round-count');
-        if (kind === 'clock') Object.assign(payload, { clockMode: e('sandbox-clock').value, duration: { value: number('sandbox-minutes'), unit: 'minutes' } });
+        if (kind === 'clock') Object.assign(payload, { clockMode: e('sandbox-clock').value, duration: { value: number('sandbox-minutes'), unit: 'minutes' },
+            ...(e('sandbox-clock').value === 'session' ? { sessionSchedule: schedule.read() } : {}) });
+        if (kind === 'openSession') payload.minutes = schedule.read().duration;
         if (kind === 'reserves') {
             if (!draft.size || staleFields(actor, draft).length) return;
             payload.values = Object.fromEntries([...draft].map(([field]) => [field, input(field).valueAsNumber]));

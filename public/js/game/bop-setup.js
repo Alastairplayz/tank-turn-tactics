@@ -5,6 +5,7 @@
     const creating = !game;
     const config = data.config;
     const fields = [...document.querySelectorAll('[data-rule]')];
+    const schedule = sessionForm('setup-session');
     const button = e('lobby-save');
     const text = (id,value) => { if (e(id)) e(id).textContent = value; };
     const mapData = template => ({ size:{width:template.width,height:template.height},terrainRows:template.terrainRows,
@@ -55,7 +56,7 @@
             document.querySelector('[data-rule-error="' + key + '"]').textContent = error;
             if (error && !invalid) invalid = field;
             all[key] = actual;
-            const before = baseline[key] ?? (key === 'upgradeCostStep' ? 0 : key === 'factoryCollectionRange' ? 1 : undefined);
+            const before = baseline[key] ?? (['upgradeCostStep', 'startingWood', 'startingMetal'].includes(key) ? 0 : key === 'factoryCollectionRange' ? 1 : undefined);
             if (before === actual) continue;
             if (key === 'roundInterval' && unit()) duration = { value,unit:unit() };
             else settings[key] = value;
@@ -68,6 +69,7 @@
     }
     function review() {
         const { settings,duration,all } = collect();
+        schedule.show(clock() === 'session');
         const label = all.roundInterval + (unit() || config.minuteMode ? ' min' : ' h');
         const diff = [...Object.entries(settings).map(([key,value]) => key + ' ' + (baseline[key] ?? '—') + ' → ' + value)];
         if (duration) diff.push('round duration → ' + label);
@@ -80,8 +82,8 @@
             const range = all.baseRange+i;
             return range + '→' + (range+1) + ': ' + bopRules.upgradePrice(all,range) + ' AP';
         }).join(' · ') : '');
-        text('setup-review', (clock() === 'manual' ? 'Manual clock' : 'Timed · ' + label)
-            + ' · ' + all.startingAp + ' AP initially, ' + all.apIncome + ' AP per round · HP ' + all.startingHp + '/' + all.maxHp
+        text('setup-review', (clock() === 'manual' ? 'Manual clock' : clock() === 'session' ? 'Scheduled sessions · ' + label + ' per round' : 'Timed · ' + label)
+            + ' · ' + all.startingAp + ' AP initially, ' + all.apIncome + ' AP per round · Starting wood ' + all.startingWood + ' · Starting metal ' + all.startingMetal + ' · HP ' + all.startingHp + '/' + all.maxHp
             + ' · Range ' + all.baseRange + '→' + all.maxRange + ' · ' + map.size.width + '×' + map.size.height
             + (game ? ' · Rules v' + game.settingsVersion : '')
             + (diff.length && editable() ? ' · Unsaved: ' + diff.join(', ') : '')
@@ -128,6 +130,9 @@
         } catch(error) { text('setup-map-error',error.message); return false; }
     }
     function buttons() {
+        const clockSelect = e('setup-clock');
+        clockSelect.querySelector('[value="manual"]').disabled = mode() !== 'sandbox';
+        clockSelect.querySelector('[value="session"]').disabled = mode() === 'standard';
         fields.forEach(field => field.disabled = !editable() || !browse());
         for (const id of ['setup-unit','setup-map-json','setup-preview-map']) if (e(id)) e(id).disabled = !editable() || !browse();
         if (e('setup-quick-durations')) e('setup-quick-durations').hidden = !browse();
@@ -186,7 +191,8 @@
             if (!dirty || force) {
                 baseline={...game.settings};
                 setFields(game.settings);
-                if (e('setup-clock')) e('setup-clock').value=game.clockMode;
+                if (e('setup-clock')) e('setup-clock').value=game.clockMode || 'timed';
+                schedule.fill(game.sessionSchedule);
                 if (e('lobby-custom')) e('lobby-custom').checked=false;
                 map=game;mapPatch=undefined;
                 if(e('setup-map-json'))e('setup-map-json').value='';
@@ -219,9 +225,11 @@
     if(e('setup-map-json')) e('setup-map-json').oninput=mark;
     if(e('setup-preview-map'))e('setup-preview-map').onclick=()=>{if(previewMap())mark();};
     if(e('setup-clock'))e('setup-clock').onchange=mark;
+    schedule.onChange(mark);
     if(creating) {
         e('setup-mode').onchange=()=>{
-            if(mode()==='sandbox')e('setup-role').value='controller';
+            if(mode()==='sandbox') { e('setup-role').value='controller'; e('setup-clock').value='manual'; }
+            else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='timed';
             if(!browse()) {setFields(config.defaults);e('setup-map-json').value='';previewMap();}
             buttons();review();
         };
@@ -234,7 +242,7 @@
             setFields(config.defaults);
             if(preset==='quick')setDuration(1);
             if(preset==='sandbox'){e('setup-role').value='controller';e('setup-clock').value='manual';}
-            else e('setup-role').value='player';
+            else { e('setup-role').value='player'; e('setup-clock').value='timed'; }
             buttons();review();
         };
         if(mode()==='sandbox')e('setup-role').value='controller';
@@ -249,13 +257,27 @@
                 const sandbox=mode()==='sandbox';
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
-                    ...(sandbox?{clockMode:clock(),confirmSandbox:e('sandbox-ack').checked,
+                    clockMode:clock(), ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {}),
+                    ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
                     playAsParticipant:e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
                 location.assign(result.url);
             }catch(error){ text('setup-feedback',error.message);busy=false;event.submitter.disabled=false; }
         };
     } else {
-        if (e('setup-clock'))e('setup-clock').value=game.clockMode;
+        e('setup-clock').value=game.clockMode || 'timed';
+        schedule.fill(game.sessionSchedule);
+        if (e('lobby-terminate')) e('lobby-terminate').onclick = async () => {
+            const reason = e('lobby-termination-reason').value.trim();
+            if (!reason) { text('setup-feedback', 'Enter a termination reason.'); return; }
+            if (busy || !confirm('Terminate “' + game.name + '” before it starts?')) return;
+            busy = true;
+            try {
+                await request('/admin/games/' + game._id + '/control', 'POST',
+                    { action: 'terminate', reason, confirm: true, revision: game.revision });
+                location.reload();
+            } catch (error) { text('setup-feedback', error.message); await poll(); }
+            finally { busy = false; }
+        };
         if(e('lobby-custom'))e('lobby-custom').onchange=()=>{buttons();mark();};
         if(button)button.onclick=async()=>{
             if(busy)return;
@@ -265,7 +287,8 @@
             try{
                 await request(endpoint+'/setup','PATCH',{...payload,revision:editRevision,
                     ...(game.mode==='standard' && e('lobby-custom')?.checked ? {customize:true} : {}),
-                    ...(game.mode==='sandbox' && clock()!==game.clockMode ? {clockMode:clock()} : {})});
+                    ...(clock()!==(game.clockMode || 'timed') ? {clockMode:clock()} : {}),
+                    ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {})});
                 dirty=false;await poll(true);text('setup-feedback','Lobby settings saved.');
             }catch(error){
                 if(error.status===409){await poll();editRevision=game.revision;}

@@ -55,6 +55,13 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
     const loot = index(state.loot);
     const players = new Map(state.players.filter(player => player.alive && player.position)
         .map(player => [tileKey(player.position), player]));
+    const eliminated = new Map();
+    const names = new Map(state.players.map(player => [player._id, player.name]));
+    for (const player of state.players) if (!player.alive && player.position) {
+        const key = tileKey(player.position);
+        if (!eliminated.has(key)) eliminated.set(key, []);
+        eliminated.get(key).push(player);
+    }
     const blocked = new Set([...factories.keys(), ...players.keys(), ...forts.keys(), ...loot.keys()]);
     const banners = new Map();
     const axis = label => {
@@ -74,10 +81,15 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
             const terrain = bopTerrain[state.terrainRows[y][x]];
             const player = players.get(key);
             const factory = factories.get(key);
+            const casualties = eliminated.get(key) || [];
+            const stock = factory && actor && factory.owner === actor ? factory.stored : undefined;
             const features = [
                 factory && (factory.operational ? factory.resource + ' factory' : 'disabled ' + factory.resource + ' factory'),
                 forts.has(key) && 'fortification',
-                loot.has(key) && 'loot'
+                loot.has(key) && 'loot',
+                ...(casualties.length ? ['Eliminated: ' + casualties.map(unit => unit.name).join(', ')] : []),
+                factory && (factory.operational ? factory.owner ? 'Owned by ' + (names.get(factory.owner) || 'participant') : 'Neutral' : 'Disabled'),
+                stock > 0 && (stock >= state.settings?.storageCap ? 'Own stock full' : 'Own stock ready')
             ].filter(Boolean);
             const tile = document.createElement('button');
             tile.type = 'button';
@@ -123,10 +135,25 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
                 }
                 tile.append(portrait, tag);
             }
+            if (casualties.length) {
+                const marker = document.createElement('span');
+                marker.className = 'eliminated-marker' + (player || factory || loot.has(key) || forts.has(key) ? ' alongside' : '');
+                marker.textContent = casualties.length > 1 ? '†' + casualties.length : '†';
+                marker.setAttribute('aria-hidden', 'true');
+                tile.append(marker);
+            }
             if (features.length) {
                 const mark = document.createElement('small');
                 if (factory) {
                     mark.classList.toggle('inactive-factory', !factory.operational);
+                    mark.classList.toggle('owned-factory', Boolean(factory.owner));
+                    mark.classList.toggle('self-owned-factory', Boolean(actor && factory.owner === actor));
+                    if (stock > 0) {
+                        const badge = document.createElement('span');
+                        badge.className = 'stock-marker';
+                        badge.textContent = stock >= state.settings?.storageCap ? '■' : '•';
+                        mark.append(badge);
+                    }
                     mark.append(factorySymbol(factory.resource));
                 }
                 mark.append((forts.has(key) ? '◇' : '') + (loot.has(key) ? '▣' : ''));

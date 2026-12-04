@@ -1,6 +1,7 @@
 const Game = require('../models/GameModel.js')
 const User = require('../models/UserModel.js');
 const { deletionKind } = require('../libs/bop/game_cleanup');
+const { notificationView } = require('../libs/bop/notifications');
 const Player = require('../models/PlayerModel.js')
 const { assignLocation } = require("../libs/game_utils.js");
 const mongoose = require("mongoose");
@@ -98,7 +99,7 @@ module.exports.joinGameRequest = async function (req, res) {
             } catch (error) {
                 if (!(error instanceof GameError)) throw error;
                 const code = error.status === 403 ? 'observer' : error.status === 409
-                    ? (error.message.includes('started') ? 'gameStarted' : 'unavailable') : 'name';
+                    ? (game.bop.status === 'terminated' ? 'terminated' : error.message.includes('started') ? 'gameStarted' : 'unavailable') : 'name';
                 return res.redirect(invitationUrl('/join', reference, code));
             }
         }
@@ -213,7 +214,7 @@ async function getUserGames(userId, administrator = false, gameId) {
         { ruleset: VERSION, 'bop.players.user': user },
         { ruleset: VERSION, creator_id: user, 'bop.mode': 'sandbox' },
         ...(administrator ? [{ ruleset: VERSION, 'bop.observers': user }] : [])
-    ] }).select('name startedAt hasStarted ruleset creator_id inviteCode bop.status bop.mode bop.revision bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.hp bop.players.user bop.observers').lean();
+    ] }).select('name startedAt hasStarted ruleset creator_id inviteCode bop.status bop.mode bop.revision bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.hp bop.players.user bop.players.id bop.observers').lean();
     return Promise.all(games.map(async game => {
         // Lists only need the participant count and alive flag.
         const players = game.ruleset === VERSION ? game.bop.players.map(player => ({ alive: player.hp > 0 }))
@@ -221,8 +222,12 @@ async function getUserGames(userId, administrator = false, gameId) {
         const observing = administrator && Boolean(game.bop?.observers?.includes(user));
         const controller = game.bop?.mode === 'sandbox' && (String(game.creator_id) === user || observing);
         const kind = game.ruleset === VERSION ? deletionKind(game, user, administrator) : null;
+        const member = game.bop && participant(game.bop, user);
+        const actor = member?.id;
+        const inbox = actor && !gameId ? await Game.findById(game._id).select('bop.inbox.' + actor + ' bopReads.' + actor).lean() : null;
+        const unread = inbox ? notificationView(inbox.bop, inbox.bopReads, actor).filter(entry => entry.unread).length : 0;
         return { ...listing(game,players), inviteCode: game.inviteCode, observing, controller,
-            archived: archived.has(String(game._id)),
+            archived: archived.has(String(game._id)), unread: actor ? unread : undefined,
             deleteKind: kind === 'observer' ? null : kind, revision: game.bop?.revision,
             round: game.bop?.roundNumber, nextRoundAt:game.bop?.nextRoundAt, clockMode:game.bop?.clockMode };
     }));

@@ -1,5 +1,6 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
+<link rel="stylesheet" href="/css/bop-command.css">
 <body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
@@ -10,8 +11,18 @@
         <% if (game.players.some(player => player.user_id === game.user_id)) { %><a href="/play?game=<%= game._id %>&amp;as=participant">Play as participant / Planning</a><% } %>
         <% } %>
         <%- include('../../partials/game/invitation.ejs', { game }) %>
+        <details id="game-notifications" class="notification-menu"><summary>🔔 Activity <span id="unread-count"></span></summary>
+            <button type="button" id="notifications-read-all">Mark all read</button>
+            <p id="notifications-status" role="status"></p><ol id="notification-list"></ol>
+        </details>
+        <% if (game.controller) { %><a href="/game/<%= game._id %>/backup">Export sandbox backup</a> <a href="/backup/recover">Recover backup</a><% } %>
     </header>
     <% if (game.mode === 'sandbox' && !game.controller) { %><p class="sandbox-label">Sandbox participant · controllers may intervene in this test game.</p><% } %>
+    <section id="game-outcome" class="bop-panel game-outcome" aria-labelledby="outcome-title" hidden>
+        <h2 id="outcome-title"></h2><p id="outcome-detail"></p>
+        <button type="button" id="outcome-review">Review board</button><a href="/">Return home</a>
+        <% if (game.controller) { %><button type="button" data-sandbox-action="reset">Reset to opening</button><% } %>
+    </section>
     <section id="live-workspace">
         <div class="command-status"><strong><%= game.controller ? 'Sandbox' : 'Live' %></strong> <span id="round-status"></span><div id="your-stats" class="acting-card"></div></div>
         <% if (game.controller) { %>
@@ -43,6 +54,7 @@
             <aside id="live-orders-anchor">
                 <nav class="workspace-tabs" aria-label="Live workspace">
                     <button type="button" data-live-tab="orders" aria-pressed="true">Orders</button>
+                    <button type="button" data-live-tab="industry" aria-pressed="false">Industry</button>
                     <button type="button" data-live-tab="details" aria-pressed="false">Details</button>
                     <% if (game.controller) { %><button type="button" data-live-tab="controls" aria-pressed="false">Test controls</button><% } %>
                     <button type="button" data-live-tab="history"  aria-pressed="false">History</button>
@@ -87,6 +99,11 @@
                         <details id="live-destructive"><summary>Destructive actions</summary><div id="live-destructive-actions"></div></details>
                     </div>
                 </section>
+                <section class="bop-panel" data-live-pane="industry" hidden>
+                    <h2>Owned factory stock</h2><p>Stock accumulates at factories. It enters your reserves when you collect it.</p>
+                    <p id="industry-empty">No owned factories.</p>
+                    <ul id="industry-sites"></ul><button type="button" id="industry-all">Collect all available</button>
+                </section>
                 <section class="bop-panel" data-live-pane="details" hidden>
                     <h2>Selected tile</h2><div id="live-inspector"></div>
                     <p><label>Account portrait <input type="file" id="live-portrait" accept="image/png,image/jpeg,image/webp"></label></p>
@@ -117,8 +134,9 @@
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
 <% if (!game.controller) { %><%- include('../../partials/game/planning-scripts.html') %><% } else { %>
-<script src="/js/game-engine/bop-path.js"></script><script src="/js/game/bop-plan-arrows.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
+<script src="/js/game-engine/bop-path.js"></script><script src="/js/game/bop-plan-arrows.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
 <% } %>
+<script src="/js/game/bop-notifications.js"></script>
 <script src="/js/game/bop-player.js"></script>
 <%- include('../../partials/footer.html') %>
 </body>

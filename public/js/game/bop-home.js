@@ -1,9 +1,10 @@
 const homeGameList = (() => {
     const modes = { standard: 'Standard', custom: 'Custom', sandbox: 'Sandbox', legacy: 'Legacy' };
-    const statuses = { active: 'Active', paused: 'Paused', lobby: 'Lobby', finished: 'Finished' };
+    const statuses = { active: 'Active', paused: 'Paused', lobby: 'Lobby', finished: 'Finished', terminated: 'Terminated' };
     const priority = { active: 0, paused: 1, lobby: 2, sandbox: 3, finished: 4 };
 
     function status(game) {
+        if (game.status === 'terminated') return 'terminated';
         if (!game.hasStarted) return 'lobby';
         if (game.status === 'paused' || game.status === 'finished') return game.status;
         if (game.ruleset === 'legacy' && game.players.filter(player => player.alive).length <= 1) return 'finished';
@@ -13,7 +14,7 @@ const homeGameList = (() => {
     function group(game) {
         if (game.mode === 'sandbox') return 'sandbox';
         const state = status(game);
-        return state === 'paused' ? 'active' : state;
+        return state === 'paused' ? 'active' : state === 'terminated' ? 'finished' : state;
     }
 
     function startTime(game) {
@@ -26,7 +27,7 @@ const homeGameList = (() => {
 
     function list(games, filter, search) {
         const query = search.trim().toLocaleLowerCase();
-        const rank = game => priority[game.mode === 'sandbox' ? 'sandbox' : status(game)];
+        const rank = game => priority[game.mode === 'sandbox' ? 'sandbox' : status(game) === 'terminated' ? 'finished' : status(game)];
         return games.filter(game => (filter === 'archived' ? game.archived
             : !game.archived && (filter === 'all' || group(game) === filter))
             && game.name.toLocaleLowerCase().includes(query))
@@ -219,6 +220,12 @@ else (() => {
             button.append(icon('copy'));
             button.addEventListener('click', () => copy(game));
             actions.append(button);
+        }
+        if (game.unread !== undefined && game.hasStarted) {
+            const activity = node('a', '🔔 ' + game.unread, 'home-action home-notifications');
+            activity.href = action(game).href + '#game-notifications';
+            activity.setAttribute('aria-label', game.unread + ' unread activity notices for ' + game.name);
+            actions.append(activity);
         }
         actions.append(management(game));
         item.append(map, info, actions);

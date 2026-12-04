@@ -1,0 +1,19 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary"><main class="bop-page game-shell">
+    <a href="/">Return home</a>
+    <h1>Recover a confidential game backup</h1>
+    <section class="bop-panel">
+        <p>Recovery makes a separate, private copy. The original membership is retained and running games open paused.</p>
+        <label>Game backup <input type="file" id="recovery-file" accept=".json,application/json"></label>
+        <button type="button" id="recovery-preview">Preview recovery</button>
+        <p id="recovery-status" role="status"></p>
+        <section id="recovery-summary" hidden><h2>Recovery preview</h2><p id="recovery-details"></p>
+            <ul id="recovery-accounts"></ul>
+            <label><input type="checkbox" id="recovery-confirm"> Create a separate game with the listed account mapping</label>
+            <button type="button" id="recovery-submit">Create private recovery</button>
+        </section>
+    </section>
+</main><script src="/js/game/bop-recovery.js"></script>
+<%- include('../../partials/footer.html') %></body>

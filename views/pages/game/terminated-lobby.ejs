@@ -1,0 +1,16 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary">
+<main class="bop-page game-shell">
+    <h1><%= game.name %></h1>
+    <section class="bop-panel">
+        <h2>Terminated before play began</h2>
+        <p><%= game.termination.reason %></p>
+        <p>No round was played.</p>
+        <a href="/">Return to My games</a>
+        <% if (observer) { %><a href="/admin/games/<%= game._id %>/history">Audit history</a><a href="/admin/games/<%= game._id %>/backup">Export confidential backup</a><% } %>
+    </section>
+</main>
+<%- include('../../partials/footer.html') %>
+</body>

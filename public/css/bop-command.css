@@ -1,0 +1,31 @@
+body.bop-command, body.bop-observer-command {
+    background: linear-gradient(#121212e8, #121212ed), #121212 url('../assets/gridwallpaper.jpg') center / cover fixed;
+    color: #eeebe4;
+    color-scheme: dark;
+}
+:is(.bop-command, .bop-observer-command) :is(.bop-panel, fieldset, .command-status, .workspace-tabs, .plan-header,
+    .command-dock, .sandbox-command > .command-header, #live-orders-anchor.live-mobile-review,
+    #live-orders-anchor.live-mobile-target .command-review-actions) {
+    background: #1b1b1b;
+    border-color: #55534c;
+}
+:is(.bop-command, .bop-observer-command) .command-map-scroll { background: #151515; border-color: #56534a; }
+.bop-command [aria-pressed=true] { background: #3c3325; border-color: #d9b96d; }
+.bop-command :is([data-live-mode="move"], [data-plan-mode="move"])[aria-pressed=true] { border-color: #a2c6e1; }
+.bop-command :is([data-live-mode="attack"], [data-plan-mode="attack"])[aria-pressed=true] { border-color: #e79989; }
+.bop-command :is([data-live-mode="transferBundle"], [data-plan-mode="transferBundle"])[aria-pressed=true] { border-color: #a9cd9b; }
+.bop-command .bop-map :is(.unit-name, .axis) { color: #fff7e6; }
+.bop-command #primary-action:not(:disabled), .bop-command #plan-commit:not(:disabled) { background: #daba70; color: #17140d; border-color: #edce87; }
+.bop-command .game-outcome { border-color: #d8b979; }
+.bop-command .game-outcome a { display: inline-block; }
+.bop-command .notification-menu { position: relative; max-width: min(22rem, 100%); }
+.bop-command .notification-menu[open] { flex-basis: 100%; }
+.bop-command #notification-list { max-height: 15rem; overflow: auto; padding-inline-start: 1.5rem; }
+.bop-command .unread-notice { border-inline-start: 2px solid #d8b979; padding-inline-start: .4rem; }
+.bop-command #industry-sites { padding-inline-start: 1.25rem; }
+.bop-command :is(.notification-menu summary, #industry-sites button, #industry-all) { min-height: 44px; }
+:where(.bop-command, .bop-observer-command) .bop-map .eliminated-marker { font: 700 .78rem system-ui; color: #eee; opacity: .75; text-shadow: 0 0 3px #000; pointer-events: none; }
+:where(.bop-command, .bop-observer-command) .bop-map .eliminated-marker.alongside { position: absolute; top: 0; left: 2px; z-index: 2; }
+:where(.bop-command, .bop-observer-command) .bop-map .owned-factory { border-bottom: 2px solid #d5d5c5; }
+:where(.bop-command, .bop-observer-command) .bop-map .self-owned-factory { border-color: #edc976; }
+:where(.bop-command, .bop-observer-command) .bop-map .stock-marker { color: #f4e7a5; padding-inline-end: 1px; }

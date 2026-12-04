@@ -137,7 +137,7 @@
         const status = element('admin-status');
         try {
             const input = buildRequest(action);
-            const prompt = action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
+            const prompt = action === 'terminate' ? 'Terminate “' + publicView.name + '”? Its board and history will remain available.' : action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
             if (!window.confirm(prompt)) return;
             input.confirm = true;
             busy = true;

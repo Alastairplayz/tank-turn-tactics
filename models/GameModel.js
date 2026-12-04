@@ -22,8 +22,9 @@ const gameSchema = new mongoose.Schema({
     password: String,
     ruleset: String,
     bop: mongoose.Schema.Types.Mixed,
+    bopReads: mongoose.Schema.Types.Mixed,
     inviteCode: { type: String, match: CODE_PATTERN },
-    deletion: { type: new mongoose.Schema({ by: String, reason: String }, { _id: false }), default: undefined },
+    deletion: { type: new mongoose.Schema({ by: String, reason: String, holdUntil: Date }, { _id: false }), default: undefined },
     creator_id: { type: mongoose.Types.ObjectId, required: true, ref: "User" },
 
     // Fields
@@ -70,6 +71,7 @@ gameSchema.index({ inviteCode: 1 }, {
 
 gameSchema.index({ ruleset: 1, 'bop.status': 1, 'bop.nextRoundAt': 1 });
 gameSchema.index({ deletion: 1 }, { sparse: true });
+gameSchema.index({ 'bop.clockMode': 1, 'bop.status': 1, 'bop.sessionCheckAt': 1 });
 gameSchema.index({ 'bop.players.user': 1 }, { sparse: true });
 
 async function allocateInviteCode(model, write) {

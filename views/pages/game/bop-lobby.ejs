@@ -12,6 +12,14 @@
         <p id="setup-feedback" role="status"></p>
         <% if (isCreator) { %><button type="button" class="shell-primary" id="startGame">Start game</button><% } %>
     </div>
+    <% if (game.controller && !observer) { %><p><a href="/game/<%= game._id %>/backup">Export sandbox backup</a> <a href="/backup/recover">Recover backup</a></p><% } %>
+    <% if (observer) { %>
+    <section class="bop-panel">
+        <a href="/admin/games/<%= game._id %>/backup">Export game backup</a>
+        <label>Termination reason <input maxlength="300" id="lobby-termination-reason"></label>
+        <button type="button" id="lobby-terminate">Terminate game</button>
+    </section>
+    <% } %>
     <div class="setup-columns">
         <div>
         <section class="bop-panel">
@@ -30,10 +38,12 @@
             <h2>Game setup</h2>
             <% if (isCreator) { %>
             <% if (game.mode !== 'sandbox') { %><label id="lobby-custom-row"><input type="checkbox" id="lobby-custom"> Switch this lobby to Custom</label><% } %>
-            <% if (game.mode === 'sandbox') { %><label>Clock <select id="setup-clock"><option value="manual">Manual</option><option value="timed">Timed</option></select></label><% } %>
+
             <button type="button" id="lobby-save">Save settings</button>
             <button type="button" id="lobby-defaults">Preview default rules</button>
             <% } %>
+            <label>Clock <select id="setup-clock" <%= isCreator ? '' : 'disabled' %>><option value="timed">Continuous</option><option value="manual">Manual rounds</option><option value="session">Scheduled sessions</option></select></label>
+            <%- include('../../partials/game/session-fields.ejs', { prefix: 'setup-session', editable: isCreator }) %>
             <details class="setup-group"><summary>Advanced rules</summary>
                 <%- include('../../partials/game/setup-fields.ejs',{ settings:game.settings, editable:isCreator, hideSetupMap:true }) %>
             </details>
@@ -43,5 +53,5 @@
     </div>
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer }).replace(/</g,'\\u003c') %></script>
-<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-setup.js"></script>
+<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

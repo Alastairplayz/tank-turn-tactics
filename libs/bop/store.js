@@ -21,7 +21,9 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
                 throw new GameError('The game changed. Refresh and try again.', 409);
             }
             if (!apply) return game;
+            const previousStatus = state.status;
             const event = apply(state, now, game);
+            if (previousStatus !== 'finished' && state.status === 'finished') state.finishedAt = now;
             if (event === false) return game;
             record(state, now, actor, action, event?.details || {}, event?.public);
         }
@@ -29,12 +31,12 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
         const before = state.revision++;
         const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before };
         const result = await Game.updateOne(match, { $set: {
-            bop: state, hasStarted: state.status !== 'lobby',
+            bop: state, hasStarted: Number.isSafeInteger(state.startedAt),
             startedAt: state.startedAt === null ? null : new Date(state.startedAt),
             size: { width: state.map.width, height: state.map.height }
         } });
         if (result.nModified === 1 && (!due || !apply)) {
-            game.hasStarted = state.status !== 'lobby';
+            game.hasStarted = Number.isSafeInteger(state.startedAt);
             game.startedAt = state.startedAt;
             game.size = { width: state.map.width, height: state.map.height };
             return game;
@@ -44,8 +46,11 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
 }
 
 async function reconcileDueGames() {
-    const cursor = Game.find({ ruleset: VERSION, 'bop.status': 'active',
-        'bop.clockMode': { $ne: 'manual' }, 'bop.nextRoundAt': { $type: 'number', $lte: Date.now() } }).select('_id').lean().cursor();
+    const now = Date.now();
+    const cursor = Game.find({ ruleset: VERSION, 'bop.status': 'active', $or: [
+        { 'bop.clockMode': { $nin: ['manual', 'session'] }, 'bop.nextRoundAt': { $type: 'number', $lte: now } },
+        { 'bop.clockMode': 'session', 'bop.sessionCheckAt': { $type: 'number', $lte: now } }
+    ] }).select('_id').lean().cursor();
     for await (const { _id } of cursor) {
         try {
             await transition(_id);

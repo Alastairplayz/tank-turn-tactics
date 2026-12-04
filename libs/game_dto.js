@@ -1,6 +1,8 @@
 const { inRange } = require('../public/js/game-engine/range-rules');
 const { sameTile, terrainAt } = require('./bop/map');
 const { effectiveRange } = require('./bop/actions');
+const { view: sessionView } = require('./bop/session_clock');
+const { privateActions, notificationView, otherActor, transferAmounts } = require('./bop/notifications');
 
 function coords(position) {
     return position && Number.isInteger(position.x) && Number.isInteger(position.y)
@@ -65,7 +67,7 @@ function bopGame(game, viewer, portraits = new Set()) {
         const { x, y, wood, metal } = cache;
         return { x, y, ...(see && sameTile(self.position, cache) ? { wood, metal } : {}) };
     });
-    const publicLog = state.audit.flatMap(event => event.public
+    const publicLog = state.audit.flatMap(event => event.public && !privateActions.has(event.action)
         ? [{ timestamp: event.timestamp, round: event.round, action: event.action,
             actor: event.details?.actingId || state.players.find(player => player.user === event.actor)?.id || null, ...event.public }]
         : []);
@@ -77,12 +79,14 @@ function bopGame(game, viewer, portraits = new Set()) {
         const entry = { action: event.action, round: event.round, timestamp: event.timestamp };
         if (['transfer', 'transferBundle'].includes(event.action) && (ownAction || received)) {
             return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
-                amounts: details.amounts || { [details.resource]: details.count },
-                other: ownAction ? details.target : event.details?.actingId || state.players.find(player => player.user === event.actor)?.id }];
+                amounts: transferAmounts(details),
+                other: ownAction ? details.target : otherActor(state, event) }];
         }
         if (event.action === 'attack' && (ownAction || received)) {
             return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
-                ...(ownAction ? { count: details.count } : { damageTaken: details.hpLost }), defeated: Boolean(details.defeated) }];
+                other: ownAction ? details.target : otherActor(state, event),
+                ...(ownAction ? { count: details.count, damageInflicted: details.hpLost } : { damageTaken: details.hpLost, absorbed: details.absorbed }),
+                defeated: Boolean(details.defeated) }];
         }
         if (event.action === 'move' && ownAction) {
             return (details.captured || []).map(site => ({ ...entry, action: 'captureFactory',
@@ -92,17 +96,22 @@ function bopGame(game, viewer, portraits = new Set()) {
         if (event.action === 'upgrade' && ownAction && details.cost !== undefined) {
             return [{ ...entry, cost: details.cost, range: details.range }];
         }
-        if (event.action === 'collectFactory' && ownAction) {
-            return [{ ...entry, tile: details.tile, amounts: { [details.resource]: details.amount } }];
+        if (ownAction && ['collectFactory', 'collectAllFactories'].includes(event.action)) {
+            return (details.collected || [details]).map(site => ({ ...entry, action: 'collectFactory',
+                tile: site.tile, amounts: { [site.resource]: site.amount } }));
         }
         return [];
     }) : [];
 
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
-        activity, opening: state.opening,
+        activity, notifications: self ? notificationView(state, game.bopReads, self.id) : undefined, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
-        factories, forts, loot, publicLog, winner: state.winner,
+        factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
         revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt,
+        session: sessionView(state), sessionSchedule: state.sessionSchedule && {
+            zone: state.sessionSchedule.zone, duration: state.sessionSchedule.duration,
+            once: state.sessionSchedule.once, weekly: state.sessionSchedule.weekly
+        },
         settingsVersion: state.settingsVersion, settings: { ...state.settings }, pending: { ...state.pending },
         minuteMode: state.minuteMode, timingVersion: state.timingVersion, clockMode: state.clockMode || 'timed',
         epoch: state.epoch, capacity: state.status === 'lobby' ? require('./bop/map').spawnCandidates(state.map).length : undefined };
@@ -117,8 +126,9 @@ function sandboxGame(game, viewer, portraits) {
         effectiveRange: effectiveRange(state,actor)
     }));
     return { ...view, controller: true, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
-        interventions: state.audit.filter(event => event.details?.test || event.details?.actingId).map(event =>
-            ({ actor: event.actor === viewer ? 'You' : 'Another authorized controller', round:event.round, action:event.action, details:event.details })) };
+        actorNotifications: Object.fromEntries(players.map(player => [player._id, notificationView(state, game.bopReads, player._id)])),
+        interventions: state.audit.filter(event => event.details?.test || event.details?.actingId || privateActions.has(event.action)).map(event =>
+            ({ actor: event.actor === viewer ? 'You' : 'Another authorized controller', round: event.round, timestamp: event.timestamp, action: event.action, actingId: otherActor(state, event), details: event.details })) };
 }
 
 module.exports = { sandboxGame, legacyGame, legacyPlayer, bopGame, listing };

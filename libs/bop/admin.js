@@ -1,16 +1,28 @@
 const { GameError, makeMap, spawnCandidates, position, terrainAt, isLand, setTerrain } = require('./map');
 const { findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
 const { validateSettings, BOUNDARY_KEYS, unitsToSettings } = require('./settings');
+const { measure, startSessionClock } = require('./session_clock');
 const { requireRule, eliminate, occupiedByOther, factoryAt, fortAt } = require('./actions');
 
 function adminCommand(state, input, now) {
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     requireRule(reason.length > 0 && reason.length <= 300, 'A reason of up to 300 characters is required.');
+    requireRule(state.status !== 'terminated', 'This game has been terminated.', 409);
     let result;
     switch (input.action) {
+        case 'terminate': {
+            requireRule(input.confirm === true && ['lobby', 'active', 'paused'].includes(state.status),
+                'Confirm termination of a lobby or an ongoing game.', 409);
+            const old = state.status;
+            Object.assign(state, { status: 'terminated', termination: { at: now, reason }, winner: null,
+                nextRoundAt: null, remainingMs: null, sessionCheckAt: null, pending: {} });
+            delete state.manualSession;
+            result = { old, new: state.status };
+            break;
+        }
         case 'settings': result = changeSettings(state, unitsToSettings(state, input.settings, input.duration)); break;
         case 'forceRound': {
-            requireRule(input.confirm === true && state.status === 'active' && state.clockMode !== 'manual',
+            requireRule(input.confirm === true && state.status === 'active' && !['manual','session'].includes(state.clockMode),
                 'Confirm advancing one active timed round and restarting its deadline.');
             const oldDeadline = state.nextRoundAt;
             const accrual = accrueRounds(state,1);
@@ -19,17 +31,20 @@ function adminCommand(state, input, now) {
             break;
         }
         case 'pause':
-            requireRule(state.status === 'active' && state.clockMode !== 'manual', 'Only an active timed game can be paused.', 409);
-            state.remainingMs = state.nextRoundAt - now;
+            requireRule(state.status === 'active' && state.clockMode !== 'manual', 'Only an active clock can be paused.', 409);
+            if (state.clockMode === 'session') state.sessionRemainingMs = measure(state, now).remaining;
+            state.remainingMs = state.clockMode === 'session' ? null : state.nextRoundAt - now;
+            state.sessionCheckAt = null;
             state.nextRoundAt = null;
             state.status = 'paused';
             result = { old: 'active', new: 'paused', public: {} };
             break;
         case 'resume':
             requireRule(state.status === 'paused', 'Only a paused game can be resumed.', 409);
-            state.nextRoundAt = now + state.remainingMs;
+            state.nextRoundAt = state.clockMode === 'manual' ? null : now + state.remainingMs;
             state.remainingMs = null;
             state.status = 'active';
+            if (state.clockMode === 'session') startSessionClock(state, now, state.sessionRemainingMs);
             result = { old: 'paused', new: 'active', public: {} };
             break;
         case 'adjust':
@@ -50,6 +65,8 @@ function adminCommand(state, input, now) {
 function changeSettings(state, patch, sandbox = false) {
     requireRule(state.status !== 'finished', 'A finished game cannot be rebalanced.', 409);
     const active = state.status !== 'lobby';
+    requireRule(!active || state.clockMode !== 'session' || !Object.hasOwn(patch, 'roundInterval'),
+        'The session round interval is locked after start.', 409);
     const current = { ...state.settings, ...state.pending };
     const validated = validateSettings(patch, current, active && !sandbox, state.timingVersion);
     requireRule(state.players.every(player => player.hp <= validated.maxHp && player.range <= validated.maxRange),

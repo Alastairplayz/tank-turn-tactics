@@ -1,0 +1,19 @@
+# Balance of Power backups and recovery
+
+## Game backups
+
+An enrolled, nonparticipating administrator can export a competitive game's confidential backup from its lobby or observer dashboard. An owning sandbox controller can export their own sandbox. The JSON includes exact state, saved plans, retained notifications, and read status. Keep it in encrypted, access-controlled storage. It contains account references and private game information, but no login credentials. Do not attach it to issues, chats, or commits.
+
+The recovery page verifies the signature and lists the source revision, game status, counts, and original account mapping before asking for confirmation. Use the exporting account. Recovery preserves actor and plan IDs within a fresh game ID and invite code. Existing participant accounts must still exist and original observers must still be administrators. New participants cannot join the recovery copy. Active games are restored paused. Paused games retain saved progress. Lobby and terminal states retain their lifecycle. Manual sandbox clocks stay manual. Check the clock and explicit Resume behavior before handing out the new link. The original remains intact.
+
+For installation-to-installation recovery, keep the original account IDs and retain the installation's backup signing key privately. The app uses BOP_BACKUP_KEY if set and otherwise uses the existing session secret. Make the key available in the authorized recovery installation through its secret manager. Never store the key alongside unencrypted exports. Backups over 23 MiB require a database snapshot. The app cannot recreate records already removed by the audit limit (200 entries or 1 MiB, whichever is reached first). Inboxes retain the latest 60 notices per actor on typical maps and use a lower per-actor cap on very large rosters to keep the embedded game record bounded. Old notices are not backfilled.
+
+## Operator database snapshots
+
+Plan for a daily snapshot with 30-day retention and a checkpoint before each deployment. Use provider snapshots where available. Store exports independently of Render and the live database with encryption at rest, least-privilege access, and tested retention. Confirm the storage and schedule with the owner before enabling it. No schedule or storage is configured by the application.
+
+If provider snapshots are unavailable, schedule scripts/backup-database.ps1 on a controlled operator host with MongoDB Database Tools installed. Give it a protected Tools YAML configuration file for the source and a mounted, encrypted destination with its own retention policy. Keep the URI in the protected config, outside the checkout. Capture a full database; for a consistent multi-collection logical snapshot, take it during an approved write pause or use a provider point-in-time snapshot. Do not assume an online logical dump is transactionally consistent across collections.
+
+Run the checkpoint from a secure operator checkout with `./scripts/backup-database.ps1 -ToolsConfig <protected-tools-config> -Destination <encrypted-backup-directory>`. Confirm the printed SHA-256 against the independently retained archive. Configure expiry on the storage service. Keep the checkpoint on a different retention policy if an upcoming deployment requires a longer rollback window.
+
+Restore database snapshots first into a **separate empty instance**, with separate credentials and no application pointed at production. Verify collections, account references, game revisions, rounds, notices, and plans. Start an isolated application against that restored instance and export a game backup there if moving one campaign. For a campaign recovery, keep the original online or archived as appropriate until the owner verifies the recovered roster, plans, board, deadline, notices, and one explicit round transition. Never use a destructive restore flag against a live database.
