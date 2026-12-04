@@ -1,6 +1,7 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<body>
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary">
 <main class="bop-page game-shell">
     <%- include('../../partials/game/shell-nav.ejs',{isAdmin:true}) %>
     <h1>Admin games</h1>
@@ -10,5 +11,5 @@
 </main>
 <script src="/js/games_table.js"></script>
 <script src="/js/game/bop-admin-list.js"></script>
-<%- include('../../partials/footer.html') %>
+<%- include('../../partials/bop-secondary-footer.ejs') %>
 </body>

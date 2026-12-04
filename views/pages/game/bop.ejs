@@ -1,6 +1,6 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<body>
+<body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
@@ -13,7 +13,15 @@
     </header>
     <% if (game.mode === 'sandbox' && !game.controller) { %><p class="sandbox-label">Sandbox participant · controllers may intervene in this test game.</p><% } %>
     <section id="live-workspace">
-        <p class="command-status"><strong>Live</strong> <span id="round-status"></span> <span id="your-stats" class="bop-stats"></span></p>
+        <div class="command-status"><strong><%= game.controller ? 'Sandbox' : 'Live' %></strong> <span id="round-status"></span><div id="your-stats" class="acting-card"></div></div>
+        <% if (game.controller) { %>
+        <section class="sandbox-clock-strip" aria-label="Sandbox clock">
+            <strong>Sandbox clock</strong>
+            <label>Rounds <input id="sandbox-round-count" type="number" value="1" min="1" max="500"></label>
+            <button type="button" data-sandbox-action="advance">Advance round</button>
+            <button type="button" data-sandbox-action="reset">Reset to opening</button>
+        </section>
+        <% } %>
         <div class="bop-layout">
             <section aria-label="Operations map">
                 <div class="map-toolbar" id="live-map-tools">
@@ -42,12 +50,13 @@
                 <p id="action-status" role="status"></p>
                 <section class="bop-panel" data-live-pane="orders">
                     <p id="tile-details"></p><p id="opponent-stats"></p>
+                    <% if (game.controller) { %><button type="button" id="live-act-selected" hidden></button><% } %>
                     <nav class="mode-buttons" aria-label="Live orders">
-                        <% for (const mode of ['inspect','move','attack','transferBundle']) { %>
-                        <button type="button" data-live-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+                        <% for (const mode of ['move','attack','transferBundle','upgrade']) { %>
+                        <button type="button" data-live-mode="<%= mode %>"><%= ({ move:'↗ Move', attack:'◎ Attack', transferBundle:'⇄ Give', upgrade:'↑ Upgrade' })[mode] %></button>
                         <% } %>
                     </nav>
-                    <p id="mode-hint"></p>
+                    <p id="mode-hint"></p><p id="live-mode-label"></p>
                     <div id="action-options">
                         <div id="bridge-option">
                             <label><input type="checkbox" id="build-cross"> Build on newly selected river steps</label>
@@ -55,17 +64,27 @@
                             <button type="button" id="live-undo-step">Undo last step</button><ol id="live-bridge-steps"></ol>
                         </div>
                         <p id="amount-option"><label>Attack amount <input type="number" id="action-amount" value="1" step="1" min="1"></label></p>
-                        <fieldset id="live-bundle"><legend>Transfer bundle</legend>
+                        <fieldset id="live-bundle"><legend>Give from actor reserves</legend>
+                            <p id="live-transfer-pair"></p>
+                            <div class="mode-buttons" aria-label="Quick AP amounts">
+                                <button type="button" data-live-ap="1">+1 AP</button>
+                                <button type="button" data-live-ap="3">+3 AP</button>
+                                <button type="button" data-live-max="ap">All AP</button>
+                            </div>
                             <% for (const field of ['ap','wood','metal']) { %>
                             <label><%= field.toUpperCase() %> <input type="number" id="live-send-<%= field %>" value="0" min="0" step="1"></label>
-                            <button type="button" data-live-max="<%= field %>">Use available <%= field.toUpperCase() %></button>
+
                             <% } %>
                             <button type="button" id="live-reset">Reset amounts</button>
                         </fieldset>
                         <p id="primary-reason"></p>
-                        <button type="button" id="primary-action">Confirm order</button>
-                        <button type="button" id="clear-path">Cancel order</button>
+                        <div class="command-review-actions">
+                            <button type="button" id="primary-action">Confirm order</button>
+                            <button type="button" id="clear-path">Cancel</button>
+                            <button type="button" id="live-change-target" hidden>Change target</button>
+                        </div>
                         <div id="tile-actions"></div>
+                        <details id="live-destructive"><summary>Destructive actions</summary><div id="live-destructive-actions"></div></details>
                     </div>
                 </section>
                 <section class="bop-panel" data-live-pane="details" hidden>
@@ -82,10 +101,11 @@
             </aside>
         </div>
         <nav class="command-dock" aria-label="Mobile live controls">
+            <p id="live-mobile-result" role="status"></p>
             <div><span id="live-mobile-selected"></span><button type="button" data-live-jump="map">Map</button><button type="button" data-live-jump="orders">Orders</button></div>
             <div class="mode-buttons">
-                <% for (const mode of ['inspect','move','attack','transferBundle']) { %>
-                <button type="button" data-live-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+                <% for (const mode of ['move','attack','transferBundle','upgrade']) { %>
+                <button type="button" data-live-mode="<%= mode %>"><%= ({ move:'↗ Move', attack:'◎ Attack', transferBundle:'⇄ Give', upgrade:'↑ Upgrade' })[mode] %></button>
                 <% } %>
             </div>
         </nav>

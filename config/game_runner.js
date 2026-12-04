@@ -1,4 +1,5 @@
 const { VERSION, reconcileDueGames } = require('../libs/bop/store');
+const { reconcileDeletedGames } = require('../libs/bop/game_cleanup');
 const schedule = require('node-schedule');
 const Game = require('../models/GameModel.js')
 const Player = require('../models/PlayerModel.js')
@@ -35,7 +36,10 @@ schedule.scheduleJob(cronString, async function() {
 });
 
 function reconcile() {
-    return reconcileDueGames().catch(error => console.error('[round] Reconciliation unavailable', error.message));
+    return Promise.all([
+        reconcileDueGames().catch(error => console.error('[round] Reconciliation unavailable', error.message)),
+        reconcileDeletedGames().catch(error => console.error('[game] Cleanup unavailable', error.message))
+    ]);
 }
 
 schedule.scheduleJob('*/15 * * * * *', reconcile);

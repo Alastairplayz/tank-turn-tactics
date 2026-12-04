@@ -27,7 +27,7 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
         }
 
         const before = state.revision++;
-        const match = { _id: gameId, ruleset: VERSION, 'bop.revision': before };
+        const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before };
         const result = await Game.updateOne(match, { $set: {
             bop: state, hasStarted: state.status !== 'lobby',
             startedAt: state.startedAt === null ? null : new Date(state.startedAt),

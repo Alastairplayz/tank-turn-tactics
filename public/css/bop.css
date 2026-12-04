@@ -232,6 +232,61 @@ body > footer { position: static; background: none; }
 .shell-filters button { flex: 0 0 auto; }
 .setup-grid > label { display: grid; justify-items: start; gap: .15rem; }
 #plan-fields input[type="text"] { width: min(8ch,100%); }
+
+.acting-card {
+    display: flex;
+    flex: 1 1 100%;
+    gap: .55rem;
+    align-items: center;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.acting-name, .acting-reserves { display: block; }
+.acting-reserves { color: #f2d9a1; font: .83rem system-ui; font-variant-numeric: tabular-nums; }
+.acting-portrait { display: grid; place-content: center; position: relative; width: 2.35rem; height: 2.35rem; flex: none;
+    border: 1px solid #c9a869; border-radius: 4px; background: #394242; color: #ffedc6; font: 700 .85rem system-ui; }
+.acting-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.sandbox-clock-strip { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .5rem; margin-block: .35rem;
+    padding-inline: .5rem; border: 1px solid #90794f; border-radius: 4px; }
+.sandbox-clock-strip input[type=number] { width: 3rem; }
+#live-mode-label { color: #ffe1a0; font-weight: 700; }
+#live-workspace :is(#action-status, #mode-hint, #opponent-stats):empty { display: none; }
+#live-orders-anchor [aria-label="Live orders"] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; margin-block: .25rem; }
+#live-orders-anchor [aria-label="Live orders"] button { min-width: 0; padding-inline: .15rem; margin-inline: 0; }
+.command-review-actions { display: flex; flex-wrap: wrap; }
+#live-bundle { padding: .45rem; margin-bottom: .45rem; }
+#live-bundle p { margin-block: .15rem; }
+#live-bundle .mode-buttons { gap: .2rem; }
+#live-bundle .mode-buttons button { margin: .12rem; }
+#action-options input[type=number] { width: 4rem; }
+#live-bundle label { display: inline-flex; gap: .25rem; align-items: center; margin: .25rem; }
+#live-mobile-result { margin: .15rem 0; }
+#live-mobile-result:empty { display: none; }
+.bop-command > footer { position: static; background: none; }
+.bop-command > footer #footerLinks { z-index: auto; }
+@media (max-width: 850px) {
+    .command-page :is(.bop-panel, .sandbox-clock-strip) :is(button, summary) { min-height: 44px; }
+    #live-workspace { --live-dock-size: calc(110px + env(safe-area-inset-bottom)); }
+    #live-workspace .command-dock { min-height: var(--live-dock-size); }
+    #live-workspace .command-dock > div:not(.mode-buttons) { display: flex; align-items: center; }
+    #live-workspace .command-dock .mode-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+    #live-workspace .command-dock .mode-buttons button { margin-inline: 0; padding-inline: .15rem; white-space: nowrap; }
+    #live-orders-anchor.live-mobile-review {
+        position: fixed;
+        z-index: 9;
+        inset: auto 0 var(--live-dock-size);
+        max-height: min(46dvh, 27rem);
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: .35rem;
+        background: #203238;
+        border-top: 1px solid #8ba39d;
+    }
+    #live-orders-anchor.live-mobile-target :is(.workspace-tabs, [aria-label="Live orders"], #tile-details, #opponent-stats, #tile-actions, #live-destructive) { display: none; }
+    #live-orders-anchor.live-mobile-target [data-live-pane="orders"] { margin: 0; padding: .4rem; }
+    #live-orders-anchor.live-mobile-target .command-review-actions { position: sticky; bottom: -.4rem; background: #293639; }
+
+}
 @media (min-width: 851px) {
     .sandbox-command > .command-header { position: sticky; top: 0; z-index: 9; background: #202c2e; padding-block: .3rem; }
 }

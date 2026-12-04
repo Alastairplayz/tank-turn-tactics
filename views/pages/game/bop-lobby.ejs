@@ -1,12 +1,19 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<body><main class="bop-page game-shell">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary"><main class="bop-page game-shell">
     <%- include('../../partials/game/shell-nav.ejs',{isAdmin:observer}) %>
     <header><p class="shell-eyebrow"><%= game.mode %> · Lobby</p><h1><%= game.name %></h1>
         <%- include('../../partials/game/invitation.ejs',{game}) %>
         <% if (game.mode === 'sandbox') { %><p class="sandbox-label">SANDBOX · actual test state. Controllers can act for any actor and reset the game.</p><% } %>
     </header>
-    <div class="bop-layout lobby-layout">
+    <div class="bop-panel lobby-primary">
+        <p id="setup-review"></p>
+        <p id="setup-feedback" role="status"></p>
+        <% if (isCreator) { %><button type="button" class="shell-primary" id="startGame">Start game</button><% } %>
+    </div>
+    <div class="setup-columns">
+        <div>
         <section class="bop-panel">
             <h2>Roster <small id="lobby-capacity"></small></h2>
             <ul id="lobby-roster"></ul>
@@ -21,19 +28,20 @@
         </section>
         <section class="bop-panel">
             <h2>Game setup</h2>
-            <p id="setup-review"></p>
-            <p id="setup-feedback" role="status"></p>
             <% if (isCreator) { %>
-            <p><button type="button" class="shell-primary" id="startGame">Start game</button></p>
             <% if (game.mode !== 'sandbox') { %><label id="lobby-custom-row"><input type="checkbox" id="lobby-custom"> Switch this lobby to Custom</label><% } %>
             <% if (game.mode === 'sandbox') { %><label>Clock <select id="setup-clock"><option value="manual">Manual</option><option value="timed">Timed</option></select></label><% } %>
             <button type="button" id="lobby-save">Save settings</button>
             <button type="button" id="lobby-defaults">Preview default rules</button>
             <% } %>
-            <%- include('../../partials/game/setup-fields.ejs',{ settings:game.settings, editable:isCreator }) %>
+            <details class="setup-group"><summary>Advanced rules</summary>
+                <%- include('../../partials/game/setup-fields.ejs',{ settings:game.settings, editable:isCreator, hideSetupMap:true }) %>
+            </details>
         </section>
+        </div>
+        <aside aria-label="Map preview"><%- include('../../partials/game/setup-map.ejs',{editable:isCreator,mapOpen:true}) %></aside>
     </div>
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer }).replace(/</g,'\\u003c') %></script>
 <script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-setup.js"></script>
-<%- include('../../partials/footer.html') %></body>
+<%- include('../../partials/bop-secondary-footer.ejs') %></body>

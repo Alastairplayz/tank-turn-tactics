@@ -1,9 +1,11 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<body><main class="bop-page game-shell">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary"><main class="bop-page game-shell">
     <%- include('../../partials/game/shell-nav.ejs') %>
     <h1>Create a game</h1>
-    <form id="game-setup-form" class="bop-panel">
+    <form id="game-setup-form" class="bop-panel setup-columns">
+        <div>
         <div class="setup-grid">
             <label>Game name <input id="gameName" name="name" maxlength="80" required></label>
             <label>Mode <select id="setup-mode">
@@ -25,17 +27,19 @@ Birch
 Cedar
 Dune</textarea></label></div>
         </div>
-        <details class="setup-group"><summary>Adjust rules and map</summary>
-            <div id="setup-quick-durations" class="mode-buttons">
-                <button type="button" data-duration="1">1 minute</button><button type="button" data-duration="5">5 minutes</button><button type="button" data-duration="1440">24 hours</button>
-            </div>
-            <%- include('../../partials/game/setup-fields.ejs',{ settings:setupConfig.defaults, editable:true }) %>
-        </details>
         <p id="setup-review"></p>
         <p id="setup-feedback" role="status"></p>
         <button type="submit" class="shell-primary">Create lobby</button>
+        <details class="setup-group"><summary>Advanced rules</summary>
+            <div id="setup-quick-durations" class="mode-buttons">
+                <button type="button" data-duration="1">1 minute</button><button type="button" data-duration="5">5 minutes</button><button type="button" data-duration="1440">24 hours</button>
+            </div>
+            <%- include('../../partials/game/setup-fields.ejs',{ settings:setupConfig.defaults, editable:true, hideSetupMap:true }) %>
+        </details>
+        </div>
+        <aside aria-label="Map preview"><%- include('../../partials/game/setup-map.ejs',{editable:true,mapOpen:true}) %></aside>
     </form>
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, map:defaultMap }).replace(/</g,'\\u003c') %></script>
 <script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-setup.js"></script>
-<%- include('../../partials/footer.html') %></body>
+<%- include('../../partials/bop-secondary-footer.ejs') %></body>

@@ -47,7 +47,8 @@ router.get('/join/:gameId?', Bop.guarded(async (req, res) => {
     }
     const mode = invitation ? await Game.findOne(OBJECT_ID_PATTERN.test(invitation) ? { _id: invitation } : { inviteCode: invitation })
         .select('bop.mode').lean() : null;
-    res.render('pages/game/join', { name: req.user.email, invitation, error, isAdmin:req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
+    res.render('pages/game/join', { name: req.user.email, invitation, error: error || (invitation && !mode ? 'nonexistent' : ''),
+        isAdmin: req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
 }))
 
 // Play

@@ -60,7 +60,7 @@
                 <button type="button" class="home-quiet" id="games-search-clear">Clear</button>
             </div>
             <div class="home-filters" id="games-filters" role="group" aria-label="Filter games">
-                <% for (const [group, label] of [['all','All'], ['active','Active'], ['lobby','Lobbies'], ['sandbox','Sandboxes'], ['finished','Completed']]) { %>
+                <% for (const [group, label] of [['all','All'], ['active','Active'], ['lobby','Lobbies'], ['sandbox','Sandboxes'], ['finished','Completed'], ['archived','Archived']]) { %>
                     <button type="button" data-filter="<%= group %>" aria-pressed="<%= group === 'all' %>"><%= label %> <span class="home-count"></span></button>
                 <% } %>
             </div>

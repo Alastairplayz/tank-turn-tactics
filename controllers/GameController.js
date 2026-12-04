@@ -1,4 +1,6 @@
 const Game = require('../models/GameModel.js')
+const User = require('../models/UserModel.js');
+const { deletionKind } = require('../libs/bop/game_cleanup');
 const Player = require('../models/PlayerModel.js')
 const { assignLocation } = require("../libs/game_utils.js");
 const mongoose = require("mongoose");
@@ -199,25 +201,42 @@ module.exports.getPlayers = async (req, res) => {
     return game ? res.json(game.players) : res.sendStatus(404);
 };
 
-async function getUserGames(userId, administrator = false) {
+async function getUserGames(userId, administrator = false, gameId) {
     const user = String(userId);
-    const legacyPlayers = await Player.find({ user_id: userId }).select('game_id').lean();
-    const games = await Game.find({ $or: [
+    const [legacyPlayers, account] = await Promise.all([
+        Player.find({ user_id: userId, ...(gameId && { game_id: gameId }) }).select('game_id').lean(),
+        User.findById(userId).select('archivedGames').lean()
+    ]);
+    const archived = new Set((account?.archivedGames || []).map(String));
+    const games = await Game.find({ ...(gameId && { _id: gameId }), $or: [
         { _id: { $in: legacyPlayers.map(player => player.game_id) }, ruleset: { $ne: VERSION } },
         { ruleset: VERSION, 'bop.players.user': user },
         { ruleset: VERSION, creator_id: user, 'bop.mode': 'sandbox' },
         ...(administrator ? [{ ruleset: VERSION, 'bop.observers': user }] : [])
-    ] }).select('name startedAt hasStarted ruleset creator_id inviteCode bop.status bop.mode bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.hp bop.players.user bop.observers').lean();
+    ] }).select('name startedAt hasStarted ruleset creator_id inviteCode bop.status bop.mode bop.revision bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.hp bop.players.user bop.observers').lean();
     return Promise.all(games.map(async game => {
         // Lists only need the participant count and alive flag.
         const players = game.ruleset === VERSION ? game.bop.players.map(player => ({ alive: player.hp > 0 }))
             : (await Player.find({ game_id: game._id }).select('health').lean()).map(player => ({ alive: player.health > 0 }));
         const observing = administrator && Boolean(game.bop?.observers?.includes(user));
         const controller = game.bop?.mode === 'sandbox' && (String(game.creator_id) === user || observing);
+        const kind = game.ruleset === VERSION ? deletionKind(game, user, administrator) : null;
         return { ...listing(game,players), inviteCode: game.inviteCode, observing, controller,
+            archived: archived.has(String(game._id)),
+            deleteKind: kind === 'observer' ? null : kind, revision: game.bop?.revision,
             round: game.bop?.roundNumber, nextRoundAt:game.bop?.nextRoundAt, clockMode:game.bop?.clockMode };
     }));
 }
+
+module.exports.archiveGameRequest = async (req, res) => {
+    const id = Bop.gameId(req);
+    const { archived } = req.body;
+    if (typeof archived !== 'boolean') throw new GameError('Choose Hide or Restore.');
+    const [game] = await getUserGames(req.user.id, req.user.admin === true, id);
+    if (!game) throw new GameError('Game unavailable.', 404);
+    await User.updateOne({ _id: req.user.id }, { [archived ? '$addToSet' : '$pull']: { archivedGames: id } });
+    res.sendStatus(204);
+};
 
 module.exports.getUserGames = getUserGames;
 module.exports.getUserGamesRequest = async (req, res) => res.json(await getUserGames(req.user.id, req.user.admin === true));

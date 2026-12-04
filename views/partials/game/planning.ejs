@@ -3,6 +3,7 @@
         <strong>Planning · hypothetical only</strong>
         <span id="plan-round"></span>
         <span id="plan-meta"></span>
+        <div id="plan-acting-card" class="acting-card"></div>
         <% if (!readonlyPlan) { %>
         <div class="plan-tools">
             <label>Saved plan <select id="plan-select"><option value="">Choose a saved plan</option></select></label>
@@ -57,8 +58,8 @@
                 <p id="plan-selection"></p>
                 <label>Acting player <select id="plan-actor"></select></label>
                 <nav class="mode-buttons" aria-label="Planning orders">
-                    <% for (const mode of ['inspect', 'move', 'attack', 'transferBundle']) { %>
-                    <button type="button" data-plan-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+                    <% for (const mode of ['move', 'attack', 'transferBundle']) { %>
+                    <button type="button" data-plan-mode="<%= mode %>"><%= ({ move:'↗ Move', attack:'◎ Attack', transferBundle:'⇄ Give' })[mode] %></button>
                     <% } %>
                 </nav>
                 <button type="button" id="plan-edit-actor">Edit acting player estimates</button>
@@ -74,6 +75,7 @@
                     <% } %>
                     <button type="button" id="plan-clear-bundle">Reset amounts</button>
                 </fieldset>
+                <button type="button" id="plan-change-target" hidden>Change target</button>
                 <p id="plan-cost"></p>
                 <div id="plan-assumptions"></div>
                 <label id="plan-outcome-wrap" hidden>Resolve outcome <select id="plan-outcome"></select></label>
@@ -111,8 +113,8 @@
     <nav class="command-dock" aria-label="Mobile planning controls">
         <div><span id="plan-mobile-selected"></span><button type="button" data-plan-jump="map">Map</button><button type="button" data-plan-jump="orders">Orders</button></div>
         <div class="mode-buttons">
-            <% for (const mode of ['inspect', 'move', 'attack', 'transferBundle']) { %>
-            <button type="button" data-plan-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+            <% for (const mode of ['move', 'attack', 'transferBundle']) { %>
+            <button type="button" data-plan-mode="<%= mode %>"><%= ({ move:'↗ Move', attack:'◎ Attack', transferBundle:'⇄ Give' })[mode] %></button>
             <% } %>
         </div>
     </nav>

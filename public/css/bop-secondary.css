@@ -1,0 +1,49 @@
+body.bop-secondary {
+    position: static;
+    width: 100%;
+    height: auto;
+    min-height: 100vh;
+    margin: 0;
+    background: linear-gradient(#101112dc, #101112f0), #101112 url("../assets/gridwallpaper.jpg") center / cover fixed;
+    color: #eae7df;
+    color-scheme: dark;
+}
+.bop-secondary *, .bop-secondary *::before, .bop-secondary *::after { box-sizing: border-box; }
+.bop-secondary .section { max-width: 72rem; margin-inline: auto; overflow: visible; padding: clamp(.75rem, 3vw, 2rem); }
+.bop-secondary .section .area, .bop-secondary .bop-panel, .bop-secondary .bop-page fieldset, .bop-secondary .setup-columns > aside {
+    background: #1a1c1c;
+    border: 1px solid #3d403b;
+    border-radius: 6px;
+    padding: clamp(.75rem, 2vw, 1.25rem);
+    box-shadow: none;
+    overflow-wrap: anywhere;
+}
+.bop-secondary .section .area { margin: 1rem auto; width: min(100%, 42rem); overflow: visible; }
+.bop-secondary :is(h1,h2,h3) { color: #f0ede5; font-family: system-ui, sans-serif; }
+.bop-secondary :is(button, input, select, textarea, summary, a) { font-family: system-ui, sans-serif; }
+.bop-secondary :is(a, summary, button, input:not([type=checkbox]), select) { min-height: 44px; }
+.bop-secondary a { display: inline-flex; align-items: center; color: #e4be6f; }
+.bop-secondary :is(a, button, input, select, textarea, summary):focus-visible { outline: 2px solid #ecc781; outline-offset: 2px; }
+.bop-secondary :is(input:not([type=checkbox]), select, textarea) { max-width: 100%; background: #141616; color: #eeebe2; border-color: #64685f; }
+.bop-secondary .shell-nav a { color: #e8e5db; gap: .45rem; }
+.bop-secondary .shell-nav img { width: 27px; height: 27px; object-fit: contain; }
+.bop-secondary .shell-primary { background: #e1bb62; border-color: #e1bb62; color: #171610; }
+.bop-secondary .shell-primary:hover { background: #f2cd7a; color: #171610; }
+.bop-secondary .bop-page :is(.setup-group,.lobby-layout > section) { border-color: #484a42; }
+.bop-secondary .setup-group summary { padding-block: .55rem; }
+.bop-secondary .setup-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: .85rem; align-items: start; }
+.bop-secondary .setup-columns > :is(aside,div) { min-width: 0; }
+.bop-secondary .setup-columns > aside > .setup-group { margin: 0; border: 0; padding: 0; }
+.bop-secondary .setup-map-scroll { background: #181b19; }
+.bop-secondary .game-invitation .invite-code { width: 9.5ch; }
+.bop-secondary .bop-map .tile { min-height: 0; }
+.bop-secondary .section iframe { display: block; width: min(100%, 560px); height: auto; aspect-ratio: 16 / 9; border: 0; }
+.bop-secondary .section form label { display: block; margin-top: .55rem; }
+.bop-secondary > footer { position: static; height: auto; padding: .5rem; background: #121313; pointer-events: auto; }
+.bop-secondary > footer #footerLinks { flex-wrap: wrap; }
+.bop-secondary .secondary-footer a { margin: 0 .5rem; }
+@media (max-width: 850px) {
+    .bop-secondary .setup-columns { grid-template-columns: minmax(0,1fr); }
+    .bop-secondary .shell-nav form { margin-left: 0; }
+    .bop-secondary :is(input,select,textarea) { font-size: 16px; }
+}
