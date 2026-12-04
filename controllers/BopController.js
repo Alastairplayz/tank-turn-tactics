@@ -1,4 +1,7 @@
 const Game = require('../models/GameModel');
+const User = require('../models/UserModel');
+const { portraitOwners } = require('../libs/bop/portraits');
+const BopPlan = require('../models/BopPlan');
 const { OBJECT_ID_PATTERN } = require('../libs/invitations');
 const { GameError } = require('../libs/bop/map');
 const { newState, participant, playerName, start, join } = require('../libs/bop/lifecycle');
@@ -63,7 +66,8 @@ async function create(req, res) {
 }
 
 async function read(game, user) {
-    return bopGame(await transition(game._id, { authorize: playerOnly(user) }), user);
+    const latest = await transition(game._id, { authorize: playerOnly(user) });
+    return bopGame(latest, user, await portraitOwners(latest));
 }
 
 async function joinBop(game, req) {
@@ -96,7 +100,7 @@ const action = guarded(async (req, res) => {
     requireRule(typeof name === 'string', 'Choose an action.');
     const game = await transition(gameId(req), { authorize: playerOnly(user), actor: user, action: name,
         revision: req.body.revision, apply: state => perform(state, user, req.body) });
-    res.json(bopGame(game, user));
+    res.json(bopGame(game, user, await portraitOwners(game)));
 });
 
 const enroll = guarded(async (req, res) => {
@@ -117,7 +121,7 @@ async function getObserved(req) {
 
 const adminPage = guarded(async (req, res) => {
     const game = await getObserved(req);
-    res.render('pages/admin/bop', { game, playerView: bopGame(game, null), lockedSettings: LOCKED_ACTIVE });
+    res.render('pages/admin/bop', { game, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: LOCKED_ACTIVE });
 });
 
 const edit = guarded(async (req, res) => {
@@ -151,7 +155,21 @@ async function remove(req, res) {
         && req.body.reason.trim().length > 0 && req.body.reason.length <= 300, 'Confirm deletion and enter a reason.');
     const result = await Game.deleteOne({ _id: game._id, ruleset: VERSION, 'bop.revision': game.bop.revision });
     requireRule(result.deletedCount === 1, 'The game changed. Refresh and try again.', 409);
+    await BopPlan.deleteMany({ game: game._id });
     res.sendStatus(204);
 }
 
-module.exports = { guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };
+const portrait = guarded(async (req, res) => {
+    const game = await Game.findOne({ _id: gameId(req), ruleset: VERSION }).select('bop.players bop.observers').lean();
+    const user = String(req.user.id);
+    if (!game || (!participant(game.bop, user) && !(req.user.admin === true && game.bop.observers?.includes(user)))) {
+        return res.sendStatus(404);
+    }
+    const target = game.bop.players.find(player => player.id === req.params.playerId);
+    if (!target) return res.sendStatus(404);
+    const account = await User.findById(target.user).select('+portrait');
+    if (!account?.portrait?.raster) return res.sendStatus(404);
+    res.set('X-Content-Type-Options', 'nosniff').type('webp').send(Buffer.from(account.portrait.raster));
+});
+
+module.exports = { portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };

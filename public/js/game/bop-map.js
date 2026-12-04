@@ -4,7 +4,7 @@ const sameBopTile = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y);
 const columnLabel = index => index < 26 ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] : columnLabel(Math.floor(index / 26) - 1) + columnLabel(index % 26);
 const coordinateLabel = tile => columnLabel(tile.x) + (tile.y + 1);
 
-function drawBopMap(container, state, { selected, highlight = () => '', onSelect } = {}) {
+function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, onDrag, overlay } = {}) {
     const focusKey = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const { width, height } = state.size;
     container.style.setProperty('--columns', width);
@@ -15,6 +15,8 @@ function drawBopMap(container, state, { selected, highlight = () => '', onSelect
     const loot = index(state.loot);
     const players = new Map(state.players.filter(player => player.alive && player.position)
         .map(player => [tileKey(player.position), player]));
+    const blocked = new Set([...factories.keys(), ...players.keys(), ...forts.keys(), ...loot.keys()]);
+    const banners = new Map();
     const axis = label => {
         const cell = document.createElement('span');
         cell.className = 'axis';
@@ -44,20 +46,72 @@ function drawBopMap(container, state, { selected, highlight = () => '', onSelect
             tile.tabIndex = key === (focusKey || tileKey(selected || { x: 0, y: 0 })) ? 0 : -1;
             tile.title = [coordinateLabel(position), terrain, player?.name, ...features].filter(Boolean).join(' · ');
             tile.setAttribute('aria-label', tile.title);
-            if (player) tile.textContent = (player.user_id ? '◆ ' : '') + player.name.slice(0, 2);
+            if (player) {
+                tile.classList.add('unit-tile');
+                if (player._id === actor || player.user_id) tile.classList.add('acting-unit');
+                const hue = [...player._id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0);
+                const portrait = document.createElement('span');
+                portrait.className = 'unit-portrait';
+                portrait.style.background = 'hsl(' + hue + ' 31% 35%)';
+                portrait.textContent = player.name.trim().split(/\s+/).slice(0, 2).map(word => word[0] || '').join('').toUpperCase();
+                if (player.portrait) {
+                    const image = document.createElement('img');
+                    image.src = player.portrait;
+                    image.alt = '';
+                    image.onerror = () => image.remove();
+                    portrait.append(image);
+                }
+                const tag = document.createElement('span');
+                tag.className = 'unit-name';
+                tag.textContent = player.name;
+                for (const side of [1, -1]) {
+                    const candidate = tileKey({ x: x + side, y });
+                    if (x + side >= 0 && x + side < width && !blocked.has(candidate) && !banners.has(candidate)) {
+                        banners.set(candidate, key);
+                        tag.classList.add(side === 1 ? 'name-right' : 'name-left');
+                        break;
+                    }
+                }
+                const estimate = badge?.(player);
+                if (estimate) {
+                    const chip = document.createElement('span');
+                    chip.className = 'estimate-badge';
+                    chip.textContent = estimate.text;
+                    chip.title = estimate.label;
+                    tag.append(chip);
+                    tile.title += ' · ' + estimate.label;
+                }
+                tile.append(portrait, tag);
+            }
             if (features.length) {
                 const mark = document.createElement('small');
-                mark.textContent = [
-                    factory && (factory.operational ? factory.resource === 'wood' ? 'W' : 'M' : '×'),
-                    forts.has(key) && 'F',
-                    loot.has(key) && 'L'
-                ].filter(Boolean).join('');
+                if (factory) {
+                    mark.classList.toggle('inactive-factory', !factory.operational);
+                    mark.append(factorySymbol(factory.resource));
+                }
+                mark.append((forts.has(key) ? '◇' : '') + (loot.has(key) ? '▣' : ''));
                 tile.append(mark);
             }
-            if (onSelect) tile.onclick = () => onSelect(position);
+            tile.setAttribute('aria-label', tile.title);
+            if (onSelect) tile.onclick = event => onSelect(position, event);
+            if (onDrag && player) {
+                tile.draggable = true;
+                tile.ondragstart = event => {
+                    event.dataTransfer.setData('text/plain', player._id);
+                    event.dataTransfer.effectAllowed = 'move';
+                };
+            }
+            if (onDrag) {
+                tile.ondragover = event => event.preventDefault();
+                tile.ondrop = event => {
+                    event.preventDefault();
+                    onDrag(event.dataTransfer.getData('text/plain'), position);
+                };
+            }
             markup.append(tile);
         }
     }
+    if (overlay) markup.append(overlay);
     container.replaceChildren(markup);
     if (focusKey) container.querySelector('[data-key="' + focusKey + '"]')?.focus({ preventScroll: true });
 
@@ -72,4 +126,71 @@ function drawBopMap(container, state, { selected, highlight = () => '', onSelect
         next.tabIndex = 0;
         next.focus();
     };
+}
+
+function factorySymbol(resource) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 20');
+    svg.classList.add('factory-mark', resource);
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', resource === 'wood'
+        ? 'M3 8h15a3 3 0 0 1 0 6H3a3 3 0 0 1 0-6zm9-6h7a3 3 0 0 1 0 6H8a3 3 0 0 1 0-6zm-8 12h14a3 3 0 1 1 0 6H4a3 3 0 0 1 0-6z'
+        : 'M2 15l5-8 10-4 5 6-4 8-12 2z M7 7l5 7 10-5 M12 14l-6 5');
+    svg.append(path);
+    return svg;
+}
+
+function boardControls(board, toolbar, size, locate) {
+    if (!board || !toolbar) return;
+    const viewport = board.parentElement;
+    let tile = 32;
+    let fitted = true;
+    function apply() {
+        board.style.setProperty('--tile', tile + 'px');
+    }
+    function fit() {
+        if (!viewport.clientWidth) return;
+        const top = viewport.getBoundingClientRect().top;
+        const chrome = Math.max(0, top) + 36;
+        const height = Math.max(180, (window.visualViewport?.height || innerHeight) - chrome);
+        viewport.style.maxHeight = height + 'px';
+        tile = Math.max(24, Math.min(52, Math.floor(Math.min(
+            viewport.clientWidth / (size().width + 1), height / (size().height + 1)
+        ))));
+        apply();
+    }
+    toolbar.addEventListener('click', event => {
+        const operation = event.target.dataset.board;
+        if (operation === 'fit') { fitted = true; fit(); }
+        if (operation === 'more' || operation === 'less') {
+            fitted = false;
+            const x = (viewport.scrollLeft + viewport.clientWidth / 2) / tile;
+            const y = (viewport.scrollTop + viewport.clientHeight / 2) / tile;
+            tile = Math.max(24, Math.min(72, tile + (operation === 'more' ? 4 : -4)));
+            apply();
+            viewport.scrollLeft = x * tile - viewport.clientWidth / 2;
+            viewport.scrollTop = y * tile - viewport.clientHeight / 2;
+        }
+        if (operation === 'locate') {
+            const point = locate();
+            if (point) viewport.scrollTo({ left: (point.x + 1.5) * tile - viewport.clientWidth / 2,
+                top: (point.y + 1.5) * tile - viewport.clientHeight / 2, behavior: 'smooth' });
+        }
+    });
+    new ResizeObserver(() => { if (fitted) fit(); }).observe(viewport.parentElement);
+    requestAnimationFrame(fit);
+}
+
+function renderBridgeChoices(container, steps, choices, redraw) {
+    const entries = new Map(steps.map(step => [tileKey(step), step]));
+    container.replaceChildren(...[...entries].map(([id, step]) => {
+        const label = document.createElement('label');
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.checked = choices.get(id) ?? step.buildBridge;
+        toggle.onchange = () => { choices.set(id, toggle.checked); redraw(); };
+        label.append(toggle, ' Build on ' + coordinateLabel(step));
+        return label;
+    }));
 }

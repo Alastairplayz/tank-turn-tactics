@@ -1,5 +1,5 @@
 const { inRange } = require('../../public/js/game-engine/range-rules');
-const { stepCost } = require('../../public/js/game-engine/bop-rules');
+const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts } = require('../../public/js/game-engine/bop-rules');
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
 
@@ -71,11 +71,14 @@ function move(state, actor, input) {
     }
     spend(actor, cost);
     state.map.terrainRows = rows.terrainRows;
+    const captured = [];
     for (const { x, y } of path) {
         actor.position = { x, y };
+        const site = factoryAt(state, actor.position);
+        if (site?.operational && site.owner !== actor.id) captured.push({ x, y, resource: site.resource });
         capture(state, actor);
     }
-    return { details: { path: path.map(({ x, y, buildBridge }) => buildBridge ? [x, y, true] : [x, y]), cost },
+    return { details: { path: path.map(({ x, y, buildBridge }) => buildBridge ? [x, y, true] : [x, y]), cost, captured },
         public: { tile: actor.position } };
 }
 
@@ -89,6 +92,8 @@ function targetPlayer(state, actor, input, range) {
 function attack(state, actor, input) {
     const count = quantity(input.amount);
     const target = targetPlayer(state, actor, input, effectiveRange(state, actor));
+    const blocker = shotBlocker(state.players.map(player => ({ position: player.position, alive: player.hp > 0 })), actor.position, target.position);
+    requireRule(!blocker, 'A living unit blocks the line of fire.');
     const damage = count * state.settings.attackDamage;
     requireRule(Number.isSafeInteger(damage), 'Damage exceeds the supported integer range.');
     spend(actor, { ap: count * state.settings.attackCost });
@@ -100,10 +105,12 @@ function attack(state, actor, input) {
         fort.durability -= absorbed;
         if (!fort.durability) state.forts.splice(state.forts.indexOf(fort), 1);
     }
+    const hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - remaining);
+    const hpLost = hpBefore - target.hp;
     const defeated = target.hp === 0;
     if (defeated) eliminate(state, target);
-    return { details: { target: target.id, count, damage, defeated }, public: { target: target.id, defeated } };
+    return { details: { target: target.id, count, damage, hpLost, defeated }, public: { target: target.id, defeated } };
 }
 
 function transfer(state, actor, input) {
@@ -114,6 +121,18 @@ function transfer(state, actor, input) {
     spend(actor, { [input.resource]: count });
     target[input.resource] += count;
     return { details: { target: target.id, resource: input.resource, count }, public: { target: target.id } };
+}
+
+function transferBundle(state, actor, input) {
+    const amounts = bundleAmounts(input.amounts);
+    requireRule(amounts, 'Enter a whole, nonnegative transfer bundle with at least one positive amount.');
+    const target = targetPlayer(state, actor, input, state.settings.transferRange);
+    for (const [resource, amount] of Object.entries(amounts)) {
+        requireRule(Number.isSafeInteger(target[resource] + amount), 'Recipient reserve exceeds the supported integer range.');
+    }
+    spend(actor, amounts);
+    for (const [resource, amount] of Object.entries(amounts)) target[resource] += amount;
+    return { details: { target: target.id, amounts }, public: { target: target.id } };
 }
 
 function terrainAction(state, actor, input) {
@@ -127,9 +146,12 @@ function terrainAction(state, actor, input) {
     switch (input.action) {
         case 'upgrade':
             requireRule(actor.range < rules.maxRange, 'Permanent range is already at its cap.');
-            spend(actor, { ap: rules.upgradeCost });
-            actor.range++;
-            return { details: { range: actor.range } };
+            {
+                const cost = upgradePrice(rules, actor.range);
+                spend(actor, { ap: cost });
+                actor.range++;
+                return { details: { range: actor.range, cost } };
+            }
         case 'heal':
             requireRule(actor.hp < rules.maxHp, 'HP is already at its cap.');
             spend(actor, { metal: rules.healMetal, ap: rules.healAp });
@@ -153,11 +175,11 @@ function terrainAction(state, actor, input) {
             return { details: { tile }, public: { tile } };
         case 'collectFactory': {
             requireRule(factory?.operational && factory.owner === actor.id
-                && inRange(here, tile, 1) && factory.stored > 0, 'Choose an owned factory with materials within one tile.');
+                && inRange(here, tile, collectionRange(rules)) && factory.stored > 0, 'Choose an owned factory with materials within one tile.');
             const amount = factory.stored;
             actor[factory.resource] += amount;
             factory.stored = 0;
-            return { details: { tile, resource: factory.resource, amount } };
+            return { details: { tile, resource: factory.resource, amount, owner: actor.id } };
         }
         case 'demolishFactory':
             requireRule(onTile && factory?.operational, 'Stand on an operational factory to demolish it.');
@@ -192,6 +214,7 @@ function perform(state, user, input) {
         case 'move': return move(state, actor, input);
         case 'attack': return attack(state, actor, input);
         case 'transfer': return transfer(state, actor, input);
+        case 'transferBundle': return transferBundle(state, actor, input);
         default: return terrainAction(state, actor, input);
     }
 }

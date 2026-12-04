@@ -71,12 +71,13 @@ function adjust(state, input) {
     requireRule(target?.hp > 0, 'Choose a living participant.');
     const jury = input.action === 'jury';
     const resource = jury ? 'ap' : input.resource;
-    requireRule(['ap', 'hp', 'wood', 'metal'].includes(resource), 'Unknown reserve.');
+    requireRule(['ap', 'hp', 'wood', 'metal', 'range'].includes(resource), 'Unknown reserve.');
     const amount = input.amount;
     requireRule(Number.isSafeInteger(amount) && Math.abs(amount) <= 1000000 && amount !== 0 && (!jury || amount > 0), 'Enter a valid whole-number change.');
     const old = target[resource];
     const next = old + amount;
-    requireRule(Number.isSafeInteger(next) && next >= 0 && (resource !== 'hp' || next <= state.settings.maxHp),
+    requireRule(Number.isSafeInteger(next) && next >= 0 && (resource !== 'hp' || next <= state.settings.maxHp)
+        && (resource !== 'range' || next >= 1 && next <= state.settings.maxRange),
         'The adjustment would exceed the allowed reserve.');
     target[resource] = next;
     if (resource === 'hp' && next === 0) eliminate(state, target);

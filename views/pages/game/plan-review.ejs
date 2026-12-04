@@ -1,0 +1,17 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<body>
+<main class="bop-page">
+    <header><a href="/admin/games/<%= gameId %>">Observer dashboard</a>
+        <a href="/admin/games/<%= gameId %>/plans/<%= plan.id %>?format=json">Export JSON</a>
+        <h1><%= gameName %> · <%= plan.name %></h1>
+        <p>Saved participant estimates · observer review is read-only</p>
+    </header>
+    <%- include('../../partials/game/planning.ejs', { readonlyPlan: true }) %>
+</main>
+<script type="application/json" id="saved-plan-data"><%- JSON.stringify(plan).replace(/</g, '\\u003c') %></script>
+<script src="/js/game-engine/range-rules.js"></script>
+<script src="/js/game-engine/bop-rules.js"></script>
+<script src="/js/game/bop-map.js"></script>
+<%- include('../../partials/game/planning-scripts.html') %>
+</body>

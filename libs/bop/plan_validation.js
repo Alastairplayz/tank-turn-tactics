@@ -1,0 +1,161 @@
+const { GameError, makeMap, position, key } = require('./map');
+const { DEFAULTS, validateSettings, BOUNDARY_KEYS } = require('./settings');
+const { fields, normalize } = require('../../public/js/game-engine/bop-estimates');
+const planner = require('../../public/js/game-engine/bop-planner');
+
+const MAX_PLANS = 20;
+const MAX_COMMANDS = 500;
+const MAX_BYTES = 256 * 1024;
+const ID = /^[a-f0-9]{24}$/;
+
+function check(value, message) {
+    if (!value) throw new GameError(message);
+}
+function object(value, keys, label) {
+    check(value && typeof value === 'object' && !Array.isArray(value)
+        && Object.keys(value).every(name => keys.includes(name)), 'Invalid ' + label + ' fields.');
+}
+function integer(value, min = 0, max = Number.MAX_SAFE_INTEGER) {
+    return Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+const coordinate = (map, point, step = false) => {
+    object(point, step ? ['x', 'y', 'buildBridge'] : ['x', 'y'], 'coordinate');
+    position(map, point);
+};
+
+function estimate(value, field, settings, alive, fallback, allowMeta = true) {
+    // Older scalar/null shapes need no game-derived defaults on load.
+    let input = value === null ? { kind: 'unknown' } :
+        typeof value === 'number' ? { kind: 'exact', value } : value;
+    const meta = ['source', 'projected', 'round', 'checkpoint', 'knownDelta'];
+    object(input, ['kind', 'value', 'min', 'max', ...(allowMeta ? meta : [])], 'estimate');
+    const keys = input.kind === 'exact' ? ['value'] : input.kind === 'interval' ? ['min', 'max'] : [];
+    check(['exact', 'interval', 'unknown'].includes(input.kind)
+        && Object.keys(input).every(k => k === 'kind' || keys.includes(k) || (allowMeta && meta.includes(k))),
+        'Invalid ' + field + ' estimate shape.');
+    const source = input.source ?? fallback;
+    check(['unknown', 'assumed', 'observed'].includes(source), 'Invalid estimate provenance.');
+    if (input.knownDelta !== undefined) check(input.kind === 'unknown' && integer(input.knownDelta, -Number.MAX_SAFE_INTEGER), 'Invalid known delta.');
+    if (input.projected !== undefined) check(typeof input.projected === 'boolean', 'Invalid projection.');
+    for (const name of ['round', 'checkpoint']) if (input[name] !== undefined) check(integer(input[name]), 'Invalid estimate checkpoint.');
+    try {
+        return normalize(input, field, settings, alive, Object.fromEntries(
+            [['source', source], ...meta.slice(1).filter(name => input[name] !== undefined).map(name => [name, input[name]])]
+        ));
+    } catch (error) { throw new GameError(error.message); }
+}
+
+function validateBaseline(value, game, owner) {
+    object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
+        'settings', 'pending', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
+    check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
+        && (!value.annotations || !Object.keys(value.annotations).length)
+        && ['snapshot', 'opening', 'starting'].includes(value.stage) && typeof value.finished === 'boolean'
+        && integer(value.round) && integer(value.baseRevision) && integer(value.settingsVersion, 1), 'Invalid baseline metadata.');
+    object(value.size, ['width', 'height'], 'map size');
+    check(Array.isArray(value.factories), 'Invalid factories.');
+    check(!game.size || (game.size.width === value.size.width && game.size.height === value.size.height), 'Invalid baseline dimensions.');
+    const map = makeMap({ ...value.size, terrainRows: value.terrainRows, resourceSites: value.factories });
+    const settings = validateSettings(value.settings, {});
+    check(Object.keys(DEFAULTS).every(k => Object.hasOwn(settings, k) || ['upgradeCostStep', 'factoryCollectionRange'].includes(k)),
+        'Incomplete public baseline settings.');
+    object(value.pending, [...BOUNDARY_KEYS], 'pending rules');
+    validateSettings(value.pending, settings);
+    const players = new Map(game.bop.players.map(p => [p.id, p]));
+    const self = players.get(value.self);
+    check(self?.user === owner && Array.isArray(value.players) && value.players.length <= players.size, 'Invalid baseline members.');
+    check(value.winner === null || players.has(value.winner), 'Invalid winner.');
+    const ids = new Set();
+    const tiles = new Set();
+    const actors = value.players.map(actor => {
+        object(actor, ['_id', 'name', 'color', 'position', 'alive', 'stats'], 'actor');
+        const live = players.get(actor._id);
+        check(live && !ids.has(actor._id) && typeof actor.alive === 'boolean', 'Invalid baseline player.');
+        ids.add(actor._id);
+        if (actor.position !== null) coordinate(map, actor.position);
+        if (actor.alive) {
+            check(actor.position && !tiles.has(key(actor.position)), 'Living positions overlap.');
+            tiles.add(key(actor.position));
+        }
+        object(actor.stats, fields, 'reserve');
+        const stats = Object.fromEntries(fields.map(field => {
+            const entry = estimate(actor.stats[field], field, settings, actor.alive, 'assumed');
+            check(actor._id === value.self || entry.source !== 'observed' || (field === 'hp' && !actor.alive && entry.value === 0),
+                'An opponent cannot have private observed estimates.');
+            return [field, entry];
+        }));
+        return { _id: actor._id, name: live.name, color: live.color, position: actor.position, alive: actor.alive, stats };
+    });
+    check(ids.has(value.self), 'Missing owning participant.');
+    const factories = value.factories.map(site => {
+        object(site, ['x', 'y', 'resource', 'operational', 'owner', 'stock'], 'factory');
+        check(typeof site.operational === 'boolean' && (site.owner === null || ids.has(site.owner)), 'Invalid factory ownership.');
+        const stock = estimate(site.stock, 'wood', settings, true, 'unknown');
+        check(stock.kind === 'unknown' || (stock.value ?? stock.max) <= settings.storageCap, 'Invalid factory stock.');
+        return { ...site, stock };
+    });
+    check(value.forts && typeof value.forts === 'object' && !Array.isArray(value.forts), 'Invalid fortifications.');
+    for (const [name, durability] of Object.entries(value.forts)) {
+        check(/^(0|[1-9]\d*),(0|[1-9]\d*)$/.test(name) && [0, 1].includes(durability), 'Invalid fortification.');
+        const [x, y] = name.split(',').map(Number);
+        position(map, { x, y });
+    }
+    check(Array.isArray(value.loot) && value.loot.length <= map.width * map.height, 'Invalid loot.');
+    const loot = value.loot.map(cache => {
+        object(cache, ['x', 'y', 'wood', 'metal'], 'loot');
+        position(map, cache);
+        return { x: cache.x, y: cache.y, wood: estimate(cache.wood, 'wood', settings, true, 'unknown'),
+            metal: estimate(cache.metal, 'metal', settings, true, 'unknown') };
+    });
+    return { ...value, players: actors, settings, factories, loot, annotations: {} };
+}
+
+const commandFields = {
+    estimate: ['actor', 'field', 'value'], starting: ['actor'], eliminate: ['actor'], position: ['actor', 'tile'],
+    fort: ['tile', 'value'], stock: ['tile', 'value'], loot: ['tile', 'field', 'value'],
+    annotate: ['tile', 'kind', 'text'], advance: [],
+    move: ['actor', 'path', 'confirm'], attack: ['actor', 'target', 'amount', 'outcome', 'confirm'],
+    transferBundle: ['actor', 'target', 'amounts', 'confirm']
+};
+
+function validatePlan(body, game, owner) {
+    object(body, ['schemaVersion', 'name', 'notes', 'baseline', 'commands', 'parent', 'revision'], 'plan');
+    check(Buffer.byteLength(JSON.stringify(body)) <= MAX_BYTES
+        && [undefined, 1, 2].includes(body.schemaVersion)
+        && typeof body.name === 'string' && body.name.trim().length > 0 && body.name.trim().length <= 80
+        && typeof body.notes === 'string' && body.notes.length <= 4000
+        && Array.isArray(body.commands) && body.commands.length <= MAX_COMMANDS, 'Plan exceeds limits or is invalid.');
+    const initial = validateBaseline(body.baseline, game, owner);
+    const commands = body.commands.map(command => {
+        const keys = commandFields[command?.type] ?? (planner.actionTypes.has(command?.type) ? ['actor', 'tile', 'confirm'] : null);
+        check(Array.isArray(keys), 'Unknown plan command.');
+        object(command, ['type', ...keys], 'command');
+        if (Object.hasOwn(command, 'tile')) coordinate(initial.size, command.tile);
+        if (command.path) {
+            check(Array.isArray(command.path) && command.path.length <= 4096, 'Invalid path.');
+            command.path.forEach(point => coordinate(initial.size, point, true));
+        }
+        if (['estimate', 'loot'].includes(command.type)) {
+            const normalized = estimate(command.value, command.field, initial.settings, true, 'assumed', false);
+            const { source, ...value } = normalized;
+            return { ...command, value };
+        }
+        if (command.confirm !== undefined) check(typeof command.confirm === 'boolean', 'Invalid confirmation.');
+        if (command.outcome !== undefined) check(['eliminate', 'survive'].includes(command.outcome), 'Invalid outcome.');
+        return command;
+    });
+    let state;
+    try { state = planner.replay(initial, commands); }
+    catch (error) { throw new GameError('Plan replay rejected: ' + error.message); }
+    const parent = body.parent ?? null;
+    if (parent) {
+        object(parent, ['id', 'name', 'round', 'checkpoint'], 'branch');
+        check((parent.id === null || ID.test(parent.id)) && typeof parent.name === 'string' && parent.name.length <= 80
+            && integer(parent.round) && integer(parent.checkpoint, 0, commands.length), 'Invalid branch metadata.');
+    }
+    return { schemaVersion: 2, name: body.name.trim(), notes: body.notes, baseline: initial, commands, parent,
+        round: state.round, checkpoint: state.checkpoint };
+}
+
+module.exports = { MAX_PLANS, MAX_COMMANDS, MAX_BYTES, ID, validatePlan };

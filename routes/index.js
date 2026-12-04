@@ -97,6 +97,9 @@ module.exports = (app) => {
     app.use('/', router)
     app.use('/auth', require('./auth_router.js'))
     app.use('/user', require('./user_router.js'))
+    const plans = require('./plans_router');
+    app.use('/game/:gameId/plans', plans.router);
+    app.use('/admin/games/:gameId/plans', plans.observer);
     app.use('/game', require('./game_router.js'))
     app.use('/action', require('./action_router.js'))
 }

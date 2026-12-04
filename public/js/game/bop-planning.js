@@ -1,0 +1,677 @@
+(() => {
+    const root = document.querySelector('#planning');
+    const e = id => document.getElementById(id);
+    const board = e('plan-map');
+    const readonly = Boolean(e('saved-plan-data'));
+    const engine = bopPlanner;
+    const { fields, bounds, forecast } = bopEstimates;
+    const { same, key, route } = bopPath;
+    let live = e('bop-data') ? JSON.parse(e('bop-data').textContent) : null;
+    const endpoint = live && '/game/' + live._id + '/plans';
+    let plan;
+    let latest;
+    let view;
+    let commands = [];
+    let redo = [];
+    let dirty = false;
+    let working = false;
+    let review = null;
+    let actorId;
+    let intelId;
+    let selected;
+    let mode = 'move';
+    let tab = 'orders';
+    let intelTab = 'reserves';
+    let waypoints = [];
+    const bridgeChoices = new Map();
+    let destination = null;
+    let pending = null;
+    let armed = false;
+    let highlighted = null;
+    let returnSelection = null;
+    let previewPath;
+    let draftSequence = 0;
+    const drafts = new Map();
+    const text = (id, value) => { e(id).textContent = value; };
+    const actor = () => engine.find(view, actorId);
+    const subject = () => engine.find(view, intelId);
+    const target = () => view.players.find(player => player.alive && same(player.position, selected));
+    const canEdit = () => !readonly && review === null && !working;
+    const asNumber = field => field.value === '' ? NaN : field.valueAsNumber;
+
+    function describe(estimate, compact = false) {
+        const range = bounds(estimate);
+        if (!range) return compact ? '?' : 'Unknown'
+            + (estimate.projected ? ' · Projected' : estimate.source === 'assumed' ? ' · Assumed' : '')
+            + (estimate.knownDelta ? ' · known delta ' + estimate.knownDelta : '')
+            + (estimate.round === undefined ? '' : ' · R' + estimate.round + ', checkpoint ' + estimate.checkpoint);
+        const value = range[0] === range[1] ? String(range[0]) : range.join('–');
+        if (compact) return value + (estimate.source === 'observed' ? '' : '?');
+        return (range[0] === range[1] ? 'Exact ' : 'Interval ') + value + ' · '
+            + (estimate.projected ? 'Projected from ' : '') + (estimate.source === 'observed' ? 'Observed' : 'Assumed')
+            + (estimate.round === undefined ? '' : ' · R' + estimate.round + ', checkpoint ' + estimate.checkpoint);
+    }
+
+    function message(value = '') { text('plan-status', value); }
+
+    function options(node, choices, selectedValue) {
+        node.replaceChildren(...choices.map(([value, label]) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            return option;
+        }));
+        node.value = String(selectedValue);
+    }
+
+    function setPlan(input, changed = false) {
+        plan = input;
+        commands = [...input.commands];
+        latest = engine.replay(plan.baseline, commands);
+        view = latest;
+        redo = [];
+        dirty = changed;
+        review = null;
+        actorId = view.players.find(player => player._id === view.self && player.alive)?._id
+            || view.players.find(player => player.alive)?._id || view.self;
+        intelId = actorId;
+        selected = actor()?.position || { x: 0, y: 0 };
+        pending = destination = null;
+        armed = false;
+        waypoints = [];
+        returnSelection = null;
+        highlighted = null;
+        e('plan-name').value = plan.name;
+        e('plan-notes').value = plan.notes;
+        message();
+        render(true);
+    }
+
+    function create(stage) {
+        const baseline = engine.baseline(live, stage);
+        setPlan({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
+            notes: '', commands: [], baseline, parent: null }, true);
+    }
+
+    function newPlan(stage) {
+        if (!canEdit() || dirty && !confirm('Discard unsaved work and create a new scenario?')) return;
+        create(stage);
+    }
+
+    function checkpoint() {
+        return review === null ? commands.length : review;
+    }
+
+    function historyTo(index) {
+        if (review === null && index !== commands.length) returnSelection = { selected, actorId, intelId, destination, pending, waypoints, armed };
+        review = index === commands.length ? null : index;
+        view = review === null ? latest : engine.replay(plan.baseline, commands.slice(0, index));
+        if (review === null && returnSelection) {
+            ({ selected, actorId, intelId, destination, pending, waypoints, armed } = returnSelection);
+            returnSelection = null;
+        }
+        message();
+        highlighted = null;
+        render(true);
+    }
+
+    function sync(kind) {
+        if (!canEdit()) return;
+        const source = kind === 'undo' ? commands : redo;
+        const target = kind === 'undo' ? redo : commands;
+        if (!source.length) return;
+        target.push(source.pop());
+        latest = view = engine.replay(plan.baseline, commands);
+        dirty = true;
+        pending = destination = null;
+        armed = false;
+        waypoints = [];
+        highlighted = null;
+        message(kind === 'undo' ? 'Undid one hypothetical command.' : 'Reapplied one hypothetical command.');
+        render(true);
+    }
+
+    function apply(command, clear = false, renderAfter = true) {
+        if (!canEdit() || commands.length >= 500) return false;
+        const result = engine.run(latest, command);
+        if (result.error) {
+            message(result.error);
+            return false;
+        }
+        if (result.state === latest) return true;
+        commands.push(command);
+        latest = view = result.state;
+        redo = [];
+        dirty = true;
+        if (clear) {
+            pending = destination = null;
+            armed = false;
+            waypoints = [];
+            e('plan-outcome').replaceChildren();
+        }
+        if (renderAfter) {
+            message(clear ? 'Hypothetical order applied.' : 'Scenario updated.');
+            render(true);
+        }
+        return true;
+    }
+
+    function beforeAfter(result) {
+        if (!result.after) return [];
+        return Object.entries(result.cost).filter(([, value]) => value).map(([field, value]) =>
+            field.toUpperCase() + ' −' + value + ' → ' + describe(result.after[field], true));
+    }
+
+    function setMode(value) {
+        mode = value;
+        pending = destination = null;
+        armed = false;
+        waypoints = [];
+        bridgeChoices.clear();
+        message();
+        render(false);
+    }
+
+    function chooseActor(id) {
+        if (!engine.find(view, id)?.alive) return;
+        actorId = id;
+        intelId = id;
+        mode = 'move';
+        pending = destination = null;
+        armed = false;
+        waypoints = [];
+        bridgeChoices.clear();
+        message();
+    }
+
+    function select(tile, event) {
+        selected = tile;
+        armed = true;
+        const occupant = target();
+        if (occupant) intelId = occupant._id;
+        if (occupant && (mode === 'inspect' || mode === 'move' || event?.shiftKey)) chooseActor(occupant._id);
+        if (!occupant && mode === 'move' && canEdit()) destination = tile;
+        pending = null;
+        e('plan-outcome').replaceChildren();
+        render(true);
+    }
+
+    function getOrder() {
+        const active = actor();
+        if (!active?.alive || !active.position || !canEdit()) return null;
+        if (pending) return pending;
+        const start = { actor: actorId };
+        if (mode === 'move' && destination) {
+            previewPath = route(view, active.position, [...waypoints, destination], e('plan-bridge').checked, bridgeChoices);
+            if (previewPath?.path.length) return { type: 'move', ...start, path: previewPath.path };
+        }
+        if (armed && mode === 'attack' && target() && target()._id !== actorId) {
+            return { type: 'attack', ...start, target: target()._id, amount: asNumber(e('plan-amount')),
+                ...(e('plan-outcome').value ? { outcome: e('plan-outcome').value } : {}) };
+        }
+        if (armed && mode === 'transferBundle' && target() && target()._id !== actorId) {
+            return { type: 'transferBundle', ...start, target: target()._id,
+                amounts: Object.fromEntries(['ap', 'wood', 'metal'].map(field => [field, asNumber(e('plan-send-' + field))])) };
+        }
+        return null;
+    }
+
+    function previewArrow(order, result) {
+        if (!order || !['move', 'attack', 'transferBundle'].includes(order.type)) return null;
+        const from = actor()?.position;
+        if (!from) return null;
+        const tile = order.path?.at(-1) || target()?.position;
+        if (!tile) return null;
+        return { type: order.type, from, tile, round: result?.forecast?.possible ?? view.round, cost: result?.cost || {},
+            damage: Number.isSafeInteger(order.amount) ? order.amount * view.settings.attackDamage : 0,
+            amounts: bopRules.bundleAmounts(order.amounts),
+            steps: order.path?.map((step, i) => ({ ...step, cost: previewPath.costs[i] })) || [] };
+    }
+
+    function drawArrows(order, result) {
+        if (!e('plan-show-arrows').checked) return null;
+        const round = e('plan-arrow-round').value;
+        const type = e('plan-arrow-type').value;
+        const events = view.events.filter(event => (!round || event.round === Number(round)) && (!type || event.type === type));
+        return bopArrows.draw(view, events, e('plan-combine-arrows').checked, previewArrow(order, result), highlighted);
+    }
+
+    function mapState() {
+        return { ...view, forts: Object.entries(view.forts).filter(([, strength]) => strength > 0).map(([tile, durability]) => {
+            const [x, y] = tile.split(',').map(Number);
+            return { x, y, durability };
+        }), players: view.players.map(player => ({ ...player, portrait: live?.players.find(member => member._id === player._id)?.portrait })) };
+    }
+
+    function drawBoard(order, result) {
+        const active = actor();
+        const origins = active?.alive && active.position;
+        const reach = origins && engine.effectiveBounds(view, active);
+        const factories = e('plan-all-factories').checked ? view.factories :
+            view.factories.filter(factory => same(selected, factory));
+        drawBopMap(board, mapState(), {
+            selected, actor: actorId, onSelect: select,
+            onDrag: canEdit() ? (id, tile) => {
+                if (!engine.find(view, id)?.alive || view.players.some(player => player.alive && same(player.position, tile))) return;
+                chooseActor(id);
+                selected = destination = tile;
+                render(true);
+            } : null,
+            badge: player => ({
+                text: e('plan-expanded').checked ? ['ap', 'wood', 'metal'].map(field => describe(player.stats[field], true)).join('/') : describe(player.stats.ap, true),
+                label: fields.map(field => field.toUpperCase() + ' ' + describe(player.stats[field])).join('; ')
+            }),
+            overlay: drawArrows(order, result),
+            highlight: tile => {
+                const classes = [];
+                if (factories.some(site => rangeRules.inRange(site, tile, bopRules.collectionRange(view.settings)))) classes.push('collection');
+                if (view.annotations[key(tile)]) classes.push('annotation');
+                if (view.annotations[key(tile)]?.kind === 'suspectedFort') classes.push('suspected');
+                if (!origins || same(origins, tile)) return classes.join(' ');
+                if (mode === 'move' && order?.path?.some(point => same(tile, point))) classes.push('path');
+                if (mode === 'attack' && reach && rangeRules.inRange(origins, tile, reach[1])) {
+                    if (bopRules.shotBlocker(view.players, origins, tile)) classes.push('blocked');
+                    else classes.push(rangeRules.inRange(origins, tile, reach[0]) ? 'attack' : 'possible-attack');
+                }
+                if (mode === 'transferBundle' && rangeRules.inRange(origins, tile, view.settings.transferRange)) classes.push('transfer');
+                return classes.join(' ');
+            }
+        });
+    }
+
+    function actionButton(label, fn, disabled = false) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.disabled = disabled;
+        button.onclick = fn;
+        return button;
+    }
+
+    function drawOrders(updateMap = false) {
+        previewPath = null;
+        const order = getOrder();
+        const result = order && engine.run(view, order, true);
+        const selectOutcome = e('plan-outcome');
+        const outcome = selectOutcome.value;
+        const outcomeChoices = result?.outcomes || [];
+        options(selectOutcome, [['', 'Choose outcome'], ...outcomeChoices.map(item => [item.id, item.label])], outcome);
+        if (selectOutcome.selectedIndex < 0) selectOutcome.selectedIndex = 0;
+        e('plan-outcome-wrap').hidden = !outcomeChoices.length;
+        const costs = Object.entries(result?.cost || {}).filter(([, amount]) => amount).map(([field, amount]) => amount + ' ' + field.toUpperCase());
+        const classification = { guaranteed: 'Guaranteed within estimates', conditional: 'Conditional within estimates',
+            unaffordable: 'Unaffordable within estimates', unknown: 'Unknown required estimate' }[result?.classification];
+        const subtitle = result ? [classification, costs.length ? costs.join(' + ') : result.error ? '' : 'Free', ...beforeAfter(result), result.recipient && 'Recipient ' + result.recipient, result.error].filter(Boolean).join(' · ')
+            : mode === 'move' && destination ? 'No legal route to this destination.' : 'Select a destination, target or tile operation.';
+        text('plan-cost', subtitle);
+        const assumptions = (result?.assumptions || []).map(({ actor, field, previous, value }) => {
+            const p = document.createElement('p');
+            p.textContent = engine.find(view, actor).name + ' · ' + field.toUpperCase() + ' ' + describe(previous, true)
+                + ' → assume ' + describe(value, true) + (result.after?.[field] && actor === actorId ? ' → after ' + describe(result.after[field], true) : '');
+            return p;
+        });
+        e('plan-assumptions').replaceChildren(...assumptions);
+        const button = e('plan-commit');
+        button.textContent = result?.assumptions.length ? 'Simulate under this assumption' : 'Simulate';
+        button.disabled = !canEdit() || !result || Boolean(result.error) || commands.length >= 500;
+        button.onclick = () => order && apply({ ...order, confirm: true }, true);
+        const riverTiles = (order?.path || []).filter(step => view.terrainRows[step.y][step.x] === 'R');
+        renderBridgeChoices(e('plan-bridge-steps'), riverTiles, bridgeChoices, () => drawOrders(true));
+        const buying = e('plan-forecast').checked && result && (result.forecast || (order?.type && result.classification !== 'blocked'
+            && !result.error && result.cost.ap > 0 && forecast(actor().stats.ap, result.cost.ap, view.round, view.settings.apIncome, view.pending.apIncome)));
+        text('plan-forecast-message', buying ? 'AP only · earliest possible ' + (buying.possible === null ? 'not reachable within forecast' : 'R' + buying.possible)
+            + ' · earliest guaranteed ' + (buying.guaranteed === null ? 'not reachable within forecast' : 'R' + buying.guaranteed)
+            : 'Advance the scenario separately. This never executes an order or moves an opponent.');
+        e('plan-wait').hidden = !canEdit() || !buying || buying.possible === null || buying.possible <= view.round;
+        e('plan-wait').onclick = () => {
+            const start = view.round;
+            if (!buying || buying.possible - start > 500 - commands.length) return;
+            for (let i = start; i < buying.possible; i++) if (!apply({ type: 'advance' }, false, false)) break;
+            message('Advanced scenario time. Recheck and confirm the order separately.');
+            render(true);
+        };
+        if (updateMap) drawBoard(order, result);
+        else {
+            board.querySelector('.command-arrows')?.remove();
+            const arrows = drawArrows(order, result);
+            if (arrows) board.append(arrows);
+        }
+    }
+
+    function tileOptions() {
+        const active = actor();
+        const on = same(active?.position, selected);
+        const site = view.factories.find(factory => same(factory, selected));
+        const options = [['upgrade', 'Upgrade range'], ['heal', 'Restore HP']];
+        if (on) options.push(['buildFort', 'Build fortification'], ['demolishFort', 'Demolish fortification']);
+        if (on && view.loot.some(cache => same(cache, selected))) options.push(['collectLoot', 'Collect loot']);
+        if (site) {
+            options.push(['collectFactory', 'Collect factory']);
+            if (on) options.push(site.operational ? ['demolishFactory', 'Demolish factory'] : ['rebuildFactory', 'Rebuild factory']);
+        }
+        if (view.terrainRows[selected.y][selected.x] === 'B') options.push(['demolishBridge', 'Demolish bridge']);
+        e('plan-tile-actions').replaceChildren(...options.map(([type, name]) => actionButton(name, () => {
+            pending = { type, actor: actorId, tile: selected };
+            drawOrders(true);
+        }, !canEdit())));
+    }
+
+    function fieldEditor(player, field) {
+        const estimate = player.stats[field];
+        const row = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = field.toUpperCase() + ' · ' + describe(estimate);
+        const label = document.createElement('label');
+        label.textContent = field.toUpperCase() + ' estimate type ';
+        const kind = document.createElement('select');
+        options(kind, [['exact', 'Exact'], ['interval', 'Interval'], ['unknown', 'Unknown']],
+            estimate.kind === 'unknown' ? 'exact' : estimate.kind);
+        label.append(kind);
+        const [first, second] = ['Value or minimum', 'Maximum'].map((caption, index) => {
+            const wrapper = document.createElement('label');
+            wrapper.textContent = field.toUpperCase() + ' ' + caption + ' ';
+            const control = document.createElement('input');
+            control.type = 'number';
+            control.step = '1';
+            control.min = field === 'hp' || field === 'range' ? '1' : '0';
+            control.max = String(bopEstimates.limit(field, view.settings));
+            control.value = bounds(estimate)?.[index] ?? '';
+            wrapper.append(control);
+            return { wrapper, control };
+        });
+        function toggle() {
+            first.wrapper.hidden = kind.value === 'unknown';
+            second.wrapper.hidden = kind.value !== 'interval';
+        }
+        kind.onchange = toggle;
+        toggle();
+        row.append(legend, label, first.wrapper, second.wrapper, actionButton('Apply ' + field.toUpperCase(), () => {
+            const value = kind.value === 'exact' ? { kind: 'exact', value: asNumber(first.control) }
+                : kind.value === 'interval' ? { kind: 'interval', min: asNumber(first.control), max: asNumber(second.control) }
+                : { kind: 'unknown' };
+            apply({ type: 'estimate', actor: player._id, field, value });
+        }, !canEdit() || !player.alive));
+        row.disabled = !canEdit() || !player.alive;
+        return row;
+    }
+
+    function showIntel() {
+        const player = subject();
+        const inputs = player ? (intelTab === 'range' ? ['range'] : ['hp', 'ap', 'wood', 'metal']).map(field => fieldEditor(player, field)) : [];
+        if (player && intelTab === 'range') {
+            const current = bounds(player.stats.range);
+            const prices = document.createElement('p');
+            prices.textContent = (engine.effectiveBounds(view, player)?.join('–') || '?') + ' effective · cap ' + view.settings.maxRange
+                + (current && current[0] < view.settings.maxRange ? ' · Possible upgrade price '
+                    + bopRules.upgradePrice(view.settings, current[0]) + '–'
+                    + bopRules.upgradePrice(view.settings, Math.min(current[1], view.settings.maxRange - 1)) + ' AP' : '');
+            inputs.push(prices, actionButton('Preview paid upgrade for acting player', () => {
+                pending = { type: 'upgrade', actor: actorId };
+                switchTab('orders');
+                drawOrders(true);
+            }, !canEdit()));
+        }
+        e('plan-fields').replaceChildren(...inputs);
+
+        const box = e('plan-edit-extras');
+        const blocks = [];
+        if (player?.alive && !readonly) {
+            blocks.push(actionButton('Assume starting stats for ' + player.name, () => {
+                if (confirm('Replace this player’s estimates with public starting assumptions?')) apply({ type: 'starting', actor: player._id });
+            }, !canEdit()));
+        }
+        const chip = document.createElement('p');
+        const fort = engine.fortAt(view, selected);
+        chip.textContent = coordinateLabel(selected) + ' · ' + bopTerrain[view.terrainRows[selected.y][selected.x]]
+            + ' · Fortification ' + (fort === null ? 'unknown' : fort ? 'present in scenario' : 'absent in scenario');
+        blocks.push(chip);
+        const factory = view.factories.find(site => same(site, selected));
+        if (factory) {
+            const owner = engine.find(view, factory.owner)?.name || 'Neutral';
+            const info = document.createElement('p');
+            info.textContent = factory.resource + ' factory · ' + owner + ' · ' + (factory.operational ? 'operational' : 'disabled')
+                + ' · Stock ' + describe(factory.stock);
+            blocks.push(info);
+        }
+        const note = view.annotations[key(selected)];
+        if (note) {
+            const line = document.createElement('p');
+            line.textContent = note.kind + ' · ' + note.text;
+            blocks.push(line);
+        }
+        if (canEdit()) {
+            const fortState = document.createElement('select');
+            fortState.setAttribute('aria-label', 'Fortification assumption');
+            options(fortState, [['unknown', 'Unknown fortification'], ['0', 'Assume no fortification'], ['1', 'Assume fortification']], fort === null ? 'unknown' : fort);
+            blocks.push(fortState, actionButton('Apply fort assumption', () => apply({ type: 'fort', tile: selected,
+                value: fortState.value === 'unknown' ? null : Number(fortState.value) })));
+            if (factory) {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '0';
+                input.max = view.settings.storageCap;
+                input.setAttribute('aria-label', 'Factory stock estimate, blank for unknown');
+                input.value = factory.stock.value ?? '';
+                blocks.push(input, actionButton('Apply stock estimate', () => apply({ type: 'stock', tile: selected,
+                    value: input.value === '' ? null : input.valueAsNumber })));
+            }
+            const cache = view.loot.find(item => same(item, selected));
+            if (cache) for (const field of ['wood', 'metal']) {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '0';
+                input.setAttribute('aria-label', 'Loot ' + field + ' estimate');
+                input.value = cache[field].value ?? '';
+                blocks.push(input, actionButton('Apply loot ' + field, () => apply({ type: 'loot', tile: selected, field,
+                    value: input.value === '' ? { kind: 'unknown' } : { kind: 'exact', value: input.valueAsNumber } })));
+            }
+            const kind = document.createElement('select');
+            const annotation = document.createElement('input');
+            annotation.maxLength = 400;
+            kind.setAttribute('aria-label', 'Annotation type');
+            annotation.setAttribute('aria-label', 'Tile annotation');
+            annotation.value = note?.text || '';
+            options(kind, [['note', 'Tile note'], ['rally', 'Rally point'], ['suspectedFort', 'Suspected fortification']], note?.kind || 'note');
+            blocks.push(kind, annotation, actionButton('Save annotation', () => apply({ type: 'annotate', tile: selected, kind: kind.value, text: annotation.value })));
+            blocks.push(actionButton('Assume edited player occupies this tile', () => apply({ type: 'position', actor: intelId, tile: selected }), !player?.alive));
+            blocks.push(actionButton('Assume edited player is eliminated', () => {
+                if (confirm('Record a hypothetical elimination, including known loot and factory release?')) apply({ type: 'eliminate', actor: intelId });
+            }, !player?.alive || view.finished));
+        }
+        box.replaceChildren(...blocks);
+    }
+
+    function switchTab(value) {
+        tab = value;
+        root.querySelectorAll('[data-plan-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.planTab === tab)));
+        root.querySelectorAll('[data-plan-pane]').forEach(panel => { panel.hidden = panel.dataset.planPane !== tab; });
+    }
+
+    function render(updateIntel) {
+        if (!view) return;
+        const active = actor();
+        const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
+        text('plan-round', 'Live R' + (live?.roundNumber ?? '—') + ' · Baseline R' + plan.baseline.round
+            + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
+        text('plan-meta', plan.name + ' · ' + (dirty ? 'Unsaved changes' : 'Saved')
+            + ' · Live revision ' + plan.baseline.baseRevision
+            + (live && live.revision > plan.baseline.baseRevision ? ' · Live has advanced' : '')
+            + (plan.parent ? ' · Forked from ' + plan.parent.name + ' at R' + plan.parent.round + ' #' + plan.parent.checkpoint : '')
+            + (plan.updatedAt ? ' · Saved ' + new Date(plan.updatedAt).toLocaleString() : ''));
+        text('plan-selection', (active?.name || 'No acting player') + ' · ' + stats
+            + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?')
+            + ' · Selected ' + coordinateLabel(selected) + (target() ? ' · ' + target().name : ''));
+        if (e('plan-mobile-selected')) text('plan-mobile-selected', (active?.name || 'No actor') + ' · ' + coordinateLabel(selected));
+        const actors = view.players.map(player => [player._id, player.name + (player.alive ? '' : ' · eliminated')]);
+        options(e('plan-actor'), actors, actorId);
+        options(e('plan-intel-actor'), actors, intelId);
+        options(e('plan-checkpoint'), [[0, 'Baseline R' + plan.baseline.round], ...latest.events.map(event =>
+            [event.checkpoint, 'R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type])], checkpoint());
+        const roundFilter = e('plan-arrow-round');
+        options(roundFilter, [['', 'All rounds'], ...[...new Set(latest.events.map(event => event.round))].map(round => [round, 'R' + round])], roundFilter.value);
+        e('plan-review-notice').hidden = review === null;
+        e('plan-latest').disabled = review === null;
+        e('plan-name').readOnly = e('plan-notes').readOnly = !canEdit();
+        for (const id of ['plan-new', 'plan-save', 'plan-duplicate', 'plan-delete', 'plan-opening', 'plan-advance', 'plan-undo', 'plan-redo']) {
+            if (e(id)) e(id).disabled = !canEdit() || (id === 'plan-delete' && !plan.id) || (id === 'plan-undo' && !commands.length)
+                || (id === 'plan-redo' && !redo.length) || (id === 'plan-advance' && view.finished);
+        }
+        root.querySelectorAll('[data-plan-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.planMode === mode)));
+        e('plan-bridge-option').hidden = mode !== 'move';
+        e('plan-attack-amount').hidden = mode !== 'attack';
+        e('plan-bundle').hidden = mode !== 'transferBundle';
+        e('plan-bundle').disabled = !canEdit();
+        e('plan-edit-target').disabled = !target();
+        e('plan-act-selected').disabled = !target() || !canEdit();
+        const log = view.events.slice().reverse().map(event => actionButton(
+            'R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type
+            + (event.assumptions?.length ? ' · ' + event.assumptions.map(item => item.field + ' ' + describe(item.value, true)).join(', ') : ''),
+            () => { highlighted = event.checkpoint; drawOrders(true); }
+        ));
+        e('plan-history').replaceChildren(...log);
+        if (updateIntel) showIntel();
+        tileOptions();
+        drawOrders(true);
+    }
+
+    async function request(url, method = 'GET', data) {
+        const response = method === 'GET' ? await fetch(url) : await sessionRequest(url, {
+            method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+        });
+        if (!response.ok) throw new Error(await response.text());
+        return response.status === 204 ? null : response.json();
+    }
+
+    async function list() {
+        const saved = await request(endpoint);
+        options(e('plan-select'), [['', 'Choose a saved plan'],
+            ...saved.map(item => [item.id, item.name + ' · R' + item.round]),
+            ...[...drafts].map(([id, item]) => [id, item.name + ' · local draft'])], plan?.id || '');
+    }
+    async function save() {
+        if (!canEdit()) return;
+        working = true;
+        e('plan-save').disabled = true;
+        try {
+            const saved = await request(endpoint + (plan.id ? '/' + plan.id : ''), plan.id ? 'PUT' : 'POST', {
+                schemaVersion: 2, name: plan.name, notes: plan.notes, baseline: plan.baseline, commands, parent: plan.parent,
+                ...(plan.id ? { revision: plan.revision } : {})
+            });
+            plan = saved;
+            dirty = false;
+            await list();
+            message('Saved. Enrolled observers can review this copy.');
+        } catch (error) { message(error.message); }
+        finally { working = false; render(true); }
+    }
+
+    function fork(name, index) {
+        if (readonly || working) return;
+        if (dirty) {
+            draftSequence++;
+            drafts.set('draft-' + draftSequence, { ...plan, commands: [...commands] });
+        }
+        const history = commands.slice(0, index);
+        const source = engine.replay(plan.baseline, history);
+        setPlan({ baseline: plan.baseline, name, notes: plan.notes, commands: history,
+            parent: { id: plan.id || null, name: plan.name, round: source.round, checkpoint: index } }, true);
+        list().catch(error => message(error.message));
+    }
+
+    root.querySelectorAll('[data-plan-tab]').forEach(button => { button.onclick = () => switchTab(button.dataset.planTab); });
+    root.querySelectorAll('[data-plan-intel]').forEach(button => { button.onclick = () => {
+        intelTab = button.dataset.planIntel;
+        root.querySelectorAll('[data-plan-intel]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        showIntel();
+    }; });
+    root.querySelectorAll('[data-plan-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.planMode); });
+    root.querySelectorAll('[data-plan-jump]').forEach(button => { button.onclick = () => {
+        if (button.dataset.planJump === 'orders') switchTab('orders');
+        (button.dataset.planJump === 'map' ? e('plan-map-tools') : e('plan-orders-anchor')).scrollIntoView({ block: 'start' });
+    }; });
+    root.querySelectorAll('[data-plan-max]').forEach(button => { button.onclick = () => {
+        const value = actor()?.stats[button.dataset.planMax];
+        if (value?.kind !== 'exact') return message('Use an exact reserve or enter a specific hypothetical quantity.');
+        e('plan-send-' + button.dataset.planMax).value = value.value;
+        drawOrders();
+    }; });
+    ['plan-amount', 'plan-send-ap', 'plan-send-wood', 'plan-send-metal'].forEach(id => { e(id).oninput = () => drawOrders(); });
+    ['plan-show-arrows', 'plan-combine-arrows', 'plan-all-factories', 'plan-expanded', 'plan-arrow-round',
+        'plan-arrow-type', 'plan-forecast', 'plan-outcome', 'plan-bridge'].forEach(id => { e(id).onchange = () => drawOrders(true); });
+    e('plan-actor').onchange = event => { chooseActor(event.target.value); render(true); };
+    e('plan-intel-actor').onchange = event => { intelId = event.target.value; showIntel(); };
+    e('plan-waypoint').onclick = () => { if (destination && canEdit()) { waypoints.push(destination); destination = null; drawOrders(true); } };
+    e('plan-unwaypoint').onclick = () => { waypoints.pop(); drawOrders(true); };
+    e('plan-clear').onclick = () => setMode(mode);
+    e('plan-clear-bundle').onclick = () => { for (const field of ['ap', 'wood', 'metal']) e('plan-send-' + field).value = 0; drawOrders(); };
+    e('plan-checkpoint').onchange = event => historyTo(Number(event.target.value));
+    e('plan-latest').onclick = () => historyTo(commands.length);
+    e('plan-edit-actor').onclick = () => { intelId = actorId; switchTab('intel'); render(true); };
+    e('plan-edit-target').onclick = () => { if (target()) { intelId = target()._id; switchTab('intel'); render(true); } };
+    e('plan-act-selected').onclick = () => { if (target() && canEdit()) { chooseActor(target()._id); render(true); } };
+    e('plan-name').oninput = () => { if (canEdit()) { plan.name = e('plan-name').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
+    e('plan-notes').oninput = () => { if (canEdit()) { plan.notes = e('plan-notes').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
+    root.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]') || !canEdit()) return;
+        const modeKey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
+        if (modeKey) setMode(modeKey);
+        if (event.key === 'Escape') setMode('inspect');
+    });
+    boardControls(board, e('plan-map-tools'), () => view.size, () => actor()?.position);
+
+    if (readonly) {
+        setPlan(JSON.parse(e('saved-plan-data').textContent));
+        return;
+    }
+
+    document.addEventListener('bop-live', event => {
+        live = event.detail;
+        if (plan && !root.hidden) {
+            text('plan-round', 'Live R' + live.roundNumber + ' · Baseline R' + plan.baseline.round
+                + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
+        }
+    });
+    e('planning-toggle').onclick = async () => {
+        root.hidden = !root.hidden;
+        e('live-workspace').hidden = !root.hidden;
+        e('planning-toggle').textContent = root.hidden ? 'Open Planning' : 'Return to Live';
+        e('planning-toggle').setAttribute('aria-pressed', String(!root.hidden));
+        if (!root.hidden) {
+            if (!plan) create('snapshot');
+            try { await list(); } catch (error) { message(error.message); }
+        }
+    };
+    e('plan-new').onclick = () => newPlan('snapshot');
+    e('plan-opening').onclick = () => newPlan('opening');
+    e('plan-advance').onclick = () => apply({ type: 'advance' });
+    e('plan-undo').onclick = () => sync('undo');
+    e('plan-redo').onclick = () => sync('redo');
+    e('plan-save').onclick = save;
+    e('plan-branch').onclick = () => fork(plan.name.slice(0, 68) + ' · branch', checkpoint());
+    e('plan-duplicate').onclick = () => fork(plan.name.slice(0, 68) + ' · copy', commands.length);
+    e('plan-select').onchange = async event => {
+        const id = event.target.value;
+        if (!id || working || (dirty && !confirm('Discard unsaved changes and open another plan?'))) {
+            e('plan-select').value = plan?.id || '';
+            return;
+        }
+        try {
+            if (drafts.has(id)) {
+                setPlan(drafts.get(id), true);
+                drafts.delete(id);
+                await list();
+            } else setPlan(await request(endpoint + '/' + id));
+        }
+        catch (error) { message(error.message); }
+    };
+    e('plan-delete').onclick = async () => {
+        if (!canEdit() || !plan.id || !confirm('Delete this saved plan? Its saved branches will remain.')) return;
+        try {
+            await request(endpoint + '/' + plan.id, 'DELETE', { revision: plan.revision });
+            create('snapshot');
+            await list();
+            message('Saved plan deleted.');
+        } catch (error) { message(error.message); }
+    };
+    window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+})();

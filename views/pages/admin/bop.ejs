@@ -6,23 +6,38 @@
         <a href="/admin">Admin games</a>
         <h1><%= game.name %> · Observer</h1>
         <%- include('../../partials/game/invitation.ejs', { game: { inviteCode: game.inviteCode, players: game.bop.players } }) %>
-        <p><%= game.bop.status %> · Round <%= game.bop.roundNumber %> · Settings version <%= game.bop.settingsVersion %>
+        <p class="command-status"><strong>Actual state · Observer</strong> <%= game.bop.status %> · Round <%= game.bop.roundNumber %>
+            · <%= game.bop.players.filter(p => p.hp > 0).length %> surviving · AP income <%= game.bop.settings.apIncome %>
+            <% if (game.bop.pending?.apIncome !== undefined) { %> → <%= game.bop.pending.apIncome %> next round<% } %>
+            · Settings version <%= game.bop.settingsVersion %>
             <% if (game.bop.nextRoundAt) { %> · Next boundary <time datetime="<%= new Date(game.bop.nextRoundAt).toISOString() %>"><%= new Date(game.bop.nextRoundAt).toISOString() %></time><% } %>
         </p>
     </header>
     <div class="bop-layout">
         <div>
-            <div class="bop-grid-scroll"><div id="admin-map" class="bop-map" aria-label="Observer map"></div></div>
+            <div id="admin-map-tools" class="map-toolbar">
+                <button type="button" data-board="locate">Locate</button>
+                <button type="button" data-board="less" aria-label="Zoom out">−</button>
+                <button type="button" data-board="more" aria-label="Zoom in">+</button>
+                <button type="button" data-board="fit">Fit map</button>
+            </div>
+            <div class="bop-grid-scroll command-map-scroll"><div id="admin-map" class="bop-map" aria-label="Observer map"></div></div>
             <p id="admin-tile"></p>
             <section class="bop-panel">
                 <h2>Participant reserves</h2>
+                <label>Find participant <input type="search" id="admin-filter"></label>
+                <label>Sort <select id="admin-sort"><option value="name">Name</option><option value="hp">HP</option><option value="ap">AP</option><option value="range">Range</option><option value="wood">Wood</option><option value="metal">Metal</option><option value="range">Permanent range</option></select></label>
                 <div id="admin-players"></div>
             </section>
         </div>
-        <section class="bop-panel">
-            <h2>Interventions</h2>
+        <aside>
+            <nav class="workspace-tabs" aria-label="Observer controls">
+                <% for (const tab of ['Player', 'Rules', 'Plans', 'Audit']) { %><button type="button" data-observer-tab="<%= tab %>" aria-pressed="<%= tab === 'Player' %>"><%= tab %></button><% } %>
+            </nav>
             <p><label>Reason <input id="admin-reason" maxlength="300"></label></p>
             <p id="admin-status" role="status"></p>
+            <section class="bop-panel" data-observer-pane="Player">
+            <p id="admin-before-after"></p>
             <% if (game.bop.status === 'lobby') { %>
                 <button type="button" data-admin="start">Start game</button>
                 <details>
@@ -40,7 +55,7 @@
                             <option value="<%= player.id %>"><%= player.name %></option>
                         <% } %>
                     </select></label>
-                    <label>Reserve <select id="admin-resource"><option value="ap">AP</option><option value="hp">HP</option><option value="wood">Wood</option><option value="metal">Metal</option></select></label>
+                    <label>Reserve <select id="admin-resource"><option value="ap">AP</option><option value="hp">HP</option><option value="wood">Wood</option><option value="metal">Metal</option><option value="range">Permanent range</option></select></label>
                     <label>Change <input type="number" id="admin-amount" value="1"></label>
                     <button type="button" data-admin="adjust">Apply change</button>
                     <button type="button" data-admin="jury">Award jury AP</button>
@@ -63,10 +78,9 @@
                 </fieldset>
             <% } %>
             <button type="button" data-admin="delete">Delete game</button>
-        </section>
-    </div>
-    <% if (game.bop.status !== 'finished') { %>
-        <section class="bop-panel">
+            </section>
+        <section class="bop-panel" data-observer-pane="Rules" hidden>
+        <% if (game.bop.status !== 'finished') { %>
             <h2>Game settings</h2>
             <p>AP income, production and interval changes take effect at the next round boundary once play begins.</p>
             <div class="admin-fields" id="game-settings">
@@ -78,9 +92,14 @@
                 <% } %>
             </div>
             <button type="button" data-admin="settings">Save changed settings</button>
+        <% } %>
         </section>
-    <% } %>
-    <section class="bop-panel">
+        <section class="bop-panel" data-observer-pane="Plans" hidden>
+            <h2>Saved hypothetical plans</h2>
+            <p>Participant-created estimates · read-only.</p>
+            <div id="observer-plans" role="status"></div>
+        </section>
+        <section class="bop-panel" data-observer-pane="Audit" hidden>
         <h2>Private audit history</h2>
         <p><a href="/admin/games/<%= game._id %>/history">Export JSON</a>
            <a href="/admin/games/<%= game._id %>/history?format=csv">Export CSV</a></p>
@@ -93,6 +112,8 @@
             <% } %>
         </div>
     </section>
+    </aside>
+    </div>
 </main>
 <script type="application/json" id="admin-data"><%- JSON.stringify({ id: game._id, state: game.bop, publicView: playerView }).replace(/</g, '\\u003c') %></script>
 <script src="/js/games_table.js"></script>

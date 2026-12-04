@@ -36,13 +36,14 @@ function legacyGame(game, players, viewer) {
         giveRangeOffset: game.giveRangeOffset, turnTime: game.turnTime, actionsPerInterval: game.actionsPerInterval, actionLog };
 }
 
-function bopGame(game, viewer) {
+function bopGame(game, viewer, portraits = new Set()) {
     const state = game.bop;
     const self = viewer == null ? undefined : state.players.find(player => player.user === viewer);
     const see = self?.hp > 0;
     const players = state.players.map(player => {
         const data = { _id: player.id, name: player.name, color: player.color, position: coords(player.position),
             alive: player.hp > 0 };
+        if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id;
         if (player === self) Object.assign(data, {
             user_id: viewer, hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
             range: player.range, effectiveRange: effectiveRange(state, player)
@@ -68,7 +69,36 @@ function bopGame(game, viewer) {
             actor: state.players.find(player => player.user === event.actor)?.id || null, ...event.public }]
         : []);
 
+    const activity = self ? state.audit.flatMap(event => {
+        const details = event.details || {};
+        const ownAction = event.actor === viewer;
+        const received = details.target === self.id;
+        const entry = { action: event.action, round: event.round, timestamp: event.timestamp };
+        if (['transfer', 'transferBundle'].includes(event.action) && (ownAction || received)) {
+            return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
+                amounts: details.amounts || { [details.resource]: details.count },
+                other: ownAction ? details.target : state.players.find(player => player.user === event.actor)?.id }];
+        }
+        if (event.action === 'attack' && (ownAction || received)) {
+            return [{ ...entry, direction: ownAction ? 'outgoing' : 'incoming',
+                ...(ownAction ? { count: details.count } : { damageTaken: details.hpLost }), defeated: Boolean(details.defeated) }];
+        }
+        if (event.action === 'move' && ownAction) {
+            return (details.captured || []).map(site => ({ ...entry, action: 'captureFactory',
+                tile: { x: site.x, y: site.y }, resource: site.resource }));
+        }
+        if (['demolishFactory', 'rebuildFactory'].includes(event.action) && ownAction) return [{ ...entry, tile: details.tile }];
+        if (event.action === 'upgrade' && ownAction && details.cost !== undefined) {
+            return [{ ...entry, cost: details.cost, range: details.range }];
+        }
+        if (event.action === 'collectFactory' && ownAction) {
+            return [{ ...entry, tile: details.tile, amounts: { [details.resource]: details.amount } }];
+        }
+        return [];
+    }) : [];
+
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
+        activity, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner,
         revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt,

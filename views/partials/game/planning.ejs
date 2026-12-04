@@ -1,0 +1,118 @@
+<section class="planning-workspace" id="planning" <%= readonlyPlan ? '' : 'hidden' %>>
+    <header class="plan-header">
+        <strong>Planning · hypothetical only</strong>
+        <span id="plan-round"></span>
+        <span id="plan-meta"></span>
+        <% if (!readonlyPlan) { %>
+        <div class="plan-tools">
+            <label>Saved plan <select id="plan-select"><option value="">Choose a saved plan</option></select></label>
+            <button type="button" id="plan-new">New snapshot</button>
+            <button type="button" id="plan-save">Save</button>
+            <button type="button" id="plan-duplicate">Duplicate</button>
+            <button type="button" id="plan-delete">Delete</button>
+            <button type="button" id="plan-advance">Advance 1 round</button>
+            <button type="button" id="plan-undo">Undo</button>
+            <button type="button" id="plan-redo">Redo</button>
+        </div>
+        <% } %>
+        <details>
+            <summary>Timeline</summary>
+            <label>Checkpoint <select id="plan-checkpoint"></select></label>
+            <button type="button" id="plan-latest">Return to latest</button>
+            <% if (!readonlyPlan) { %>
+            <button type="button" id="plan-branch">Branch from here</button>
+            <button type="button" id="plan-opening">New opening baseline</button>
+            <% } %>
+        </details>
+        <p id="plan-review-notice" role="status" hidden>Historical checkpoint · read-only</p>
+    </header>
+    <div class="bop-layout">
+        <section aria-label="Planning map">
+            <div class="map-toolbar" id="plan-map-tools">
+                <button type="button" data-board="locate">Locate</button>
+                <button type="button" data-board="less" aria-label="Zoom out">−</button>
+                <button type="button" data-board="more" aria-label="Zoom in">+</button>
+                <button type="button" data-board="fit">Fit map</button>
+                <details>
+                    <summary>Layers &amp; display</summary>
+                    <label><input type="checkbox" id="plan-show-arrows" checked> Plan arrows</label>
+                    <label><input type="checkbox" id="plan-combine-arrows" checked> Combine arrows</label>
+                    <label><input type="checkbox" id="plan-all-factories"> All collection radii</label>
+                    <label><input type="checkbox" id="plan-expanded"> Expanded reserves</label>
+                    <label>Arrow round <select id="plan-arrow-round"></select></label>
+                    <label>Arrow type <select id="plan-arrow-type"><option value="">All</option><option value="move">Movement</option><option value="attack">Attack</option><option value="transferBundle">Transfer</option></select></label>
+                </details>
+            </div>
+            <div class="bop-grid-scroll command-map-scroll"><div id="plan-map" class="bop-map" aria-label="Hypothetical command map"></div></div>
+            <p class="bop-legend">Solid reach = guaranteed within estimates · Dashed reach = possible · Dashed arrows = pending</p>
+        </section>
+        <aside id="plan-orders-anchor">
+            <nav class="workspace-tabs" aria-label="Planning workspace">
+                <button type="button" data-plan-tab="orders" aria-pressed="true">Orders</button>
+                <button type="button" data-plan-tab="intel" aria-pressed="false">Intelligence</button>
+                <button type="button" data-plan-tab="history" aria-pressed="false">History</button>
+            </nav>
+            <p id="plan-status" role="status"></p>
+            <section class="bop-panel" data-plan-pane="orders">
+                <p id="plan-selection"></p>
+                <label>Acting player <select id="plan-actor"></select></label>
+                <nav class="mode-buttons" aria-label="Planning orders">
+                    <% for (const mode of ['inspect', 'move', 'attack', 'transferBundle']) { %>
+                    <button type="button" data-plan-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+                    <% } %>
+                </nav>
+                <button type="button" id="plan-edit-actor">Edit acting player estimates</button>
+                <button type="button" id="plan-edit-target">Edit selected player estimates</button>
+                <button type="button" id="plan-act-selected">Act as selected player</button>
+                <p id="plan-bridge-option"><label><input type="checkbox" id="plan-bridge"> Prefer bridge construction on route</label>
+                    <button type="button" id="plan-waypoint">Add waypoint</button><button type="button" id="plan-unwaypoint">Undo waypoint</button></p><div id="plan-bridge-steps"></div>
+                <p id="plan-attack-amount"><label>Attack amount <input type="number" id="plan-amount" min="1" value="1" step="1"></label></p>
+                <fieldset id="plan-bundle"><legend>Transfer bundle</legend>
+                    <% for (const field of ['ap','wood','metal']) { %>
+                    <label><%= field.toUpperCase() %> <input type="number" id="plan-send-<%= field %>" min="0" value="0" step="1"></label>
+                    <button type="button" data-plan-max="<%= field %>">Use exact <%= field.toUpperCase() %></button>
+                    <% } %>
+                    <button type="button" id="plan-clear-bundle">Reset amounts</button>
+                </fieldset>
+                <p id="plan-cost"></p>
+                <div id="plan-assumptions"></div>
+                <label id="plan-outcome-wrap" hidden>Resolve outcome <select id="plan-outcome"></select></label>
+                <p><button type="button" id="plan-commit">Simulate</button>
+                    <button type="button" id="plan-clear">Cancel order</button></p>
+                <details>
+                    <summary>Forecast</summary>
+                    <label><input type="checkbox" id="plan-forecast" checked> Forecast AP affordability</label>
+                    <p id="plan-forecast-message"></p>
+                    <button type="button" id="plan-wait" hidden>Advance scenario only</button>
+                </details>
+                <div id="plan-tile-actions"></div>
+            </section>
+            <section class="bop-panel" data-plan-pane="intel" hidden>
+                <h2>Intelligence</h2>
+                <p>Intervals are independent possible values within this plan. They do not predict actual actions. Enrolled observers can review explicitly saved plans.</p>
+                <label>Edit player <select id="plan-intel-actor"></select></label>
+                <div class="workspace-tabs">
+                    <button type="button" data-plan-intel="reserves" aria-pressed="true">Intelligence estimates</button>
+                    <button type="button" data-plan-intel="range" aria-pressed="false">Upgrades</button>
+                </div>
+                <div id="plan-fields"></div>
+                <div id="plan-edit-extras"></div>
+            </section>
+            <section class="bop-panel" data-plan-pane="history" hidden>
+                <label>Plan name <input id="plan-name" maxlength="80"></label>
+                <label>Private plan notes <textarea id="plan-notes" maxlength="4000" rows="3"></textarea></label>
+                <div id="plan-history"></div>
+            </section>
+        </aside>
+    </div>
+    <% if (!readonlyPlan) { %>
+    <nav class="command-dock" aria-label="Mobile planning controls">
+        <div><span id="plan-mobile-selected"></span><button type="button" data-plan-jump="map">Map</button><button type="button" data-plan-jump="orders">Orders</button></div>
+        <div class="mode-buttons">
+            <% for (const mode of ['inspect', 'move', 'attack', 'transferBundle']) { %>
+            <button type="button" data-plan-mode="<%= mode %>"><%= mode === 'transferBundle' ? 'Transfer' : mode[0].toUpperCase() + mode.slice(1) %></button>
+            <% } %>
+        </div>
+    </nav>
+    <% } %>
+</section>

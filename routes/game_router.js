@@ -13,6 +13,7 @@ router.use(authenticate);
 router.get('/all', isAdmin, guarded(gameController.getAllGamesRequest));
 router.post('/', guarded(Bop.create));
 router.get('/user', guarded(gameController.getUserGamesRequest));
+router.get('/:gameId/portrait/:playerId', Bop.portrait);
 router.get('/:gameId/player', guarded(gameController.getPlayerRequest));
 router.get('/:gameId/players', guarded(gameController.getPlayers));
 router.get('/:gameId', guarded(gameController.getGameRequest));
