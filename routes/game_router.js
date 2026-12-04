@@ -13,6 +13,7 @@ router.use(authenticate);
 router.get('/all', isAdmin, guarded(gameController.getAllGamesRequest));
 router.post('/', guarded(Bop.create));
 router.get('/user', guarded(gameController.getUserGamesRequest));
+router.patch('/:gameId/archive', guarded(gameController.archiveGameRequest));
 router.get('/:gameId/portrait/:playerId', Bop.portrait);
 router.get('/:gameId/player', guarded(gameController.getPlayerRequest));
 router.get('/:gameId/players', guarded(gameController.getPlayers));
@@ -37,11 +38,13 @@ router.patch('/:gameId/start', guarded(async (req, res) => {
     return gameController.startGameRequest(req, res);
 }));
 
-router.delete('/:gameId', isAdmin, guarded(async (req, res) => {
+router.delete('/:gameId', guarded(async (req, res) => {
     const id = gameId(req);
-    const game = await Game.findById(id).select('ruleset').lean();
+    const game = await Game.findOne({ _id: id, deletion: { $exists: true } }).select('ruleset deletion.by').lean()
+        || await Game.findById(id).select('ruleset').lean();
+    if (game?.ruleset === VERSION) return Bop.remove(req, res);
+    if (req.user.admin !== true) return res.sendStatus(403);
     if (!game) return res.sendStatus(404);
-    if (game.ruleset === VERSION) return Bop.remove(req, res);
     if (await Player.exists({ game_id: id, user_id: req.user.id })) return res.sendStatus(403);
     if (req.body.confirm !== true) return res.status(400).send('Confirm deletion.');
     return gameController.deleteGameRequest(req, res);

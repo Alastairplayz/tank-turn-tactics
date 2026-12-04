@@ -1,73 +1,157 @@
-function sandboxControls({ getGame, getActor, getTile, request, choose, changed }) {
+function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, changed }) {
     const e = id => document.getElementById(id);
-    const fields = ['hp','ap','wood','metal','range'];
+    const fields = ['hp', 'ap', 'wood', 'metal', 'range'];
     const number = id => e(id).valueAsNumber;
     const actorMenu = e('sandbox-actor');
+    const controls = [...document.querySelectorAll('[data-sandbox-action]')];
+    const grants = [...document.querySelectorAll('[data-sandbox-grant]')];
+    const drafts = new Map();
+    const input = field => e('sandbox-reserve-' + field);
+    const draftFor = actor => {
+        if (!drafts.has(actor._id)) drafts.set(actor._id, new Map());
+        return drafts.get(actor._id);
+    };
+    const staleFields = (actor, draft) => [...draft].filter(([field, entry]) =>
+        actor[field] !== entry.base || entry.stale).map(([field]) => field);
 
-    function sync(resetInputs = false) {
+    function syncReserves(actor) {
+        const draft = draftFor(actor);
+        const stale = staleFields(actor, draft);
+        for (const field of fields) {
+            const value = draft.get(field)?.value ?? String(actor[field]);
+            if (input(field).value !== value) input(field).value = value;
+            input(field).disabled = isBusy();
+            input(field).setAttribute('aria-invalid', String(stale.includes(field)));
+        }
+        e('sandbox-reserve-feedback').textContent = stale.length
+            ? 'Current ' + stale.map(field => field.toUpperCase() + ' ' + actor[field]).join(', ')
+                + ' changed since editing. Review your edits and reconcile before applying.' : '';
+        e('sandbox-rebase').hidden = !stale.length;
+        e('sandbox-discard').hidden = !draft.size;
+        controls.find(button => button.dataset.sandboxAction === 'reserves').disabled =
+            isBusy() || !actor.alive || !draft.size || Boolean(stale.length);
+    }
+
+    for (const field of fields) input(field).oninput = event => {
+        const actor = getActor();
+        const draft = draftFor(actor);
+        if (event.target.value === String(actor[field])) draft.delete(field);
+        else {
+            const previous = draft.get(field);
+            draft.set(field, { value: event.target.value, base: previous?.base ?? actor[field], stale: previous?.stale });
+        }
+        syncReserves(actor);
+    };
+
+    e('sandbox-rebase').onclick = () => {
+        const actor = getActor();
+        for (const [field, entry] of draftFor(actor)) {
+            entry.base = actor[field];
+            entry.stale = false;
+        }
+        syncReserves(actor);
+    };
+    e('sandbox-discard').onclick = () => {
+        drafts.delete(getActor()._id);
+        e('sandbox-eliminate').checked = false;
+        syncReserves(getActor());
+    };
+
+    function sync(initialize = false) {
         const game = getGame();
         const actor = getActor();
         if (!actor) return;
-        const signature = game.players.map(player=>[player._id,player.name,player.alive].join(':')).join('|');
+        const signature = JSON.stringify(game.players.map(player => [player._id, player.name, player.alive]));
         if (actorMenu.dataset.players !== signature) {
-            actorMenu.replaceChildren(...game.players.map(p=>new Option(p.name+(p.alive?'':' · eliminated'),p._id)));
-            actorMenu.dataset.players=signature;
-            const owner=e('sandbox-factory-owner');
-            const previous=owner.value;
-            owner.replaceChildren(new Option('Neutral',''),...game.players.filter(p=>p.alive).map(p=>new Option(p.name,p._id)));
-            owner.value=previous;
+            actorMenu.replaceChildren(...game.players.map(player => {
+                const option = new Option(player.name + (player.alive ? '' : ' · eliminated'), player._id);
+                option.disabled = !player.alive;
+                return option;
+            }));
+            actorMenu.dataset.players = signature;
+            const owner = e('sandbox-factory-owner');
+            const previous = owner.value;
+            owner.replaceChildren(new Option('Neutral',''), ...game.players.filter(player => player.alive).map(player => new Option(player.name, player._id)));
+            owner.value = previous;
         }
-        actorMenu.value=actor._id;
-        e('sandbox-subject').textContent=actor.name+' · '+(actor.alive?'Living':'Eliminated');
-        e('sandbox-tile').textContent='Selected tile '+coordinateLabel(getTile());
-        if (resetInputs) {
-            for(const field of fields)e('sandbox-reserve-'+field).value=actor[field];
-            e('sandbox-clock').value=game.clockMode;
-            e('sandbox-minutes').value=game.settings.roundInterval;
-            e('sandbox-eliminate').checked=false;
-            for(const input of document.querySelectorAll('[data-rule]'))input.value=game.pending[input.dataset.rule]??game.settings[input.dataset.rule];
-            if(e('setup-unit'))e('setup-unit').value='minutes';
-            drawBopMap(e('setup-map'),{...game,players:[]});
-            e('setup-map-count').textContent=game.size.width+'×'+game.size.height+' · Current sandbox map';
+        actorMenu.value = actor._id;
+        actorMenu.disabled = isBusy();
+        if (actorMenu.dataset.actor !== actor._id) e('sandbox-eliminate').checked = false;
+        actorMenu.dataset.actor = actor._id;
+        e('sandbox-subject').textContent = actor.name + ' · ' + fields.map(field => field.toUpperCase() + ' ' + actor[field]).join(' · ');
+        e('sandbox-tile').textContent = 'Selected tile ' + coordinateLabel(getTile());
+        if (initialize) {
+            e('sandbox-clock').value = game.clockMode;
+            e('sandbox-minutes').value = game.settings.roundInterval;
+            for (const field of document.querySelectorAll('[data-rule]')) field.value = game.pending[field.dataset.rule] ?? game.settings[field.dataset.rule];
+            if (e('setup-unit')) e('setup-unit').value = 'minutes';
+            drawBopMap(e('setup-map'), { ...game, players: [] });
+            e('setup-map-count').textContent = game.size.width + '×' + game.size.height + ' · Current sandbox map';
         }
-        const logs=(game.interventions||[]).slice(-25).reverse().map(event=>{
-            const row=document.createElement('p');
-            row.textContent='R'+event.round+' · '+event.actor+' · '+event.action+(event.details.reason?' · '+event.details.reason:'');
+        const logs = (game.interventions || []).slice(-25).reverse().map(event => {
+            const row = document.createElement('p');
+            const subject = game.players.find(player => player._id === (event.details.actorId || event.details.actingId));
+            row.textContent = 'R' + event.round + ' · ' + event.actor + ' · ' + event.action
+                + (subject ? ' · ' + subject.name : '') + (event.details.reason ? ' · ' + event.details.reason : '');
             return row;
         });
         e('sandbox-history').replaceChildren(...logs);
-        document.querySelector('[data-sandbox-action="advance"]').disabled=game.clockMode!=='manual'||game.status!=='active';
-        document.querySelector('[data-sandbox-action="pause"]').disabled=game.clockMode!=='timed'||game.status!=='active';
-        document.querySelector('[data-sandbox-action="resume"]').disabled=game.status!=='paused';
+        const unavailable = {
+            advance: game.clockMode !== 'manual' || game.status !== 'active',
+            pause: game.clockMode !== 'timed' || game.status !== 'active',
+            resume: game.status !== 'paused',
+            grantAp: !actor.alive || !['active', 'paused'].includes(game.status)
+        };
+        for (const button of controls) button.disabled = isBusy() || Boolean(unavailable[button.dataset.sandboxAction]);
+        for (const button of grants) button.disabled = isBusy() || unavailable.grantAp;
+        syncReserves(actor);
     }
 
-    function control(kind) {
-        const game=getGame();
-        const action=['position','fort','bridge','factory'].includes(kind)?'correction':kind;
-        const payload={action,kind,target:getActor()._id,tile:getTile(),revision:game.revision,confirm:true,reason:e('sandbox-reason').value};
-        if(kind==='advance')payload.count=number('sandbox-round-count');
-        if(kind==='clock')Object.assign(payload,{clockMode:e('sandbox-clock').value,duration:{value:number('sandbox-minutes'),unit:'minutes'}});
-        if(kind==='reserves')Object.assign(payload,{values:Object.fromEntries(fields.map(field=>[field,number('sandbox-reserve-'+field)])),
-            eliminate:e('sandbox-eliminate').checked});
-        if(action==='correction')Object.assign(payload,{present:e('sandbox-present').checked,operational:e('sandbox-present').checked,
-            owner:e('sandbox-factory-owner').value||null,stored:number('sandbox-factory-stock')});
-        if(kind==='settings'){
-            payload.settings={};
-            for(const input of document.querySelectorAll('[data-rule]')){
-                const key=input.dataset.rule;
-                const previous=game.pending[key]??game.settings[key];
-                if(key==='roundInterval'){
-                    const unit=e('setup-unit').value;
-                    const factor={minutes:1,hours:60,days:1440}[unit];
-                    if(input.valueAsNumber*factor!==previous)payload.duration={value:input.valueAsNumber,unit};
-                }else if(input.valueAsNumber!==previous)payload.settings[key]=input.valueAsNumber;
+    async function control(kind, grant) {
+        if (isBusy()) return;
+        const game = getGame();
+        const actor = getActor();
+        const draft = draftFor(actor);
+        const action = ['position','fort','bridge','factory'].includes(kind) ? 'correction' : kind;
+        const payload = { action, kind, target: actor._id, tile: getTile(), revision: game.revision, confirm: true, reason: e('sandbox-reason').value };
+        if (kind === 'grantAp') payload.amount = grant ?? number('sandbox-grant-amount');
+        if (kind === 'advance') payload.count = number('sandbox-round-count');
+        if (kind === 'clock') Object.assign(payload, { clockMode: e('sandbox-clock').value, duration: { value: number('sandbox-minutes'), unit: 'minutes' } });
+        if (kind === 'reserves') {
+            if (!draft.size || staleFields(actor, draft).length) return;
+            payload.values = Object.fromEntries([...draft].map(([field]) => [field, input(field).valueAsNumber]));
+            payload.eliminate = e('sandbox-eliminate').checked;
+        }
+        if (action === 'correction') Object.assign(payload, { present: e('sandbox-present').checked, operational: e('sandbox-present').checked,
+            owner: e('sandbox-factory-owner').value || null, stored: number('sandbox-factory-stock') });
+        if (kind === 'settings') {
+            payload.settings = {};
+            for (const field of document.querySelectorAll('[data-rule]')) {
+                const key = field.dataset.rule;
+                const previous = game.pending[key] ?? game.settings[key];
+                if (key === 'roundInterval') {
+                    const unit = e('setup-unit').value;
+                    const factor = { minutes: 1, hours: 60, days: 1440 }[unit];
+                    if (field.valueAsNumber * factor !== previous) payload.duration = { value: field.valueAsNumber, unit };
+                } else if (field.valueAsNumber !== previous) payload.settings[key] = field.valueAsNumber;
             }
         }
-        const prompt=kind==='reset'?'Reset to the opening? A new test epoch starts and saved plans stay separate.'
-            :kind==='clock'?'Apply clock mode? Timed mode starts a fresh deadline.':'Apply this sandbox test intervention?';
-        if(confirm(prompt))request(payload,kind);
+        const prompt = kind === 'reset' ? 'Reset to the opening? A new test epoch starts and saved plans stay separate.'
+            : kind === 'clock' ? 'Apply clock mode? Timed mode starts a fresh deadline.' : 'Apply this sandbox test intervention?';
+        if (kind !== 'grantAp' && kind !== 'advance' && !confirm(prompt)) return;
+        const result = await request(payload, kind);
+        if (kind !== 'reserves') return;
+        if (result === 'ok') {
+            drafts.delete(actor._id);
+            e('sandbox-eliminate').checked = false;
+        } else if (result === 'conflict') {
+            for (const entry of draft.values()) entry.stale = true;
+        }
+        syncReserves(getActor());
     }
-    actorMenu.onchange=event=>{choose(event.target.value);sync(true);changed();};
-    document.querySelectorAll('[data-sandbox-action]').forEach(button=>button.onclick=()=>control(button.dataset.sandboxAction));
+
+    actorMenu.onchange = event => { choose(event.target.value); changed(); };
+    for (const button of controls) button.onclick = () => control(button.dataset.sandboxAction);
+    for (const button of grants) button.onclick = () => control('grantAp', Number(button.dataset.sandboxGrant));
     return sync;
 }

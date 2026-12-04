@@ -186,6 +186,34 @@
 .home-status.finished { color: #c6c6c0; }
 .home-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; background: currentColor; }
 .home-row-actions .home-action { min-width: 92px; white-space: nowrap; }
+.home-manage { position: relative; }
+.bop-home .home-manage summary { min-width: 0; cursor: pointer; list-style: none; }
+.bop-home .home-manage[open] summary { background: #2a271e; color: var(--home-gold); }
+.home-manage summary::-webkit-details-marker { display: none; }
+.home-manage summary::after { content: "▾"; }
+.bop-home .home-manage summary:focus-visible { outline: 2px solid var(--home-gold); outline-offset: 3px; }
+.home-manage-actions {
+    position: absolute;
+    z-index: 1;
+    inset-inline-end: 0;
+    inset-block-start: calc(100% + .2rem);
+    inline-size: max-content;
+    max-inline-size: min(15rem, 74vw);
+    display: grid;
+    gap: 4px;
+    padding: 5px;
+    border: 1px solid var(--home-border);
+    border-radius: 5px;
+    background: var(--home-sidebar);
+}
+.bop-home .home-danger { color: #f1ae9f; }
+.home-manage-feedback { max-width: 15rem; font-size: 13px; color: var(--home-muted); }
+.home-manage-feedback:empty { display: none; }
+@media (max-width: 650px) {
+    .home-row-actions .home-action { padding-inline: 12px; }
+    .home-manage-actions { inset-block: auto calc(100% + .2rem); }
+    .home-list-heading { position: relative; z-index: 2; }
+}
 .bop-home .home-empty { padding-block: 20px; color: var(--home-muted); }
 
 @media (max-width: 850px) {

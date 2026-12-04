@@ -18,6 +18,10 @@ test('the feature uses the latest started active regular game and breaks ties by
     expect(home.featured([old, tie, paused, sandbox, observed, newest])).toBe(newest);
     expect(home.featured([paused, sandbox, observed])).toBeUndefined();
     expect(home.featured([])).toBeUndefined();
+    const archived = game('archived', { archived: true, startedAt: observed.startedAt });
+    expect(home.featured([archived, newest])).toBe(newest);
+    expect(home.list([archived, newest], 'all', '')).toEqual([newest]);
+    expect(home.list([archived, newest], 'archived', '')).toEqual([archived]);
 });
 
 test('the list puts playable games first and combines filters with case-insensitive search', () => {

@@ -2,20 +2,26 @@
     <h2>Sandbox controls</h2>
     <p>Test overrides are separate from ordinary orders and are recorded in history.</p>
     <label>Reason <input id="sandbox-reason" maxlength="300" value="Playtest"></label>
-    <details open>
-        <summary>Time and reset</summary>
-        <label>Rounds <input id="sandbox-round-count" type="number" value="1" min="1" max="500"></label>
-        <button type="button" data-sandbox-action="advance">Advance rounds</button>
+    <p id="sandbox-subject"></p>
+    <div class="mode-buttons" aria-label="Grant AP to acting unit">
+        <% for (const amount of [1, 5, 10]) { %><button type="button" data-sandbox-grant="<%= amount %>">Grant +<%= amount %> AP</button><% } %>
+    </div>
+    <label>Custom AP grant <input id="sandbox-grant-amount" type="number" min="1" step="1"></label>
+    <button type="button" data-sandbox-action="grantAp">Grant AP</button>
+    <details>
+        <summary>Clock settings</summary>
         <button type="button" data-sandbox-action="pause">Pause</button>
         <button type="button" data-sandbox-action="resume">Resume</button>
         <label>Clock <select id="sandbox-clock"><option value="manual">Manual</option><option value="timed">Timed</option></select></label>
         <label>Duration in minutes <input id="sandbox-minutes" type="number" min="1" max="43200" value="<%= game.settings.roundInterval %>"></label>
         <button type="button" data-sandbox-action="clock">Apply clock and deadline</button>
-        <button type="button" class="shell-danger" data-sandbox-action="reset">Reset to opening</button>
+
     </details>
-    <details open>
-        <summary>Actor reserves and location</summary>
-        <p id="sandbox-subject"></p>
+    <details>
+        <summary>Edit absolute reserves and location</summary>
+        <p id="sandbox-reserve-feedback" role="status"></p>
+        <button type="button" id="sandbox-rebase" hidden>Keep edits against current values</button>
+        <button type="button" id="sandbox-discard" hidden>Use current values</button>
         <div class="setup-grid">
             <% for(const [field,label] of [['hp','HP'],['ap','AP'],['wood','Wood'],['metal','Metal'],['range','Permanent range']]) { %>
             <label><%= label %> <input type="number" min="0" step="1" id="sandbox-reserve-<%= field %>"></label>

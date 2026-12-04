@@ -4,6 +4,46 @@ const sameBopTile = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y);
 const columnLabel = index => index < 26 ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] : columnLabel(Math.floor(index / 26) - 1) + columnLabel(index % 26);
 const coordinateLabel = tile => columnLabel(tile.x) + (tile.y + 1);
 
+// A neutral click on a living unit can select the actor only in authorized workspaces.
+function canSelectMapActor(mode, hasDraft) {
+    return !hasDraft && (mode === 'inspect' || mode === 'move');
+}
+
+function confirmActorSwitch(hasDraft) {
+    return !hasDraft || window.confirm('Discard the pending order and change acting unit?');
+}
+
+function drawActingCard(container, player, stats) {
+    const name = player?.name || 'No acting unit';
+    let portrait = container.querySelector('.acting-portrait');
+    if (!portrait) {
+        portrait = document.createElement('span');
+        portrait.className = 'acting-portrait';
+        portrait.setAttribute('aria-hidden', 'true');
+        const info = document.createElement('span');
+        const title = document.createElement('strong');
+        title.className = 'acting-name';
+        const reserves = document.createElement('span');
+        reserves.className = 'acting-reserves';
+        info.append(title, reserves);
+        container.append(portrait, info);
+    }
+    if (portrait.dataset.source !== (player?.portrait || '') || portrait.dataset.name !== name) {
+        portrait.dataset.source = player?.portrait || '';
+        portrait.dataset.name = name;
+        portrait.textContent = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+        if (player?.portrait) {
+            const image = document.createElement('img');
+            image.src = player.portrait;
+            image.alt = '';
+            image.onerror = () => image.remove();
+            portrait.append(image);
+        }
+    }
+    container.querySelector('.acting-name').textContent = 'Acting unit · ' + name;
+    container.querySelector('.acting-reserves').textContent = stats;
+}
+
 function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, overlay } = {}) {
     const focusKey = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const { width, height } = state.size;

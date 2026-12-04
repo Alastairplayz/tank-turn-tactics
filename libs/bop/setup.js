@@ -136,6 +136,13 @@ function sandboxControl(state,input,now) {
     switch(input.action) {
         case 'addActor': case 'removeActor': case 'renameActor': case 'spawn': details = roster(state,input); break;
         case 'reserves': details = setReserves(state,input); break;
+        case 'grantAp': {
+            const actor = findPlayer(state, input.target);
+            requireRule(actor?.hp > 0, 'Choose a living actor.');
+            requireRule(Number.isSafeInteger(input.amount) && input.amount > 0, 'Enter a positive whole AP grant.');
+            details = { ...setReserves(state, { target: input.target, values: { ap: actor.ap + input.amount } }), amount: input.amount };
+            break;
+        }
         case 'reset': details = reset(state,now); break;
         case 'advance': {
             requireRule(state.clockMode === 'manual' && Number.isSafeInteger(input.count) && input.count >= 1 && input.count <= 500,

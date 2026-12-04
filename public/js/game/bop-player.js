@@ -13,6 +13,7 @@
     const { same } = bopPath;
     let selected = self().position || { x: 0, y: 0 };
     let mode = 'inspect';
+    let targetId = null;
     let steps = [];
     let queued = null;
     let requested = false;
@@ -22,6 +23,9 @@
     const amount = id => e(id).value === '' ? NaN : e(id).valueAsNumber;
     const terrain = tile => game.terrainRows[tile.y][tile.x];
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
+    const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
+    const targetModes = ['attack', 'transferBundle'];
+    const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
     const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
     const write = (id, text) => { e(id).textContent = text; };
 
@@ -50,16 +54,16 @@
                 : { action: mode, title: 'Move to ' + coordinateLabel(steps.at(-1)), path: steps, trace,
                     steps: steps.map((step, i) => ({ ...step, cost: trace.costs[i] })), cost: { ap: trace.ap, wood: trace.wood } };
         }
-        if (!['attack', 'transferBundle'].includes(mode)) return null;
-        const target = occupant();
+        if (!targetModes.includes(mode)) return null;
+        const target = lockedTarget();
         if (!target || target._id === self()._id) return { cost: {}, reason: 'Select another living participant.' };
         const attack = mode === 'attack';
-        const title = (attack ? 'Attack ' : 'Transfer to ') + target.name;
+        const title = (attack ? 'Attack ' : 'Give to ') + target.name;
         const range = attack ? self().effectiveRange : game.settings.transferRange;
         const args = { action: mode, title, target: target._id, cost: {} };
-        if (!inRange(self().position, selected, range)) return { ...args, reason: 'Target is out of range.' };
+        if (!inRange(self().position, target.position, range)) return { ...args, reason: 'Target is out of range (' + range + ' tiles).' };
         if (attack) {
-            const blocker = bopRules.shotBlocker(game.players, self().position, selected);
+            const blocker = bopRules.shotBlocker(game.players, self().position, target.position);
             if (blocker) return { ...args, reason: 'Line of fire blocked by ' + blocker.name + '.' };
             const quantity = amount('action-amount');
             if (!Number.isSafeInteger(quantity) || quantity < 1) return { ...args, reason: 'Enter a positive whole attack amount.' };
@@ -75,12 +79,12 @@
         const site = siteAt();
         const on = same(player.position, selected);
         const ownFort = game.forts.some(fort => same(fort, player.position));
-        const results = [
+        const results = on ? [
             ['upgrade', 'Upgrade range', { ap: bopRules.upgradePrice(settings, player.range) },
                 player.range >= settings.maxRange ? 'Range cap reached.' : ''],
             ['heal', 'Restore 1 HP', { ap: settings.healAp, metal: settings.healMetal },
                 player.hp >= settings.maxHp ? 'HP cap reached.' : '']
-        ];
+        ] : [];
         if (on && ['.', 'F', 'M'].includes(terrain(selected))) {
             results.push(ownFort ? ['demolishFort', 'Demolish fortification', { ap: settings.fortDemolishAp }, '']
                 : ['buildFort', 'Build fortification', { wood: settings.fortWood, ap: settings.fortAp }, '']);
@@ -121,19 +125,70 @@
         draw();
         return true;
     }
-    function select(tile) {
-        if (mode === 'move') { if (!steps.length && same(tile,self().position)) return; appendStep(tile); return; }
-        selected = tile;
-        requested = true;
-        queued = null;
-        write('action-status', '');
-        draw();
-    }
-    function setMode(value) {
-        mode = value;
+    function clearOrder() {
+        mode = 'inspect';
         requested = false;
         queued = null;
         steps = [];
+        targetId = null;
+    }
+
+    function selectActor(id) {
+        if (!controller || busy || id === actorId) return false;
+        const actor = game.players.find(player => player._id === id && player.alive);
+        if (!actor || !confirmActorSwitch(hasDraft())) return false;
+        actorId = id;
+        clearOrder();
+        selected = actor.position || selected;
+        e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
+        return true;
+    }
+
+    function select(tile) {
+        if (busy) return;
+        const player = occupant(tile);
+        if (controller && player && canSelectMapActor(mode, hasDraft()) && selectActor(player._id)) {
+            draw();
+            return;
+        }
+        if (mode === 'move') {
+            if (!steps.length && same(tile, self().position)) return;
+            appendStep(tile);
+            return;
+        }
+        selected = tile;
+        if (targetModes.includes(mode) && !targetId && player && player._id !== self()._id) {
+            targetId = player._id;
+            if (matchMedia('(max-width: 850px)').matches) {
+                showTab('orders');
+                e('live-orders-anchor').classList.add('live-mobile-review', 'live-mobile-target');
+                e('live-map-tools').scrollIntoView({ block: 'start' });
+            }
+        }
+        requested = true;
+        write('action-status', '');
+        draw();
+    }
+
+    function setMode(value) {
+        if (busy || (value === mode && value !== 'inspect')) return;
+        clearOrder();
+        write('live-mobile-result', '');
+        mode = value === 'upgrade' ? 'inspect' : value;
+        e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
+        if (value === 'upgrade') {
+            selected = self().position || selected;
+            queued = secondary().find(item => item.action === 'upgrade');
+            if (matchMedia('(max-width: 850px)').matches) {
+                showTab('orders');
+                e('live-orders-anchor').classList.add('live-mobile-review', 'live-mobile-target');
+            }
+        }
+        if (targetModes.includes(mode)) {
+            const target = occupant();
+            targetId = target?._id !== self()._id ? target?._id || null : null;
+            requested = true;
+        }
         write('action-status', '');
         draw();
     }
@@ -159,15 +214,33 @@
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
             cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
         write('tile-details', info.filter(Boolean).join(' · '));
-        write('live-inspector', info.filter(Boolean).join(' · ') + (tile && tile !== player ? ' · Opponent reserves, HP and range unknown.' : ''));
+        write('live-inspector', info.filter(Boolean).join(' · ') + (!controller && tile && tile !== player ? ' · Opponent reserves, HP and range unknown.' : ''));
+        const act = e('live-act-selected');
+        if (act) {
+            act.hidden = !tile || tile._id === player._id;
+            act.disabled = busy;
+            act.textContent = 'Act as ' + (tile?.name || '');
+            act.onclick = () => { if (selectActor(tile._id)) draw(); };
+        }
         write('opponent-stats', tile && tile !== player ? (controller
             ? 'HP ' + tile.hp + ' · AP ' + tile.ap + ' · Wood ' + tile.wood + ' · Metal ' + tile.metal + ' · Range ' + tile.range
             : 'Opponent reserves, HP and range unknown.') : '');
-        write('live-mobile-selected', (game.mode === 'sandbox' ? 'Sandbox · ' : '') + coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
+        write('live-mobile-selected', game.mode === 'sandbox' ? player.name + ' · AP ' + player.ap + ' · HP ' + player.hp
+            : coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
     }
 
     function orders() {
         choosePieces();
+        const target = lockedTarget();
+        const sender = self();
+        const pair = target ? sender.name + ' → ' + target.name : sender.name + ' → Choose a target';
+        write('live-mode-label', targetModes.includes(mode) ? (mode === 'attack' ? 'Attack · ' : 'Give · ') + pair
+            : mode === 'move' ? 'Move · ' + sender.name : queued ? queued.title : 'Selection');
+        write('live-transfer-pair', 'Available: AP ' + sender.ap + ' · Wood ' + sender.wood + ' · Metal ' + sender.metal);
+        const change = e('live-change-target');
+        change.hidden = !targetModes.includes(mode) || !targetId;
+        change.disabled = busy;
+        for (const input of e('action-options').querySelectorAll('input')) input.disabled = busy;
         const current = order();
         const reason = stateReason() || current?.reason || (current ? affordability(current.cost) : '');
         const before = current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
@@ -179,8 +252,8 @@
             preview = (captures.length ? ' · Captures ' + captures.map(coordinateLabel).join(', ') : '') + (builds ? ' · Builds ' + builds + ' bridge tiles' : '');
         }
         write('mode-hint', stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
-            : mode === 'attack' ? 'Choose a target. Exact effects depend on hidden HP and defenses.'
-            : mode === 'transferBundle' ? 'Select one recipient and enter all amounts to send together.' : 'Select a tile to inspect or choose an order.'));
+            : mode === 'attack' ? (target ? '' : 'Choose a target.')
+            : mode === 'transferBundle' ? (target ? '' : 'Choose a recipient on the map.') : 'Select a tile or choose an order.'));
         write('primary-reason', current ? [current.title, price(current.cost), before, reason].filter(Boolean).join(' · ') + preview : reason);
         listManualRoute(e('live-bridge-steps'), current?.trace, {
             trim: length => { steps = steps.slice(0, length); selected = steps.at(-1) || self().position; draw(); },
@@ -190,20 +263,28 @@
                 draw();
             }
         });
-        write('clear-path',mode==='move'?'Clear route':'Cancel order');
+
+        e('clear-path').disabled = busy || (!current && mode === 'inspect');
         const commit = e('primary-action');
         commit.disabled = !current?.action || Boolean(reason);
         commit.textContent = current?.title ? 'Confirm ' + current.title : 'Confirm order';
         commit.onclick = () => submit(current);
-        e('tile-actions').replaceChildren(...secondary().map(item => {
+        const focusedAction = document.activeElement?.dataset.action;
+        const actions = secondary().map(item => {
             const button = document.createElement('button');
             button.type = 'button';
             const disabled = stateReason() || item.reason || affordability(item.cost);
             button.textContent = item.title + ' · ' + price(item.cost) + (disabled ? ' · ' + disabled : '');
             button.disabled = Boolean(disabled);
-            button.onclick = () => { queued = item; orders(); };
+            button.dataset.action = item.action;
+            button.onclick = () => { clearOrder(); queued = item; orders(); };
             return button;
-        }));
+        });
+        const destructive = actions.filter(button => button.dataset.action.startsWith('demolish'));
+        e('live-destructive').hidden = !destructive.length;
+        e('live-destructive-actions').replaceChildren(...destructive);
+        e('tile-actions').replaceChildren(...actions.filter(button => !button.dataset.action.startsWith('demolish')));
+        actions.find(button => button.dataset.action === focusedAction)?.focus({ preventScroll: true });
     }
 
     function displayHistory() {
@@ -246,7 +327,7 @@
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : null;
         drawBopMap(board, game, {
-            selected, actor: player._id, onSelect: select, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
+            selected: lockedTarget()?.position || selected, actor: player._id, onSelect: select, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
             highlight: tile => {
                 const classes = [];
                 if (lights.some(site => inRange(site, tile, bopRules.collectionRange(game.settings)))) classes.push('collection');
@@ -264,7 +345,7 @@
         });
         clock();
         document.querySelector('.participant-count').textContent = game.players.length + ' participants';
-        write('your-stats', player.name + ' · HP ' + player.hp + '/' + game.settings.maxHp + ' · AP ' + player.ap + ' · Wood '
+        drawActingCard(e('your-stats'), player, 'HP ' + player.hp + '/' + game.settings.maxHp + ' · AP ' + player.ap + ' · Wood '
             + player.wood + ' · Metal ' + player.metal + ' · Range ' + player.range + ' base / ' + player.effectiveRange + ' effective');
         details();
         orders();
@@ -284,7 +365,6 @@
             if (latest.revision < game.revision) return;
             game = latest;
             updateSandbox?.(false);
-            queued = null;
             publish();
             if (!section.hidden) draw();
         } catch (error) { /* Keep the last confirmed state visible. */ }
@@ -293,13 +373,15 @@
 
     async function submit(current) {
         if (stateReason() || !current?.action || current.reason || affordability(current.cost)) return;
+        const submittedActor = actorId;
         busy = true;
         orders();
+        updateSandbox?.(false);
         try {
             const { action, target, path, amount, amounts } = current;
             const response = await sessionRequest(endpoint + '/action', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision, ...(controller ? { actor: actorId } : {}) })
+                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision, ...(controller ? { actor: submittedActor } : {}) })
             });
             if (!response.ok) {
                 write('action-status', (await response.text()) + ' Review the updated order and confirm again.');
@@ -307,12 +389,12 @@
                 return;
             }
             game = await response.json();
-            if (action === 'move') selected = self().position;
+            selected = self().position || selected;
+            e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
+            write('live-mobile-result', current.title + ' completed.');
             if (action === 'transferBundle') for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0;
+            clearOrder();
             write('action-status', current.title + ' completed.');
-            requested = false;
-            steps = [];
-                queued = null;
             publish();
         } catch (error) {
             write('action-status', 'The request could not be confirmed. Review state before trying again.');
@@ -326,26 +408,46 @@
     section.querySelectorAll('[data-live-tab]').forEach(button => { button.onclick = () => showTab(button.dataset.liveTab); });
     section.querySelectorAll('[data-live-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.liveMode); });
     section.querySelectorAll('[data-live-jump]').forEach(button => { button.onclick = () => {
-        if (button.dataset.liveJump === 'orders') showTab('orders');
-        e(button.dataset.liveJump === 'map' ? 'live-map-tools' : 'live-orders-anchor').scrollIntoView({ block: 'start' });
+        const anchor = e('live-orders-anchor');
+        if (button.dataset.liveJump === 'orders') {
+            anchor.classList.remove('live-mobile-target');
+            anchor.classList.toggle('live-mobile-review');
+        } else {
+            anchor.classList.remove('live-mobile-review', 'live-mobile-target');
+            e('live-map-tools').scrollIntoView({ block: 'nearest' });
+        }
     }; });
     section.querySelectorAll('[data-live-max]').forEach(button => { button.onclick = () => {
         const field = button.dataset.liveMax;
         e('live-send-' + field).value = self()[field];
         orders();
     }; });
+    section.querySelectorAll('[data-live-ap]').forEach(button => { button.onclick = () => {
+        if (busy) return;
+        const sent = Math.max(0, amount('live-send-ap') || 0);
+        e('live-send-ap').value = Math.min(self().ap, sent + Number(button.dataset.liveAp));
+        orders();
+    }; });
+    e('live-change-target').onclick = () => {
+        targetId = null;
+        orders();
+    };
     for (const id of ['action-amount', 'live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
     e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
     e('live-undo-step').onclick = () => { steps.pop(); selected = steps.at(-1) || self().position || selected; draw(); };
     manualRoutePointer(board, () => mode === 'move' && !stateReason() ? steps.at(-1) || self().position : null,
         appendStep, message => write('action-status', message));
-    e('clear-path').onclick = () => setMode(mode);
+    e('clear-path').onclick = () => {
+        setMode('inspect');
+        e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
+    };
     e('live-factories').onchange = draw;
     section.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { e('clear-path').onclick(); return; }
         if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
         const hotkey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
         if (hotkey) setMode(hotkey);
-        if (event.key === 'Escape') setMode('inspect');
+
     });
     e('live-wood-icon').prepend(factorySymbol('wood'));
     e('live-metal-icon').prepend(factorySymbol('metal'));
@@ -353,20 +455,37 @@
     if (controller) {
         updateSandbox = sandboxControls({
             getGame:()=>game, getActor:self, getTile:()=>selected,
-            choose:id=>{actorId=id;selected=self().position||selected;steps=[];queued=null;requested=false;},
+            isBusy: () => busy,
+            choose: selectActor,
             changed:draw,
             request:async (payload,kind)=>{
                 if(busy)return;
-                busy=true;
-                try{
+                busy = true;
+                updateSandbox(false);
+                try {
                     const response=await sessionRequest(endpoint+'/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-                    if(!response.ok){write('action-status',await response.text());if(response.status===409)await refresh(true);return;}
-                    game=await response.json();
-                    if(kind==='reset'||kind==='position'){steps=[];queued=null;requested=false;selected=self().position||selected;}
-                    updateSandbox(true);
-                    write('action-status',kind==='reset'?'Opening restored · test epoch '+game.epoch:'Test intervention recorded.');
-                }catch(error){write('action-status',error.message);}
-                finally{busy=false;draw();}
+                    if (!response.ok) {
+                        const conflict = response.status === 409;
+                        write('action-status', (await response.text()) + (conflict ? ' Review the current state and apply again.' : ''));
+                        if (conflict) await refresh(true);
+                        return conflict ? 'conflict' : 'error';
+                    }
+                    game = await response.json();
+                    if (kind === 'reset' || kind === 'position') {
+                        clearOrder();
+                        selected = self().position || selected;
+                    }
+                    if (['reset', 'settings', 'clock'].includes(kind)) updateSandbox(true);
+                    const subject = game.players.find(player => player._id === payload.target);
+                    write('action-status', kind === 'reset' ? 'Opening restored · test epoch ' + game.epoch
+                        : kind === 'grantAp' ? 'Granted ' + payload.amount + ' AP to ' + subject?.name + '.' : 'Test intervention recorded.');
+                    publish();
+                    return 'ok';
+                } catch (error) {
+                    write('action-status', error.message);
+                    await refresh(true);
+                    return 'error';
+                } finally { busy = false; draw(); }
             }
         });
         updateSandbox(true);

@@ -150,7 +150,9 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     expect((await observer('/admin/games/' + participantId + '/observe', 'POST')).status).toBe(403);
     expect((await observer('/admin/games/' + participantId + '/history')).status).toBe(403);
     expect((await observer('/admin/games/' + participantId + '/control', 'POST', { action: 'pause', reason: 'Attempt' })).status).toBe(403);
-    expect((await observer('/game/' + participantId, 'DELETE', { confirm: true, reason: 'Attempt' })).status).toBe(403);
+    const participantLobby = await Game.findById(participantId).lean();
+    await a('/game/player', 'POST', { gameId: participantLobby.inviteCode, displayName: 'Guest' });
+    expect((await observer('/game/' + participantId, 'DELETE', { confirm: true, reason: 'Attempt', revision: 1 })).status).toBe(403);
 
     const legacy = await Game.create({ name: 'Legacy', creator_id: alice.id, size: { width: 10, height: 10 }, password: 'private-legacy-password' });
     await Player.create([
@@ -262,6 +264,7 @@ test('Task 004 scopes lobby edits, timed advances and authoritative sandbox cont
     expect((await owner(standard.base+'/action','POST',{actor:running.players[0]._id,action:'heal',revision:running.revision})).status).toBe(400);
     expect((await owner(standard.base+'/sandbox')).status).toBe(404);
     expect((await owner(standard.base+'/sandbox/control','POST',{action:'reset',revision:running.revision})).status).toBe(404);
+    expect((await owner(standard.base+'/sandbox/control','POST',{action:'grantAp',revision:running.revision, target:running.players[0]._id, amount:5, confirm:true, reason:'Playtest'})).status).toBe(404);
     expect((await owner(observed+'/control','POST',{action:'forceRound',confirm:true,reason:'Test',revision:running.revision})).status).toBe(403);
     const forced=await observer(observed+'/control','POST',{action:'forceRound',confirm:true,reason:'Timing verification',revision:running.revision});
     expect(forced.status).toBe(200);
@@ -286,6 +289,7 @@ test('Task 004 scopes lobby edits, timed advances and authoritative sandbox cont
     expect((await owner(box.base+'/start','PATCH',{revision:fresh.revision})).status).toBe(204);
     const started=(await owner(box.base+'/sandbox')).json();
     expect(started.nextRoundAt).toBeNull();
+    expect((await owner(box.base,'DELETE',{confirm:true,revision:started.revision})).status).toBe(403);
     const direct={action:'reserves',target:started.players[0]._id,values:{ap:8,wood:9},reason:'Test fixture',confirm:true,revision:started.revision};
     expect((await owner(box.base+'/sandbox/control','POST',direct,false)).status).toBe(403);
     expect((await owner(box.base+'/sandbox/control','POST',{...direct,target:advanced.players[0]._id})).status).toBe(400);
@@ -345,4 +349,123 @@ test('the authenticated homepage escapes game data, renders administration only 
     expect(adminHome).not.toContain(game.inviteCode);
     expect((await memberPage('/auth/logout', 'POST', {}, false)).status).toBe(403);
     expect(await memberPage('/auth/logout', 'POST', {})).toMatchObject({ status: 302, location: '/login' });
+});
+
+
+test('personal archives and revision-checked deletion preserve membership and clean up game plans', async () => {
+    const password = 'integration-test-password';
+    const [host, guest, administrator] = await Promise.all([
+        createUser('cleanup-owner@example.test', password),
+        createUser('cleanup-guest@example.test', password),
+        createUser('cleanup-admin@example.test', password, true)
+    ]);
+    const owner = client(), other = client(), admin = client();
+    await Promise.all([signIn(owner, host.email), signIn(other, guest.email), signIn(admin, administrator.email)]);
+    const plans = require('../models/BopPlan');
+
+    async function create(name, mode = 'standard') {
+        const response = await owner('/game', 'POST', { name, mode, confirmSandbox: true });
+        expect(response.status).toBe(302);
+        const id = response.location.split('=').at(-1);
+        const game = await Game.findById(id).lean();
+        return { id, code: game.inviteCode, path: '/game/' + id };
+    }
+
+    const unused = await create('Unused lobby');
+    expect((await owner(unused.path, 'DELETE', { confirm: true, revision: 0 }, false)).status).toBe(403);
+    expect((await owner(unused.path, 'DELETE', { revision: 0 })).status).toBe(400);
+    expect((await other(unused.path, 'DELETE', { confirm: true, revision: 0 })).status).toBe(403);
+    expect((await other(unused.path + '/archive', 'PATCH', { archived: true })).status).toBe(404);
+    expect((await owner(unused.path, 'DELETE', { confirm: true, revision: 0 })).status).toBe(204);
+    expect((await owner('/play?game=' + unused.id)).location).toBe('/join?error=nonexistent');
+    expect((await other('/join?game=' + unused.code)).text).toContain('No game was found for this invitation.');
+    expect((await other('/game/player', 'POST', { gameId: unused.code })).location).toContain('nonexistent');
+
+    const sandbox = await create('Private sandbox', 'sandbox');
+    expect((await owner('/game/user')).json()).toContainEqual(expect.objectContaining({ _id: sandbox.id, deleteKind: 'sandbox' }));
+    expect((await owner(sandbox.path + '/start', 'PATCH', { revision: 0 })).status).toBe(204);
+    expect((await owner(sandbox.path, 'DELETE', { confirm: true, revision: 0 })).status).toBe(409);
+    await plans.create({ game: sandbox.id, owner: host.id, plans: [{ id: 'disposable' }] });
+    expect((await owner(sandbox.path, 'DELETE', { confirm: true, revision: 1 })).status).toBe(204);
+    expect(await plans.exists({ game: sandbox.id })).toBe(false);
+
+    const shared = await create('Shared timed campaign');
+    const raced = await Promise.all([
+        other('/game/player', 'POST', { gameId: shared.code, displayName: 'Joining account' }),
+        owner(shared.path, 'DELETE', { confirm: true, revision: 0 })
+    ]);
+    // Either the join commits first and prevents removal, or the delete prevents the join.
+    if (raced[1].status === 204) {
+        expect(raced[0].location).not.toBe('/play?game=' + shared.id);
+    } else {
+        expect([403, 409]).toContain(raced[1].status);
+        expect(raced[0].location).toBe('/play?game=' + shared.id);
+    }
+
+    const active = await create('Shared active game');
+    await other('/game/player', 'POST', { gameId: active.code, displayName: 'Guest' });
+    expect((await owner(active.path + '/start', 'PATCH', { revision: 1 })).status).toBe(204);
+    const before = (await Game.findById(active.id).lean()).bop;
+    await plans.create({ game: active.id, owner: host.id, plans: [{ id: 'retained' }] });
+    expect((await owner(active.path, 'DELETE', { confirm: true, revision: 2 })).status).toBe(403);
+    expect((await owner(active.path + '/archive', 'PATCH', { archived: true }, false)).status).toBe(403);
+    expect((await owner(active.path + '/archive', 'PATCH', { archived: true })).status).toBe(204);
+    const signedInAgain = client();
+    await signIn(signedInAgain, host.email);
+    const item = entry => entry._id === active.id;
+    expect((await signedInAgain('/game/user')).json().find(item)).toMatchObject({ archived: true, deleteKind: null });
+    expect((await other('/game/user')).json().find(item)).toMatchObject({ archived: false });
+    expect((await signedInAgain(active.path)).status).toBe(200);
+    expect((await Game.findById(active.id).lean()).bop).toEqual(before);
+    expect(await plans.exists({ game: active.id })).toBe(true);
+    await Game.updateOne({ _id: active.id }, { $set: { 'bop.nextRoundAt': Date.now() - 1000 } });
+    await require('../libs/bop/store').reconcileDueGames();
+    expect((await Game.findById(active.id).lean()).bop.roundNumber).toBe(1);
+    expect((await signedInAgain(active.path + '/archive', 'PATCH', { archived: false })).status).toBe(204);
+    expect((await signedInAgain('/game/user')).json().find(item)).toMatchObject({ archived: false });
+
+    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 3, reason: 'Cleanup' })).status).toBe(403);
+    expect((await admin('/admin/games/' + active.id + '/observe', 'POST', {})).status).toBe(302);
+    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 4 })).status).toBe(400);
+    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 3, reason: 'Cleanup' })).status).toBe(409);
+    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 4, reason: 'Cleanup' })).status).toBe(204);
+    expect((await owner(active.path + '/plans')).status).toBe(404);
+    expect(await plans.exists({ game: active.id })).toBe(false);
+
+    const interrupted = await create('Interrupted cleanup');
+    await plans.create({ game: interrupted.id, owner: host.id, plans: [{ id: 'leftover' }] });
+    await Game.updateOne({ _id: interrupted.id }, { $set: { deletion: { by: host.id } } });
+    expect((await signedInAgain('/play?game=' + interrupted.id)).location).toBe('/join?error=nonexistent');
+    expect((await signedInAgain('/game/user')).json().some(entry => entry._id === interrupted.id)).toBe(false);
+    await require('../libs/bop/game_cleanup').reconcileDeletedGames();
+    await require('../libs/bop/game_cleanup').reconcileDeletedGames();
+    expect(await Game.exists({ _id: interrupted.id, deletion: { $exists: true } })).toBe(false);
+    expect(await plans.exists({ game: interrupted.id })).toBe(false);
+});
+
+test('sandbox grants change only the chosen AP reserve and require controller authorization and a revision', async () => {
+    const [tester, otherAccount] = await Promise.all([
+        createUser('grant-controller@example.test', 'integration-test-password'),
+        createUser('grant-outsider@example.test', 'integration-test-password')
+    ]);
+    const owner = client(), other = client();
+    await Promise.all([signIn(owner, tester.email), signIn(other, otherAccount.email)]);
+    const created = await owner('/game', 'POST', { name: 'AP exercise', mode: 'sandbox', confirmSandbox: true });
+    const id = created.location.split('=').at(-1);
+    const game = '/game/' + id;
+    const endpoint = game + '/sandbox';
+    expect((await owner(game + '/start', 'PATCH', { revision: 0 })).status).toBe(204);
+    const before = (await owner(endpoint)).json();
+    const actor = before.players[0];
+    const body = { action: 'grantAp', target: actor._id, revision: before.revision, amount: 5, confirm: true, reason: 'Playtest' };
+    expect((await other(endpoint + '/control', 'POST', body)).status).toBe(404);
+    expect((await owner(endpoint + '/control', 'POST', body, false)).status).toBe(403);
+    expect((await owner(endpoint + '/control', 'POST', { ...body, amount: 0 })).status).toBe(400);
+    const writes = await Promise.all([1, 2].map(() => owner(endpoint + '/control', 'POST', body)));
+    expect(writes.map(result => result.status).sort()).toEqual([200, 409]);
+    const after = (await owner(endpoint)).json();
+    expect(after.players[0]).toEqual({ ...actor, ap: actor.ap + 5 });
+    expect(after.players.slice(1)).toEqual(before.players.slice(1));
+    const event = (await Game.findById(id).lean()).bop.audit.at(-1);
+    expect(event).toMatchObject({ actor: tester.id, action: 'sandbox:grantAp', details: { actorId: actor._id, amount: 5 } });
 });

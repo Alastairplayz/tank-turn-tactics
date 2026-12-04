@@ -27,13 +27,14 @@ const homeGameList = (() => {
     function list(games, filter, search) {
         const query = search.trim().toLocaleLowerCase();
         const rank = game => priority[game.mode === 'sandbox' ? 'sandbox' : status(game)];
-        return games.filter(game => (filter === 'all' || group(game) === filter)
+        return games.filter(game => (filter === 'archived' ? game.archived
+            : !game.archived && (filter === 'all' || group(game) === filter))
             && game.name.toLocaleLowerCase().includes(query))
             .sort((a, b) => rank(a) - rank(b) || byNewest(a, b));
     }
 
     function featured(games) {
-        return games.filter(game => game.mode !== 'sandbox' && !game.observing && status(game) === 'active').sort(byNewest)[0];
+        return games.filter(game => !game.archived && game.mode !== 'sandbox' && !game.observing && status(game) === 'active').sort(byNewest)[0];
     }
 
     function action(game) {
@@ -70,6 +71,8 @@ else (() => {
     const inviteInput = e('games-invite-link');
     let games = JSON.parse(e('my-games-data').textContent);
     let filter = 'all';
+    let managing = false;
+    let refreshing = false;
 
     function node(tag, text, className) {
         const element = document.createElement(tag);
@@ -146,6 +149,60 @@ else (() => {
         }
     }
 
+    async function manage(game, remove, status) {
+        if (managing || refreshing) return;
+        if (remove && !window.confirm('Permanently delete “' + game.name
+            + '”? Its plans, game history and invitation will be deleted.')) return;
+        managing = true;
+        e('games-refresh').disabled = true;
+        status.textContent = 'Saving…';
+        const url = '/game/' + encodeURIComponent(game._id);
+        try {
+            const response = await sessionRequest(url + (remove ? '' : '/archive'), {
+                method: remove ? 'DELETE' : 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(remove ? { confirm: true, revision: game.revision } : { archived: !game.archived })
+            });
+            if (!response.ok) {
+                status.textContent = response.status === 409 ? 'The game changed. Use Refresh, then confirm again.' : await response.text();
+                return;
+            }
+            if (remove) games = games.filter(entry => entry._id !== game._id);
+            else game.archived = !game.archived;
+            drawFeature();
+            drawList();
+            filters.find(button => button.dataset.filter === filter)?.focus();
+            feedback.textContent = game.name + (remove ? ' deleted.' : game.archived ? ' hidden.' : ' restored.');
+        } catch (error) {
+            status.textContent = 'Could not confirm the change. Refresh the list before trying again.';
+        } finally {
+            managing = false;
+            e('games-refresh').disabled = false;
+        }
+    }
+
+    function management(game) {
+        const menu = node('details', undefined, 'home-manage');
+        const label = node('summary', 'Manage', 'home-action');
+        label.setAttribute('aria-label', 'Manage ' + game.name);
+        const panel = node('div', undefined, 'home-manage-actions');
+        const status = node('p', '', 'home-manage-feedback');
+        status.setAttribute('role', 'status');
+        const archive = node('button', game.archived ? 'Restore' : 'Hide from My games', 'home-action');
+        archive.type = 'button';
+        archive.onclick = () => manage(game, false, status);
+        panel.append(archive);
+        if (game.deleteKind) {
+            const remove = node('button', 'Delete ' + game.deleteKind, 'home-action home-danger');
+            remove.type = 'button';
+            remove.onclick = () => manage(game, true, status);
+            panel.append(remove);
+        }
+        panel.append(status);
+        menu.append(label, panel);
+        return menu;
+    }
+
     function row(game) {
         const item = node('article', undefined, 'home-row');
         const map = node('div', undefined, 'home-map-icon');
@@ -163,21 +220,32 @@ else (() => {
             button.addEventListener('click', () => copy(game));
             actions.append(button);
         }
+        actions.append(management(game));
         item.append(map, info, actions);
         return item;
     }
 
     function drawList() {
-        const counts = { all: games.length, active: 0, lobby: 0, sandbox: 0, finished: 0 };
-        for (const game of games) counts[group(game)]++;
+        const counts = { all: 0, active: 0, lobby: 0, sandbox: 0, finished: 0, archived: 0 };
+        for (const game of games) {
+            if (game.archived) counts.archived++;
+            else {
+                counts.all++;
+                counts[group(game)]++;
+            }
+        }
         for (const button of filters) {
             const key = button.dataset.filter;
             button.setAttribute('aria-pressed', String(key === filter));
             button.querySelector('.home-count').textContent = counts[key];
         }
         const rows = list(games, filter, search.value).map(row);
-        if (!rows.length) rows.push(node('p', games.length || filter !== 'all' || search.value.trim()
-            ? 'No matching games.' : 'Games you join or create will appear here.', 'home-empty'));
+        if (!rows.length) {
+            const message = filter === 'archived' && !counts.archived ? 'No archived games.'
+                : filter === 'all' && !counts.all && !search.value.trim() ? 'Games you join or create will appear here.'
+                    : 'No matching games.';
+            rows.push(node('p', message, 'home-empty'));
+        }
         e('my-games').replaceChildren(...rows);
     }
 
@@ -202,7 +270,9 @@ else (() => {
         search.focus();
     });
     e('games-refresh').addEventListener('click', async event => {
+        if (managing || refreshing) return;
         const button = event.currentTarget;
+        refreshing = true;
         button.disabled = true;
         feedback.textContent = 'Refreshing games…';
         try {
@@ -215,6 +285,7 @@ else (() => {
         } catch (error) {
             feedback.textContent = 'Could not refresh games. Try again.';
         } finally {
+            refreshing = false;
             button.disabled = false;
         }
     });

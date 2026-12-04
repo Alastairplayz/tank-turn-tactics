@@ -19,7 +19,7 @@
     let actorId;
     let intelId;
     let selected;
-    let mode = 'move';
+    let mode = 'inspect';
     let tab = 'orders';
     let intelTab = 'reserves';
     let steps = [];
@@ -83,6 +83,7 @@
         actorId = view.players.find(player => player._id === view.self && player.alive)?._id
             || view.players.find(player => player.alive)?._id || view.self;
         intelId = actorId;
+        mode = 'inspect';
         selected = actor()?.position || { x: 0, y: 0 };
         pending = destination = null;
         armed = false;
@@ -153,6 +154,7 @@
         redo = [];
         dirty = true;
         if (clear) {
+            mode = 'inspect';
             pending = destination = null;
             armed = false;
             steps = [];
@@ -181,10 +183,13 @@
     }
 
     function chooseActor(id) {
-        if (!engine.find(view, id)?.alive) return;
+        const next = engine.find(view, id);
+        const draft = Boolean(steps.length || pending || ['attack', 'transferBundle'].includes(mode));
+        if (!canEdit() || !next?.alive || id === actorId || !confirmActorSwitch(draft)) return;
         actorId = id;
         intelId = id;
-        mode = 'move';
+        selected = next.position || selected;
+        mode = 'inspect';
         pending = destination = null;
         armed = false;
         steps = [];
@@ -207,15 +212,21 @@
         return true;
     }
 
-    function select(tile, event) {
+    function select(tile) {
         const occupant = view.players.find(player => player.alive && same(player.position,tile));
-        if (mode === 'move' && canEdit() && !event?.shiftKey
-            && (steps.length || !occupant)) { appendStep(tile); return; }
-        selected = tile;
-        armed = true;
-        if (occupant) intelId = occupant._id;
-        if (occupant && (mode === 'inspect' || mode === 'move' || event?.shiftKey)) chooseActor(occupant._id);
-        pending = null;
+        const targeted = ['attack', 'transferBundle'].includes(mode) && canEdit();
+        if (targeted && armed) return;
+        if (occupant && canEdit() && canSelectMapActor(mode, Boolean(steps.length || pending))) {
+            chooseActor(occupant._id);
+        } else if (mode === 'move' && canEdit()) {
+            appendStep(tile);
+            return;
+        } else {
+            if (targeted && (!occupant || occupant._id === actorId)) return;
+            selected = tile;
+            armed = targeted;
+            if (occupant) intelId = occupant._id;
+        }
         e('plan-outcome').replaceChildren();
         render(true);
     }
@@ -583,9 +594,12 @@
             + (live && live.revision > plan.baseline.baseRevision ? ' · Live has advanced' : '')
             + (plan.parent ? ' · Forked from ' + plan.parent.name + ' at R' + plan.parent.round + ' #' + plan.parent.checkpoint : '')
             + (plan.updatedAt ? ' · Saved ' + new Date(plan.updatedAt).toLocaleString() : ''));
-        text('plan-selection', (active?.name || 'No acting player') + ' · ' + stats
-            + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?')
-            + ' · Selected ' + coordinateLabel(selected) + (target() ? ' · ' + target().name : ''));
+        drawActingCard(e('plan-acting-card'), active && { ...active, portrait: live?.players.find(player => player._id === active._id)?.portrait },
+            stats + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?'));
+        text('plan-selection', armed && target() ? active.name + ' → ' + target().name
+            : 'Selected ' + coordinateLabel(selected) + (target() ? ' · ' + target().name : ''));
+        e('plan-change-target').hidden = !armed || !target();
+        text('plan-act-selected', 'Act as ' + (target()?.name || 'selected player'));
         if (e('plan-mobile-selected')) text('plan-mobile-selected', (active?.name || 'No actor') + ' · ' + coordinateLabel(selected));
         const actors = view.players.map(player => [player._id, player.name + (player.alive ? '' : ' · eliminated')]);
         options(e('plan-actor'), actors, actorId);
@@ -708,7 +722,13 @@
         drawOrders(true);
     };
     manualRoutePointer(board, () => mode === 'move' && canEdit() ? steps.at(-1) || actor()?.position : null, appendStep, message);
-    e('plan-clear').onclick = () => setMode(mode);
+    e('plan-clear').onclick = () => setMode('inspect');
+    e('plan-change-target').onclick = () => {
+        armed = false;
+        selected = actor()?.position || selected;
+        e('plan-outcome').replaceChildren();
+        render(true);
+    };
     e('plan-clear-bundle').onclick = () => { for (const field of ['ap', 'wood', 'metal']) e('plan-send-' + field).value = 0; drawOrders(); };
     e('plan-checkpoint').onchange = event => historyTo(Number(event.target.value));
     e('plan-latest').onclick = () => historyTo(commands.length);
@@ -718,10 +738,12 @@
     e('plan-name').oninput = () => { if (canEdit()) { plan.name = e('plan-name').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
     e('plan-notes').oninput = () => { if (canEdit()) { plan.notes = e('plan-notes').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
     root.addEventListener('keydown', event => {
-        if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]') || !canEdit()) return;
+        if (!canEdit()) return;
+        if (event.key === 'Escape') { setMode('inspect'); return; }
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
         const modeKey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
         if (modeKey) setMode(modeKey);
-        if (event.key === 'Escape') setMode('inspect');
+
     });
     boardControls(board, e('plan-map-tools'), () => view.size, () => actor()?.position);
 

@@ -196,7 +196,9 @@
         } catch(error){text('setup-feedback',error.message);}
     }
     function enterEdit(field) {
-        field.closest('details')?.setAttribute('open','');
+        for (let parent = field.parentElement; parent; parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+        }
         field.focus();
     }
     function submitPayload() {

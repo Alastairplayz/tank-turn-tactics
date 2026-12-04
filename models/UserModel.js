@@ -18,6 +18,7 @@ const userSchema = new mongoose.Schema({
         type: new mongoose.Schema({ id: String, raster: Buffer }, { _id: false }),
         select: false
     },
+    archivedGames: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
     admin: {
         type: Boolean,
         default: false

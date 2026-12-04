@@ -1,7 +1,7 @@
 const Game = require('../models/GameModel');
 const User = require('../models/UserModel');
 const { portraitOwners } = require('../libs/bop/portraits');
-const BopPlan = require('../models/BopPlan');
+const { removeGame } = require('../libs/bop/game_cleanup');
 const { OBJECT_ID_PATTERN } = require('../libs/invitations');
 const { GameError, spawnCandidates } = require('../libs/bop/map');
 const { newState, findPlayer, participant, playerName, start, join } = require('../libs/bop/lifecycle');
@@ -248,12 +248,7 @@ const history = guarded(async (req, res) => {
 });
 
 async function remove(req, res) {
-    const game = await getObserved(req);
-    requireRule(req.body.confirm === true && typeof req.body.reason === 'string'
-        && req.body.reason.trim().length > 0 && req.body.reason.length <= 300, 'Confirm deletion and enter a reason.');
-    const result = await Game.deleteOne({ _id: game._id, ruleset: VERSION, 'bop.revision': game.bop.revision });
-    requireRule(result.deletedCount === 1, 'The game changed. Refresh and try again.', 409);
-    await BopPlan.deleteMany({ game: game._id });
+    await removeGame(gameId(req), String(req.user.id), req.user.admin === true, req.body);
     res.sendStatus(204);
 }
 
