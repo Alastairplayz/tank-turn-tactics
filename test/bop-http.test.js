@@ -319,3 +319,30 @@ test('Task 004 scopes lobby edits, timed advances and authoritative sandbox cont
     expect((await invited(box.base+'/plans')).json()[0]).toMatchObject({id:saved.json().id,epoch:1});
     expect((await owner(standard.base)).json().revision).toBe(advanced.revision);
 });
+
+test('the authenticated homepage escapes game data, renders administration only for admins and protects sign out', async () => {
+    const [participant, admin] = await Promise.all([
+        createUser('homepage-member@example.test', 'integration-test-password'),
+        createUser('homepage-admin@example.test', 'integration-test-password', true)
+    ]);
+    const memberPage = client();
+    const adminPage = client();
+    await Promise.all([signIn(memberPage, participant.email), signIn(adminPage, admin.email)]);
+    const name = 'Test </script><em>campaign</em>';
+    const bop = newState({ creator: participant.id, name: 'Member' });
+    const game = await Game.createWithInviteCode({
+        name, creator_id: participant.id, ruleset: VERSION, bop, size: { width: 17, height: 17 }
+    });
+
+    const memberHome = (await memberPage('/')).text;
+    const data = memberHome.match(/<script type="application\/json" id="my-games-data">([^<]*)<\/script>/);
+    expect(data).not.toBeNull();
+    expect(JSON.parse(data[1])).toEqual([expect.objectContaining({ name, inviteCode: game.inviteCode })]);
+    expect(memberHome).not.toContain('href="/admin"');
+    expect(memberHome).toMatch(/<form action="\/auth\/logout" method="post">\s*<input type="hidden" name="_csrf" value="[a-f0-9]{64}">/);
+    const adminHome = (await adminPage('/')).text;
+    expect(adminHome).toContain('href="/admin"');
+    expect(adminHome).not.toContain(game.inviteCode);
+    expect((await memberPage('/auth/logout', 'POST', {}, false)).status).toBe(403);
+    expect(await memberPage('/auth/logout', 'POST', {})).toMatchObject({ status: 302, location: '/login' });
+});

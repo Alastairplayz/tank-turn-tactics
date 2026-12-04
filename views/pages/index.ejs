@@ -1,20 +1,79 @@
 <%- include('../partials/head.html') %>
-<link rel="stylesheet" href="/css/bop.css">
-<body><main class="bop-page game-shell">
-    <%- include('../partials/game/shell-nav.ejs') %>
-    <header class="shell-heading"><h1>My games</h1>
-        <div class="mode-buttons"><a class="shell-primary" href="/create-game">Create game</a>
-            <a class="shell-button" href="/join">Join by code</a>
-            <a class="shell-button" href="/create-game?mode=sandbox">New sandbox</a></div>
-    </header>
-    <section class="bop-panel">
-        <div class="mode-buttons shell-filters"><label>Search games <input type="search" id="games-search" autocomplete="off"></label>
-            <label>Filter <select id="games-filter"><option value="">All games</option><option value="active">Active</option><option value="lobby">Lobbies</option><option value="sandbox">Sandboxes</option><option value="finished">Completed</option></select></label>
-            <button type="button" id="games-refresh">Refresh</button></div>
-        <p id="games-feedback" role="status"></p>
-        <div id="my-games"></div>
-    </section>
-</main>
-<script type="application/json" id="my-games-data"><%- JSON.stringify(games).replace(/</g,'\\u003c') %></script>
+<link rel="stylesheet" href="/css/bop-home.css">
+<body class="bop-home">
+<a class="home-skip" href="#home-main">Skip to my games</a>
+<svg class="home-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="home-icon-games" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 10h18M10 10v11"/></symbol>
+    <symbol id="home-icon-create" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7v10M7 12h10"/></symbol>
+    <symbol id="home-icon-join" viewBox="0 0 24 24"><path d="M10 6h10v12H10M3 12h12m-4-4 4 4-4 4"/></symbol>
+    <symbol id="home-icon-sandbox" viewBox="0 0 24 24"><path d="M9 3h6M10 3v7L4 20h16l-6-10V3M7 15h10"/></symbol>
+    <symbol id="home-icon-admin" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="home-icon-map" viewBox="0 0 24 24"><path d="M3 5 9 3l6 3 6-2v15l-6 2-6-3-6 2ZM9 3v15M15 6v15"/></symbol>
+    <symbol id="home-icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></symbol>
+</svg>
+<div class="home-layout">
+    <aside class="home-sidebar">
+        <a class="home-brand" href="/">
+            <img src="/assets/icon.png" width="36" height="36" alt="">
+            <span>Balance<br>of Power</span>
+        </a>
+        <nav class="home-nav" aria-label="Main menu">
+            <a href="/" aria-current="page"><svg aria-hidden="true"><use href="#home-icon-games"/></svg>My games</a>
+            <a href="/create-game"><svg aria-hidden="true"><use href="#home-icon-create"/></svg>Create game</a>
+            <a href="/join"><svg aria-hidden="true"><use href="#home-icon-join"/></svg>Join by code</a>
+            <a href="/create-game?mode=sandbox"><svg aria-hidden="true"><use href="#home-icon-sandbox"/></svg>Sandbox</a>
+            <% if (isAdmin) { %>
+                <a href="/admin"><svg aria-hidden="true"><use href="#home-icon-admin"/></svg>Administration</a>
+            <% } %>
+        </nav>
+        <nav class="home-secondary" aria-label="Help and account">
+            <a href="/how-to-play">How to play</a>
+            <a href="/credits">Credits</a>
+            <a href="/changelog">Changelog</a>
+            <form action="/auth/logout" method="post">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit">Sign out</button>
+            </form>
+        </nav>
+    </aside>
+
+    <main id="home-main" class="home-main" tabindex="-1">
+        <p class="home-kicker">Main menu</p>
+        <section id="home-feature" class="home-feature home-welcome" aria-labelledby="home-feature-title">
+            <h1 id="home-feature-title">Welcome to Balance of Power</h1>
+            <div class="home-actions">
+                <a class="home-primary" href="/create-game">Create game</a>
+                <a class="home-action" href="/join">Join by code</a>
+            </div>
+        </section>
+        <section class="home-games" aria-labelledby="home-games-title">
+            <div class="home-list-heading">
+                <h2 id="home-games-title">My games</h2>
+                <div class="home-list-tools">
+                    <button class="home-quiet" type="button" id="games-search-toggle" aria-expanded="false" aria-controls="games-search-panel">Search</button>
+                    <button class="home-quiet" type="button" id="games-refresh">Refresh</button>
+                </div>
+            </div>
+            <div class="home-search" id="games-search-panel" hidden>
+                <label class="home-visually-hidden" for="games-search">Search by game name</label>
+                <input type="search" id="games-search" autocomplete="off" placeholder="Search by game name">
+                <button type="button" class="home-quiet" id="games-search-clear">Clear</button>
+            </div>
+            <div class="home-filters" id="games-filters" role="group" aria-label="Filter games">
+                <% for (const [group, label] of [['all','All'], ['active','Active'], ['lobby','Lobbies'], ['sandbox','Sandboxes'], ['finished','Completed']]) { %>
+                    <button type="button" data-filter="<%= group %>" aria-pressed="<%= group === 'all' %>"><%= label %> <span class="home-count"></span></button>
+                <% } %>
+            </div>
+            <p id="games-feedback" class="home-feedback" role="status"></p>
+            <div id="games-copy-fallback" class="home-search" hidden>
+                <label for="games-invite-link">Copy this invitation link</label>
+                <input id="games-invite-link" type="text" readonly>
+            </div>
+            <div id="my-games"></div>
+        </section>
+    </main>
+</div>
+<script type="application/json" id="my-games-data"><%- JSON.stringify(games).replace(/</g, '\\u003c') %></script>
 <script src="/js/game/bop-home.js"></script>
-<%- include('../partials/footer.html') %></body>
+</body>
+</html>
