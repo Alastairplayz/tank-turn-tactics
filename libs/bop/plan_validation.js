@@ -1,5 +1,5 @@
 const { GameError, makeMap, position, key } = require('./map');
-const { DEFAULTS, validateSettings, BOUNDARY_KEYS } = require('./settings');
+const { DEFAULTS, validateSettings, BOUNDARY_KEYS, INDUSTRY_VERSION } = require('./settings');
 const { fields, normalize } = require('../../public/js/game-engine/bop-estimates');
 const planner = require('../../public/js/game-engine/bop-planner');
 
@@ -48,7 +48,7 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
 
 function validateBaseline(value, game, owner) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
-        'settings', 'pending', 'timingVersion', 'clockMode', 'epoch', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
+        'settings', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
     check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
         && (!value.annotations || !Object.keys(value.annotations).length)
         && ['snapshot', 'opening', 'starting'].includes(value.stage) && typeof value.finished === 'boolean'
@@ -57,13 +57,14 @@ function validateBaseline(value, game, owner) {
     check(Array.isArray(value.factories), 'Invalid factories.');
     check(!game.size || (game.size.width === value.size.width && game.size.height === value.size.height), 'Invalid baseline dimensions.');
     const map = makeMap({ ...value.size, terrainRows: value.terrainRows, resourceSites: value.factories });
-    const settings = validateSettings(value.settings, {}, false, value.timingVersion);
+    check(value.economyVersion === game.bop.economyVersion, 'Invalid baseline economy.');
+    const settings = validateSettings(value.settings, {}, false, value.timingVersion, value.economyVersion);
     check(Object.keys(DEFAULTS).every(k => Object.hasOwn(settings, k) || ['upgradeCostStep', 'factoryCollectionRange', 'startingWood', 'startingMetal'].includes(k)),
         'Incomplete public baseline settings.');
     check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed','session'].includes(value.clockMode)
         && (value.epoch === undefined || integer(value.epoch,1)), 'Invalid baseline timing or epoch.');
     object(value.pending, [...BOUNDARY_KEYS], 'pending rules');
-    validateSettings(value.pending, settings, false, value.timingVersion);
+    validateSettings(value.pending, settings, false, value.timingVersion, value.economyVersion);
     const players = new Map(game.bop.players.map(p => [p.id, p]));
     const self = players.get(value.self);
     check(self?.user === owner && Array.isArray(value.players) && value.players.length <= players.size, 'Invalid baseline members.');
@@ -90,6 +91,17 @@ function validateBaseline(value, game, owner) {
         return { _id: actor._id, name: live.name, color: live.color, position: actor.position, alive: actor.alive, stats };
     });
     check(ids.has(value.self), 'Missing owning participant.');
+    if (value.economyVersion === INDUSTRY_VERSION) {
+        object(value.industry, ['round', 'claims', 'paid'], 'factory ledger');
+        check(value.industry.round === value.round && integer(settings.neutralAllowance, 1, 10), 'Invalid neutral factory rules.');
+        object(value.industry.claims, [value.self], 'personal claims');
+        const sites = map.factories.map(key);
+        const claims = value.industry.claims[value.self] || {};
+        object(claims, sites, 'claimed sites');
+        object(value.industry.paid, sites, 'paid sites');
+        check(Object.values(claims).every(amount => integer(amount, 1, 10))
+            && Object.values(value.industry.paid).every(actor => actor === value.self), 'Invalid personal factory entitlement.');
+    } else check(value.industry === undefined, 'Legacy plans do not track factory entitlements.');
     const factories = value.factories.map(site => {
         object(site, ['x', 'y', 'resource', 'operational', 'owner', 'stock'], 'factory');
         check(typeof site.operational === 'boolean' && (site.owner === null || ids.has(site.owner)), 'Invalid factory ownership.');

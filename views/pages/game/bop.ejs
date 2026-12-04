@@ -100,9 +100,11 @@
                     </div>
                 </section>
                 <section class="bop-panel" data-live-pane="industry" hidden>
-                    <h2>Owned factory stock</h2><p>Stock accumulates at factories. It enters your reserves when you collect it.</p>
-                    <p id="industry-empty">No owned factories.</p>
-                    <ul id="industry-sites"></ul><button type="button" id="industry-all">Collect all available</button>
+                    <h2><%= game.economyVersion ? 'Factory access and income' : 'Owned factory stock' %></h2>
+                    <p><%= game.economyVersion ? 'Each eligible player can collect their own allowance from a neutral factory. Owned factories deliver directly to reserves at each round boundary.' : 'Stock accumulates at factories. It enters your reserves when you collect it.' %></p>
+                    <p id="industry-income"></p>
+                    <p id="industry-empty"><%= game.economyVersion ? 'No owned or nearby neutral factories.' : 'No owned factories.' %></p>
+                    <ul id="industry-sites"></ul><button type="button" id="industry-all"><%= game.economyVersion ? 'Collect all available neutral materials' : 'Collect all available' %></button>
                 </section>
                 <section class="bop-panel" data-live-pane="details" hidden>
                     <h2>Selected tile</h2><div id="live-inspector"></div>

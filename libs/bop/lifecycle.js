@@ -1,7 +1,8 @@
 const { randomBytes, randomInt } = require('crypto');
 const { GameError, makeMap, sampleSpawns, spawnCandidates, key } = require('./map');
-const { validateSettings, TIMED_DEFAULTS, TIMING_VERSION } = require('./settings');
+const { validateSettings, defaultsFor, TIMING_VERSION } = require('./settings');
 
+const { INDUSTRY_VERSION, factoryPayouts } = require('../../public/js/game-engine/bop-rules');
 const { deliver } = require('./notifications');
 const { startSessionClock, settleSession } = require('./session_clock');
 
@@ -19,10 +20,12 @@ function newPlayer(user, name) {
     return { id: randomBytes(12).toString('hex'), user, name, color: '#90b9ac', position: null, hp: 0, ap: 0, range: 0, wood: 0, metal: 0 };
 }
 
-function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', sessionSchedule, controllerOnly = false }) {
+function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', sessionSchedule, economyVersion, controllerOnly = false }) {
+    const timing = mode ? TIMING_VERSION : undefined;
     const state = {
+        ...(economyVersion === INDUSTRY_VERSION ? { economyVersion } : {}),
         revision: 0, captureOpening: true, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
-        roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings, mode ? TIMED_DEFAULTS : undefined, false, mode ? TIMING_VERSION : undefined),
+        roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings, defaultsFor(timing, economyVersion), false, timing, economyVersion),
         ...(mode ? { mode, timingVersion: TIMING_VERSION, clockMode, ...(sessionSchedule ? { sessionSchedule } : {}) } : {}),
         minuteMode: Boolean(minuteMode), map: makeMap(map), players: [], observers: observer ? [creator] : [],
         forts: [], loot: [], winner: null, audit: []
@@ -64,12 +67,14 @@ function start(state, now) {
             range: state.settings.baseRange, wood: state.settings.startingWood ?? 0, metal: state.settings.startingMetal ?? 0
         });
     });
+    if (state.economyVersion === INDUSTRY_VERSION) state.industry = { round: 0, claims: {}, paid: {} };
     if (state.captureOpening) {
         state.opening = {
             terrainRows: [...state.map.terrainRows],
             factories: state.map.factories.map(({ x, y, resource, operational, owner }) => ({ x, y, resource, operational, owner })),
             players: state.players.map(({ id, position }) => ({ id, position: { ...position } })),
             settings: { ...state.settings },
+            ...(state.economyVersion ? { economyVersion: state.economyVersion } : {}),
             ...(state.timingVersion ? { timingVersion: state.timingVersion, clockMode: state.clockMode } : {})
         };
         delete state.captureOpening;
@@ -81,7 +86,7 @@ function start(state, now) {
     if (state.mode === 'sandbox') {
         state.epoch = 1;
         state.sandboxOpening = JSON.parse(JSON.stringify({
-            map: state.map, players: state.players, settings: state.settings, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening
+            map: state.map, players: state.players, settings: state.settings, economyVersion: state.economyVersion, industry: state.industry, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening
         }));
     }
     return state.players.map(({ id, position }) => ({ id, position }));
@@ -131,15 +136,26 @@ function accrueRounds(state, count) {
         || state.players.some(player => player.hp > 0 && !Number.isSafeInteger(player.ap + gain))) {
         throw new GameError('Round accrual would exceed the supported integer range.');
     }
+    const living = state.players.filter(player => player.hp > 0);
+    const revised = state.economyVersion === INDUSTRY_VERSION;
+    const payouts = revised ? factoryPayouts(state.map.factories, new Set(living.map(player => player.id)), settings.production, count) : null;
+    if (payouts && living.some(player => Object.entries(payouts.income[player.id] || {}).some(([resource, amount]) =>
+        !Number.isSafeInteger(amount) || !Number.isSafeInteger(player[resource] + amount)))) {
+        throw new GameError('Factory income would exceed the supported integer range.');
+    }
     state.settings = settings;
     state.pending = {};
     const from = state.roundNumber + 1;
     state.roundNumber = round;
-    for (const player of state.players) if (player.hp > 0) player.ap += gain;
-    for (const factory of state.map.factories) if (factory.operational && factory.owner) {
+    for (const player of living) {
+        player.ap += gain;
+        for (const [resource, amount] of Object.entries(payouts?.income[player.id] ?? {})) player[resource] += amount;
+    }
+    if (payouts) state.industry = { round, claims: {}, paid: payouts.paid };
+    else for (const factory of state.map.factories) if (factory.operational && factory.owner) {
         factory.stored = Math.min(settings.storageCap, factory.stored + count * settings.production);
     }
-    return { from, to: round, apIncome: settings.apIncome, production: settings.production, storageCap: settings.storageCap, effective };
+    return { from, to: round, apIncome: settings.apIncome, production: settings.production, storageCap: settings.storageCap, effective, ...(payouts ? { industryIncome: payouts.income } : {}) };
 }
 
 function settleRounds(state, now) {

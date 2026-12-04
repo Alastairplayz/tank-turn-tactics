@@ -6,7 +6,9 @@
         upgradeCost:'First range upgrade (AP)', upgradeCostStep:'Extra AP per range tier',
         transferRange:'Transfer radius (tiles)', plainsCost:'Plains entry (AP)', forestCost:'Forest entry (AP)',
         mountainCost:'Mountain entry (AP)', riverCost:'River entry (AP)', bridgeCost:'Bridge entry (AP)',
-        production:'Factory production per round', storageCap:'Factory storage cap', factoryCollectionRange:'Collection radius (tiles)',
+        production:setupConfig.economyVersion ? 'Automatic owned income per factory per round' : 'Factory production per round',
+        storageCap:'Factory storage cap', neutralAllowance:'Personal neutral allowance per factory per round',
+        factoryCollectionRange:setupConfig.economyVersion ? 'Neutral collection radius (tiles)' : 'Collection radius (tiles)',
         demolishFactoryAp:'Demolish factory (AP)', rebuildFactoryAp:'Rebuild factory (AP)', rebuildFactoryWood:'Rebuild factory (wood)',
         rebuildFactoryMetal:'Rebuild factory (metal)', healMetal:'Heal (metal per HP)', healAp:'Heal (AP per HP)',
         fortWood:'Build fort (wood)', fortAp:'Build fort (AP)', fortDemolishAp:'Demolish fort (AP)',
@@ -16,7 +18,7 @@
         ['Round economy', ['roundInterval','startingAp','apIncome','startingWood','startingMetal']],
         ['Combat', ['startingHp','maxHp','attackCost','attackDamage','baseRange','maxRange','mountainBonus','upgradeCost','upgradeCostStep']],
         ['Logistics', ['transferRange','plainsCost','forestCost','mountainCost','riverCost','bridgeCost']],
-        ['Industry', ['production','storageCap','factoryCollectionRange','demolishFactoryAp','rebuildFactoryAp','rebuildFactoryWood','rebuildFactoryMetal']],
+        ['Industry', ['production',setupConfig.economyVersion ? 'neutralAllowance' : 'storageCap','factoryCollectionRange','demolishFactoryAp','rebuildFactoryAp','rebuildFactoryWood','rebuildFactoryMetal']],
         ['Construction and healing', ['healMetal','healAp','fortWood','fortAp','fortDemolishAp','buildBridgeWood','buildBridgeAp','demolishBridgeAp']]
     ]; %>
     <% for (const [group,keys] of groups) { %>

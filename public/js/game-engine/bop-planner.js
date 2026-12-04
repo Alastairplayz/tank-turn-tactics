@@ -26,7 +26,9 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
             settings, pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
             winner: !starting ? game.winner || null : null, events: [], annotations: {}, forts: {},
-            players: [], factories: [], loot: []
+            players: [], factories: [], loot: [],
+            ...(game.economyVersion === rules.INDUSTRY_VERSION ? { economyVersion: game.economyVersion,
+                industry: opening ? { round, claims: {}, paid: {} } : game.industry || { round, claims: {}, paid: {} } } : {})
         };
         state.players = game.players.map(player => {
             const spawn = opening?.players.find(p => p.id === player._id);
@@ -134,7 +136,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             case 'stock': {
                 const factory = point && tileAt(state.factories, point);
                 require(factory && (command.value === null || Number.isSafeInteger(command.value)
-                    && command.value >= 0 && command.value <= state.settings.storageCap), 'Choose a factory and valid stock.');
+                    && command.value >= 0 && command.value <= state.settings.storageCap) && state.economyVersion !== rules.INDUSTRY_VERSION, 'Choose a factory and valid stock.');
                 factory.stock = { ...(command.value === null ? unknown() : exact(command.value)), ...now };
                 return { type: 'stock', tile: point };
             }
@@ -157,7 +159,14 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 state.round++;
                 const boundary = mark(state);
                 for (const player of state.players) if (player.alive) player.stats.ap = shift(player.stats.ap, state.settings.apIncome, boundary);
-                for (const factory of state.factories) if (factory.operational && factory.owner) {
+                if (state.economyVersion === rules.INDUSTRY_VERSION) {
+                    const living = state.players.filter(player => player.alive);
+                    const { paid, income } = rules.factoryPayouts(state.factories, new Set(living.map(player => player._id)), state.settings.production, 1);
+                    for (const player of living) for (const [field, amount] of Object.entries(income[player._id] || {})) {
+                        player.stats[field] = shift(player.stats[field], amount, boundary);
+                    }
+                    state.industry = { round: state.round, claims: {}, paid, projected: true };
+                } else for (const factory of state.factories) if (factory.operational && factory.owner) {
                     const range = bounds(factory.stock);
                     if (range) factory.stock = fromBounds(...range.map(value => Math.min(state.settings.storageCap,
                         value + state.settings.production)), { source: factory.stock.source, projected: true, ...boundary });
@@ -189,6 +198,23 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             state.finished = true;
             state.winner = survivors[0]?._id || null;
         }
+    }
+
+    function neutralCollection(state, actor, candidates, now, event, bulk) {
+        require(actor._id === state.self || state.stage === 'opening' || state.industry.projected === true,
+            'This actor’s current-round entitlement is unknown. Advance the scenario to reset it.');
+        const sites = candidates.filter(site => site?.operational && site.owner === null
+            && inRange(actor.position, site, rules.collectionRange(state.settings))
+            && rules.allowance(state.industry, state.round, state.settings, site, actor._id) > 0);
+        require(sites.length, bulk ? 'No neutral factories in range have personal allowance left.'
+            : 'Choose a neutral factory in range with personal allowance left.');
+        event.collected = sites.map(site => ({ x: site.x, y: site.y, resource: site.resource, amount: 1 }));
+        return () => {
+            for (const site of sites) {
+                actor.stats[site.resource] = shift(actor.stats[site.resource], 1, now);
+                rules.claim(state.industry, actor._id, site);
+            }
+        };
     }
 
     function action(state, command, info) {
@@ -330,6 +356,10 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 effect = () => changeTerrain(state, tile, 'R');
                 break;
             case 'collectFactory': {
+                if (state.economyVersion === rules.INDUSTRY_VERSION) {
+                    effect = neutralCollection(state, actor, [factory], now, event, false);
+                    break;
+                }
                 require(factory?.operational && factory.owner === actor._id && inRange(from, tile, rules.collectionRange(settings)), 'Choose an owned operational factory in collection range.');
                 const stock = bounds(factory.stock);
                 require(stock && stock[0] === stock[1] && stock[0] > 0, 'Set the selected factory’s stock to a known positive amount.');
@@ -340,6 +370,10 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 break;
             }
             case 'collectAllFactories': {
+                if (state.economyVersion === rules.INDUSTRY_VERSION) {
+                    effect = neutralCollection(state, actor, state.factories, now, event, true);
+                    break;
+                }
                 const inReach = state.factories.filter(site => site.operational && site.owner === actor._id
                     && inRange(from, site, rules.collectionRange(settings)));
                 const stocks = inReach.map(site => [site, bounds(site.stock)]);

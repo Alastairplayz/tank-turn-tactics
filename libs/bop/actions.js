@@ -1,5 +1,5 @@
 const { inRange } = require('../../public/js/game-engine/range-rules');
-const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts } = require('../../public/js/game-engine/bop-rules');
+const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts, INDUSTRY_VERSION, allowance, claim } = require('../../public/js/game-engine/bop-rules');
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
 const sessionClock = require('./session_clock');
@@ -142,6 +142,13 @@ function transferBundle(state, actor, input) {
 }
 
 function collectionIssue(state, actor, site) {
+    if (state.economyVersion === INDUSTRY_VERSION) {
+        if (!site?.operational || site.owner !== null) return 'Choose an operational neutral factory. Owned factories deliver automatically.';
+        const range = collectionRange(state.settings);
+        if (!inRange(actor.position, site, range)) return 'Factory is outside your collection radius of ' + range + ' tiles.';
+        if (!allowance(state.industry, state.roundNumber, state.settings, site, actor.id)) return 'This round’s personal allowance has already been used.';
+        return '';
+    }
     if (!site?.operational || site.owner !== actor.id) return 'Choose an owned operational factory.';
     const range = collectionRange(state.settings);
     if (!inRange(actor.position, site, range)) return 'Factory is outside your collection radius of ' + range + ' tiles.';
@@ -149,16 +156,21 @@ function collectionIssue(state, actor, site) {
     return '';
 }
 
-function collectSites(actor, sites) {
+function collectSites(state, actor, sites) {
+    const revised = state.economyVersion === INDUSTRY_VERSION;
     const totals = { wood: 0, metal: 0 };
     const collected = sites.map(site => {
-        totals[site.resource] += site.stored;
-        return { tile: { x: site.x, y: site.y }, resource: site.resource, amount: site.stored, owner: actor.id };
+        const amount = revised ? 1 : site.stored;
+        totals[site.resource] += amount;
+        return { tile: { x: site.x, y: site.y }, resource: site.resource, amount, ...(revised ? {} : { owner: actor.id }) };
     });
     requireRule(Object.entries(totals).every(([resource, amount]) => Number.isSafeInteger(actor[resource] + amount)),
         'The resulting reserves would exceed the supported integer range.');
     for (const [resource, amount] of Object.entries(totals)) actor[resource] += amount;
-    for (const site of sites) site.stored = 0;
+    if (revised) {
+        if (state.industry?.round !== state.roundNumber) state.industry = { round: state.roundNumber, claims: {}, paid: {} };
+        for (const site of sites) claim(state.industry, actor.id, site);
+    } else for (const site of sites) site.stored = 0;
     return collected;
 }
 
@@ -203,12 +215,13 @@ function terrainAction(state, actor, input) {
         case 'collectFactory': {
             const issue = collectionIssue(state, actor, factory);
             requireRule(!issue, issue);
-            return { details: collectSites(actor, [factory])[0] };
+            return { details: collectSites(state, actor, [factory])[0] };
         }
         case 'collectAllFactories': {
             const sites = state.map.factories.filter(site => !collectionIssue(state, actor, site));
-            requireRule(sites.length, 'No owned factories in collection range have stock ready.');
-            return { details: { collected: collectSites(actor, sites) } };
+            requireRule(sites.length, state.economyVersion === INDUSTRY_VERSION
+                ? 'No neutral factories in range have personal allowance left this round.' : 'No owned factories in collection range have stock ready.');
+            return { details: { collected: collectSites(state, actor, sites) } };
         }
         case 'demolishFactory':
             requireRule(onTile && factory?.operational, 'Stand on an operational factory to demolish it.');

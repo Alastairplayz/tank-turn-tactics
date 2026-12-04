@@ -1,5 +1,6 @@
 const { inRange } = require('../public/js/game-engine/range-rules');
 const { sameTile, terrainAt } = require('./bop/map');
+const { INDUSTRY_VERSION, shieldAt } = require('../public/js/game-engine/bop-rules');
 const { effectiveRange } = require('./bop/actions');
 const { view: sessionView } = require('./bop/session_clock');
 const { privateActions, notificationView, otherActor, transferAmounts } = require('./bop/notifications');
@@ -49,14 +50,15 @@ function bopGame(game, viewer, portraits = new Set()) {
         if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id;
         if (player === self) Object.assign(data, {
             user_id: viewer, hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
-            range: player.range, effectiveRange: effectiveRange(state, player)
+            range: player.range, effectiveRange: effectiveRange(state, player),
+            shield: player.hp > 0 ? shieldAt(state.forts, player.position) : 0
         });
         return data;
     });
 
     const factories = state.map.factories.map(factory => {
         const { x, y, resource, operational, owner, stored } = factory;
-        return { x, y, resource, operational, owner, ...(self && owner === self.id ? { stored } : {}) };
+        return { x, y, resource, operational, owner, ...(state.economyVersion !== INDUSTRY_VERSION && self && owner === self.id ? { stored } : {}) };
     });
     const forts = state.forts.filter(fort => {
         if (!see) return false;
@@ -96,6 +98,9 @@ function bopGame(game, viewer, portraits = new Set()) {
         if (event.action === 'upgrade' && ownAction && details.cost !== undefined) {
             return [{ ...entry, cost: details.cost, range: details.range }];
         }
+        if (['rounds', 'forceRound', 'sandbox:advance'].includes(event.action) && details.industryIncome?.[self.id]) {
+            return [{ ...entry, action: 'factoryIncome', amounts: details.industryIncome[self.id] }];
+        }
         if (ownAction && ['collectFactory', 'collectAllFactories'].includes(event.action)) {
             return (details.collected || [details]).map(site => ({ ...entry, action: 'collectFactory',
                 tile: site.tile, amounts: { [site.resource]: site.amount } }));
@@ -104,6 +109,11 @@ function bopGame(game, viewer, portraits = new Set()) {
     }) : [];
 
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
+        economyVersion: state.economyVersion,
+        industry: state.economyVersion === INDUSTRY_VERSION && self ? {
+            round: state.roundNumber, claims: { [self.id]: state.industry?.claims?.[self.id] || {} },
+            paid: Object.fromEntries(Object.entries(state.industry?.paid || {}).filter(([, actor]) => actor === self.id))
+        } : undefined,
         activity, notifications: self ? notificationView(state, game.bopReads, self.id) : undefined, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
@@ -123,11 +133,11 @@ function sandboxGame(game, viewer, portraits) {
     const players = state.players.map((actor,index) => ({
         ...view.players[index], fictional: Boolean(actor.fictional),
         hp: actor.hp, ap: actor.ap, wood: actor.wood, metal: actor.metal, range: actor.range,
-        effectiveRange: effectiveRange(state,actor)
+        effectiveRange: effectiveRange(state,actor), shield: actor.hp > 0 ? shieldAt(state.forts, actor.position) : 0
     }));
-    return { ...view, controller: true, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
+    return { ...view, controller: true, industry: state.industry, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
         actorNotifications: Object.fromEntries(players.map(player => [player._id, notificationView(state, game.bopReads, player._id)])),
-        interventions: state.audit.filter(event => event.details?.test || event.details?.actingId || privateActions.has(event.action)).map(event =>
+        interventions: state.audit.filter(event => event.details?.industryIncome || event.details?.test || event.details?.actingId || privateActions.has(event.action)).map(event =>
             ({ actor: event.actor === viewer ? 'You' : 'Another authorized controller', round: event.round, timestamp: event.timestamp, action: event.action, actingId: otherActor(state, event), details: event.details })) };
 }
 

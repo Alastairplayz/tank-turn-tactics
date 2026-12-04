@@ -1,4 +1,5 @@
 const { GameError } = require('./map');
+const { INDUSTRY_VERSION } = require('../../public/js/game-engine/bop-rules');
 
 const DEFAULTS = Object.freeze({
     startingHp: 3, maxHp: 3, startingAp: 1, startingWood: 0, startingMetal: 0, apIncome: 1, roundInterval: 24,
@@ -22,6 +23,10 @@ const ZERO_ALLOWED = new Set(['startingAp', 'startingWood', 'startingMetal', 'mo
 const TIMING_VERSION = 2;
 const MAX_MINUTES = 43200;
 const TIMED_DEFAULTS = Object.freeze({ ...DEFAULTS, roundInterval: 1440, baseRange: 3, upgradeCost: 4 });
+const INDUSTRY_DEFAULTS = Object.freeze({ ...TIMED_DEFAULTS, production: 2, factoryCollectionRange: 3, neutralAllowance: 1 });
+function defaultsFor(timing, economyVersion) {
+    return economyVersion === INDUSTRY_VERSION ? INDUSTRY_DEFAULTS : timing === TIMING_VERSION ? TIMED_DEFAULTS : DEFAULTS;
+}
 const MODES = ['standard', 'custom', 'sandbox'];
 
 function durationMinutes(duration) {
@@ -45,18 +50,21 @@ function unitsToSettings(state, input = {}, duration) {
     return { ...input, roundInterval: durationMinutes(duration) };
 }
 
-function boundsFor(key, timingVersion) {
+function boundsFor(key, timingVersion, economyVersion) {
+    if (key === 'neutralAllowance') return { min: 1, max: 10 };
+    if (economyVersion === INDUSTRY_VERSION && key === 'factoryCollectionRange') return { min: 1, max: 10 };
     return { min: ZERO_ALLOWED.has(key) ? 0 : 1, max: key === 'roundInterval' ? (timingVersion === TIMING_VERSION ? MAX_MINUTES : 720) : 100 };
 }
 
-function validateSettings(patch, current = DEFAULTS, active = false, timingVersion) {
+function validateSettings(patch, current = DEFAULTS, active = false, timingVersion, economyVersion) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new GameError('Settings must be an object.');
     const result = { ...current };
     for (const [key, value] of Object.entries(patch)) {
-        if (!Object.prototype.hasOwnProperty.call(DEFAULTS, key) || (active && LOCKED_ACTIVE.has(key))) {
+        const supported = key === 'neutralAllowance' ? economyVersion === INDUSTRY_VERSION : Object.hasOwn(DEFAULTS, key);
+        if (!supported || (active && (LOCKED_ACTIVE.has(key) || key === 'neutralAllowance'))) {
             throw new GameError('This setting cannot be edited: ' + key);
         }
-        const { min, max } = boundsFor(key, timingVersion);
+        const { min, max } = boundsFor(key, timingVersion, economyVersion);
         if (!Number.isSafeInteger(value) || value < min || value > max) {
             throw new GameError('Invalid integer for ' + key + '.');
         }
@@ -68,4 +76,4 @@ function validateSettings(patch, current = DEFAULTS, active = false, timingVersi
     return result;
 }
 
-module.exports = { DEFAULTS, TIMED_DEFAULTS, TIMING_VERSION, MODES, durationMinutes, unitsToSettings, boundsFor, BOUNDARY_KEYS, LOCKED_ACTIVE, validateSettings };
+module.exports = { DEFAULTS, TIMED_DEFAULTS, INDUSTRY_VERSION, defaultsFor, TIMING_VERSION, MODES, durationMinutes, unitsToSettings, boundsFor, BOUNDARY_KEYS, LOCKED_ACTIVE, validateSettings };

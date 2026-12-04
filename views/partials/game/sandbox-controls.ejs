@@ -38,7 +38,7 @@
         <p id="sandbox-tile"></p>
         <label><input type="checkbox" id="sandbox-present" checked> Present or operational</label>
         <label>Factory owner <select id="sandbox-factory-owner"></select></label>
-        <label>Factory stock <input type="number" min="0" id="sandbox-factory-stock" value="0"></label>
+        <label <%= game.economyVersion ? 'hidden' : '' %>>Factory stock <input type="number" min="0" id="sandbox-factory-stock" value="0"></label>
         <div class="mode-buttons">
             <button type="button" data-sandbox-action="fort">Apply fortification</button>
             <button type="button" data-sandbox-action="bridge">Apply bridge state</button>

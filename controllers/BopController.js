@@ -10,7 +10,7 @@ const { newState, findPlayer, participant, playerName, start, join } = require('
 const { perform, performAs, requireRule } = require('../libs/bop/actions');
 const { adminCommand } = require('../libs/bop/admin');
 const { VERSION, transition } = require('../libs/bop/store');
-const { LOCKED_ACTIVE, TIMED_DEFAULTS, DEFAULTS, MODES, boundsFor, unitsToSettings } = require('../libs/bop/settings');
+const { LOCKED_ACTIVE, INDUSTRY_VERSION, defaultsFor, MODES, boundsFor, unitsToSettings } = require('../libs/bop/settings');
 const { lobbySettings, addFictional, sandboxControl } = require('../libs/bop/setup');
 const { bopGame, sandboxGame } = require('../libs/game_dto');
 
@@ -74,7 +74,7 @@ async function create(req, res) {
     const map = parseMap(req.body.map);
     requireRule(mode !== 'standard' || (!Object.keys(settings).length && !map), 'Choose Custom to change the standard rules or map.');
     const state = newState({ creator: user, name: controllerOnly || observer ? 'Controller' : playerName(req.body.displayName, 'Participant'),
-        mode, map, settings, observer, clockMode, sessionSchedule, controllerOnly });
+        mode, map, settings, observer, clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
     if (sandbox) {
         const names = req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
         requireRule(Array.isArray(names) && names.length <= spawnCandidates(state.map).length, 'Enter a valid fictional roster for this map.');
@@ -154,8 +154,10 @@ async function playPage(req,id) {
 
 function formConfig(game = {}) {
     const timing = game.timingVersion ?? (game.ruleset ? undefined : 2);
-    return { defaults: timing === 2 ? TIMED_DEFAULTS : DEFAULTS, limits: Object.fromEntries(Object.keys(DEFAULTS).map(key =>
-        [key,boundsFor(key,timing)])), timing, minuteMode: game.minuteMode === true };
+    const economyVersion = game.ruleset ? game.economyVersion : INDUSTRY_VERSION;
+    const defaults = defaultsFor(timing, economyVersion);
+    return { defaults, economyVersion, limits: Object.fromEntries(Object.keys(defaults).map(key =>
+        [key, boundsFor(key, timing, economyVersion)])), timing, minuteMode: game.minuteMode === true };
 }
 
 async function read(game, user) {
@@ -196,7 +198,10 @@ const action = guarded(async (req, res) => {
         'A current revision is required.', 409);
     requireRule(!Object.hasOwn(req.body,'actor'), 'Participant orders cannot specify an acting player.');
     const game = await transition(gameId(req), { authorize: playerOnly(user), actor: user, action: name,
-        revision: req.body.revision, apply: (state, now) => perform(state, user, req.body, now) });
+        revision: req.body.revision, apply: (state, now) => {
+            if (name === 'collectFactory' && state.economyVersion === INDUSTRY_VERSION) revisionRequired(state, req.body);
+            return perform(state, user, req.body, now);
+        } });
     res.json(bopGame(game, user, await portraitOwners(game)));
 });
 

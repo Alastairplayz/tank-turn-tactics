@@ -1,6 +1,6 @@
 const { GameError, makeMap, spawnCandidates, position, terrainAt, isLand, setTerrain } = require('./map');
 const { findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
-const { validateSettings, BOUNDARY_KEYS, unitsToSettings } = require('./settings');
+const { validateSettings, BOUNDARY_KEYS, unitsToSettings, INDUSTRY_VERSION } = require('./settings');
 const { measure, startSessionClock } = require('./session_clock');
 const { requireRule, eliminate, occupiedByOther, factoryAt, fortAt } = require('./actions');
 
@@ -68,7 +68,7 @@ function changeSettings(state, patch, sandbox = false) {
     requireRule(!active || state.clockMode !== 'session' || !Object.hasOwn(patch, 'roundInterval'),
         'The session round interval is locked after start.', 409);
     const current = { ...state.settings, ...state.pending };
-    const validated = validateSettings(patch, current, active && !sandbox, state.timingVersion);
+    const validated = validateSettings(patch, current, active && !sandbox, state.timingVersion, state.economyVersion);
     requireRule(state.players.every(player => player.hp <= validated.maxHp && player.range <= validated.maxRange),
         'Existing actors exceed the proposed cap. Correct reserves before reducing it.');
     requireRule(state.map.factories.every(factory => factory.stored <= validated.storageCap),
@@ -145,7 +145,8 @@ function correct(state, input) {
             break;
         case 'factory': {
             const factory = factoryAt(state, tile);
-            const { operational, owner, stored } = input;
+            const { operational, owner, stored = 0 } = input;
+            requireRule(state.economyVersion !== INDUSTRY_VERSION || stored === 0, 'This economy does not use factory stock.');
             requireRule(factory && typeof operational === 'boolean' && (owner === null || findPlayer(state, owner)?.hp > 0)
                 && Number.isInteger(stored) && stored >= 0 && stored <= state.settings.storageCap
                 && (operational || (owner === null && stored === 0)), 'Enter a valid factory status, living owner and stock.');

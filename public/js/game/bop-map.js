@@ -13,7 +13,7 @@ function confirmActorSwitch(hasDraft) {
     return !hasDraft || window.confirm('Discard the pending order and change acting unit?');
 }
 
-function drawActingCard(container, player, stats) {
+function drawActingCard(container, player, stats, protection = '') {
     const name = player?.name || 'No acting unit';
     let portrait = container.querySelector('.acting-portrait');
     if (!portrait) {
@@ -25,7 +25,9 @@ function drawActingCard(container, player, stats) {
         title.className = 'acting-name';
         const reserves = document.createElement('span');
         reserves.className = 'acting-reserves';
-        info.append(title, reserves);
+        const shield = document.createElement('span');
+        shield.className = 'acting-shield';
+        info.append(title, shield, reserves);
         container.append(portrait, info);
     }
     if (portrait.dataset.source !== (player?.portrait || '') || portrait.dataset.name !== name) {
@@ -42,6 +44,7 @@ function drawActingCard(container, player, stats) {
     }
     container.querySelector('.acting-name').textContent = 'Acting unit · ' + name;
     container.querySelector('.acting-reserves').textContent = stats;
+    container.querySelector('.acting-shield').textContent = protection;
 }
 
 function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, overlay } = {}) {

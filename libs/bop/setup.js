@@ -1,6 +1,6 @@
 const { GameError, makeMap, spawnCandidates, key, position } = require('./map');
 const { newPlayer, playerName, findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
-const { validateSettings, unitsToSettings, TIMED_DEFAULTS, DEFAULTS, TIMING_VERSION } = require('./settings');
+const { validateSettings, unitsToSettings, defaultsFor } = require('./settings');
 const { requireRule, eliminate } = require('./actions');
 const { adminCommand, changeSettings } = require('./admin');
 const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
@@ -33,8 +33,8 @@ function lobbySettings(state, input) {
     checkMap(state, newMap);
     requireRule(mode !== 'standard' || (!Object.keys(patch).length && map === undefined),
         'Switch this lobby to Custom before changing rules or map.');
-    const defaults = state.timingVersion === TIMING_VERSION ? TIMED_DEFAULTS : DEFAULTS;
-    const next = validateSettings(patch, reset === true ? defaults : state.settings, false, state.timingVersion);
+    const defaults = defaultsFor(state.timingVersion, state.economyVersion);
+    const next = validateSettings(patch, reset === true ? defaults : state.settings, false, state.timingVersion, state.economyVersion);
     const changes = Object.fromEntries(Object.entries(next).filter(([name,value]) => state.settings[name] !== value));
     const old = Object.fromEntries(Object.keys(changes).map(name => [name,state.settings[name]]));
     if (!Object.keys(changes).length && newMap === state.map && mode === oldMode && nextClock === (state.clockMode || 'timed')
@@ -97,6 +97,7 @@ function reset(state, now) {
         state.players.some(player => player.id === actor.id && player.user === actor.user));
     requireRule(matches, 'The opening roster no longer matches this sandbox.', 409);
     const snapshot = JSON.parse(JSON.stringify(state.sandboxOpening));
+    requireRule(snapshot.economyVersion === state.economyVersion, 'The opening economy does not match.', 409);
     const verifiedMap = makeMap({ ...snapshot.map, resourceSites: snapshot.map.factories });
     checkMap({ players: snapshot.players }, verifiedMap);
     const available = new Set(spawnCandidates(verifiedMap).map(key));
@@ -106,7 +107,7 @@ function reset(state, now) {
         && actor.ap === snapshot.settings.startingAp && actor.wood === (snapshot.settings.startingWood ?? 0)
         && actor.metal === (snapshot.settings.startingMetal ?? 0)),
         'The opening snapshot has invalid deployment or reserves.',409);
-    validateSettings(snapshot.settings, {}, false, state.timingVersion);
+    validateSettings(snapshot.settings, {}, false, state.timingVersion, state.economyVersion);
     const old = { epoch: state.epoch, round: state.roundNumber, status: state.status };
     const names = new Map(state.players.map(actor => [actor.id,actor.name]));
     state.players = snapshot.players.map(actor => ({...actor,name:names.get(actor.id)}));
@@ -114,6 +115,8 @@ function reset(state, now) {
         opening: snapshot.opening, sessionSchedule: snapshot.sessionSchedule, pending: {}, forts: [], loot: [], status: 'active', winner: null,
         roundNumber: 0, startedAt: now, remainingMs: null, epoch: state.epoch + 1,
         settingsVersion: state.settingsVersion + 1 });
+    if (snapshot.industry) state.industry = snapshot.industry;
+    else delete state.industry;
     delete state.termination;
     delete state.finishedAt;
     delete state.manualSession;
@@ -179,7 +182,7 @@ function sandboxControl(state,input,now) {
                 ? (state.status === 'paused' ? state.sessionRemainingMs : measure(state, now).remaining)
                 : state.clockMode === 'timed' ? (state.remainingMs ?? state.nextRoundAt - now) : state.sessionRemainingMs;
             if (input.duration !== undefined) {
-                state.settings = validateSettings(unitsToSettings(state,{},input.duration),state.settings,false,state.timingVersion);
+                state.settings = validateSettings(unitsToSettings(state,{},input.duration),state.settings,false,state.timingVersion,state.economyVersion);
                 delete state.pending.roundInterval;
             }
             const elapsed = Number.isSafeInteger(remaining) ? Math.max(0, oldInterval - remaining) : 0;

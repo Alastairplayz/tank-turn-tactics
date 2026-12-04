@@ -78,7 +78,7 @@
                             <option value="<%= player.id %>"><%= player.name %></option>
                         <% } %>
                     </select></label>
-                    <label>Factory stock <input id="factory-stock" type="number" min="0" value="0"></label>
+                    <label <%= game.bop.economyVersion ? 'hidden' : '' %>>Factory stock <input id="factory-stock" type="number" min="0" value="0"></label>
                     <p><label><input id="correction-publish" type="checkbox"> Publish a general correction notice</label></p>
                     <button type="button" data-admin="correction">Confirm correction</button>
                 </fieldset>
@@ -121,6 +121,7 @@
 </main>
 <script type="application/json" id="admin-data"><%- JSON.stringify({ id: game._id, state: game.bop, publicView: playerView }).replace(/</g, '\\u003c') %></script>
 <script src="/js/games_table.js"></script>
+<script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
 <script src="/js/game/bop-admin.js"></script>
 <%- include('../../partials/footer.html') %>

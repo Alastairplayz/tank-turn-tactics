@@ -16,6 +16,38 @@ const bopRules = (() => {
         return settings.factoryCollectionRange ?? 1;
     }
 
+    const INDUSTRY_VERSION = 2;
+    const factoryKey = site => site.x + ',' + site.y;
+
+    function allowance(ledger, round, settings, site, actor) {
+        if (ledger?.round !== round) return settings.neutralAllowance;
+        const key = factoryKey(site);
+        if (ledger.paid?.[key] === actor) return 0;
+        return Math.max(0, settings.neutralAllowance - (ledger.claims?.[actor]?.[key] ?? 0));
+    }
+
+    function claim(ledger, actor, site) {
+        const claims = (ledger.claims[actor] ||= {});
+        const key = factoryKey(site);
+        claims[key] = (claims[key] ?? 0) + 1;
+    }
+
+    function factoryPayouts(sites, living, production, count) {
+        const paid = {};
+        const income = {};
+        for (const site of sites) {
+            if (!site.operational || !living.has(site.owner)) continue;
+            paid[factoryKey(site)] = site.owner;
+            const reserves = (income[site.owner] ||= { wood: 0, metal: 0 });
+            reserves[site.resource] += production * count;
+        }
+        return { paid, income };
+    }
+
+    function shieldAt(forts, position) {
+        return position ? (forts.find(fort => fort.x === position.x && fort.y === position.y)?.durability ?? 0) : 0;
+    }
+
     // Intersect the segment with the open interior of a tile. A point-only
     // contact, including travelling exactly along an edge, has no interior.
     function crossesTile(start, end, tile) {
@@ -53,7 +85,8 @@ const bopRules = (() => {
         return Object.fromEntries(entries.filter(([, amount]) => amount > 0));
     }
 
-    return { stepCost, upgradePrice, collectionRange, crossesTile, shotBlocker, bundleAmounts };
+    return { stepCost, upgradePrice, collectionRange, crossesTile, shotBlocker, bundleAmounts,
+        INDUSTRY_VERSION, factoryKey, allowance, claim, factoryPayouts, shieldAt };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = bopRules;
