@@ -12,7 +12,7 @@ const map = {
 const location = (x, y, buildBridge) => buildBridge === undefined ? { x, y } : { x, y, buildBridge };
 
 function fixture(actorLocation = location(0, 0), targetLocation = location(5, 4), third = false) {
-    const state = newState({ map, creator: 'a', name: 'A', minuteMode: true });
+    const state = newState({ map, creator: 'a', name: 'A', minuteMode: true, settings: { maxRange: 3, upgradeCostStep: 0, factoryCollectionRange: 1 } });
     join(state, 'b', 'B');
     if (third) join(state, 'c', 'C');
     start(state, 0);

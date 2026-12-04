@@ -162,3 +162,60 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     expect(legacyView.text).not.toContain('private-legacy-password');
     expect((await outsider('/game/' + legacy.id + '/players')).status).toBe(404);
 });
+
+test('saved plans are isolated, revision checked, and available only to owner and enrolled observer', async () => {
+    const planner = require('../public/js/game-engine/bop-planner');
+    const BopPlan = require('../models/BopPlan');
+    const [alice, bob, admin, outsider] = await Promise.all([
+        createUser('planner@example.test','integration-test-password'),
+        createUser('target@example.test','integration-test-password'),
+        createUser('reader@example.test','integration-test-password',true),
+        createUser('unenrolled@example.test','integration-test-password',true)
+    ]);
+    const a = client(), b = client(), observer = client(), other = client();
+    await Promise.all([signIn(a,alice.email),signIn(b,bob.email),signIn(observer,admin.email),signIn(other,outsider.email)]);
+    const state = newState({ creator: alice.id, name:'Alice' });
+    join(state,bob.id,'Bob');
+    start(state,Date.now());
+    state.observers.push(admin.id);
+    const game = await Game.createWithInviteCode({ ruleset:VERSION, name:'Planning', creator_id:alice.id, hasStarted:true,
+        size: { width:17, height:17 }, bop:state });
+    const uri = '/game/' + game.id;
+    const archive = '/admin/games/' + game.id + '/plans';
+    const initial = (await a(uri)).json();
+    const baseline = planner.baseline(initial);
+    const target = baseline.players.find(player => player._id !== baseline.self);
+    const commands = [{type:'estimate',actor:target._id,field:'ap',value:{kind:'interval',min:6,max:10}}, {type:'advance'}];
+    const data = { schemaVersion:2, name:'Parent', notes:'<span>Private notes</span>', baseline, commands, parent:null };
+    expect((await a(uri+'/plans','POST',data,false)).status).toBe(403);
+    expect((await a(uri+'/plans','POST',{...data, commands:[{...commands[0],value:{kind:'interval',min:9,max:2}}]})).status).toBe(400);
+    const saved = await a(uri+'/plans','POST',data);
+    expect(saved.status).toBe(201);
+    const parent = saved.json();
+    const url = uri+'/plans/'+parent.id;
+    const observerUrl = archive+'/'+parent.id;
+    expect((await b(url)).status).toBe(404);
+    expect((await other(archive)).status).toBe(403);
+    expect((await observer(uri+'/plans')).status).toBe(404);
+    expect((await observer(observerUrl+'?format=json')).json().commands).toEqual(commands);
+    expect((await observer(observerUrl)).text).toContain('Saved participant estimates');
+    expect((await observer(observerUrl,'PUT',{})).status).toBe(404);
+    const changed = await a(url,'PUT',{...data,name:'Renamed',revision:1});
+    expect(changed.status).toBe(200);
+    expect((await a(url,'PUT',{...data,name:'Stale',revision:1})).status).toBe(409);
+
+    const branchData = { ...data, name:'Fork', commands:commands.slice(0,1), parent:{
+        id:parent.id, name:parent.name, checkpoint:1, round:baseline.round
+    } };
+    const fork = (await a(uri+'/plans','POST',branchData)).json();
+    expect(fork.parent.id).toBe(parent.id);
+    expect(fork.round).toBe(baseline.round);
+    expect((await a(url)).json().round).toBe(baseline.round + 1);
+    await Game.updateOne({_id:game.id},{$set:{'bop.status':'finished','bop.nextRoundAt':null}});
+    expect((await a(url)).json().commands).toEqual(commands);
+    expect((await a(url,'DELETE',{revision:2})).status).toBe(204);
+    expect((await a(uri+'/plans/'+fork.id)).json().parent.name).toBe('Parent');
+    expect((await observer(archive)).json()).toHaveLength(1);
+    expect((await Game.findById(game.id).lean()).bop.players).toEqual(state.players);
+    await BopPlan.deleteMany({ game:game.id });
+});

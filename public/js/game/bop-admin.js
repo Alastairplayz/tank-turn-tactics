@@ -5,10 +5,16 @@
     const endpoint = '/admin/games/' + id;
     let selected = { x: 0, y: 0 };
     let busy = false;
+    let focusPlayer = null;
     const reasonInput = element('admin-reason');
 
     function draw() {
-        drawBopMap(element('admin-map'), map, { selected, onSelect: tile => { selected = tile; draw(); } });
+        drawBopMap(element('admin-map'), map, { selected, actor: focusPlayer, onSelect: tile => {
+            selected = tile;
+            const player = state.players.find(item => item.hp > 0 && sameBopTile(item.position, tile));
+            if (player) choose(player);
+            else draw();
+        } });
         const factory = state.map.factories.find(item => sameBopTile(item, selected));
         const fort = state.forts.find(item => sameBopTile(item, selected));
         const loot = state.loot.find(item => sameBopTile(item, selected));
@@ -19,14 +25,76 @@
         ].filter(Boolean).join(' · ');
     }
 
-    const rows = state.players.map(player => [
-        player.name, player.hp > 0 ? 'Alive' : player.position ? 'Defeated' : 'Lobby',
-        player.position ? coordinateLabel(player.position) : '—', player.hp, player.ap, player.wood, player.metal,
-        player.range + (player.position && state.map.terrainRows[player.position.y][player.position.x] === 'M'
-            ? state.settings.mountainBonus : 0)
-    ]);
-    createTable(element('admin-players'), ['Name', 'State', 'Tile', 'HP', 'AP', 'Wood', 'Metal', 'Range'], rows);
+    function reflect() {
+        const player = state.players.find(item => item.id === element('admin-target')?.value);
+        if (!player) return;
+        const resource = element('admin-resource').value;
+        const amount = element('admin-amount').valueAsNumber || 0;
+        element('admin-before-after').textContent = player.name + ' · ' + resource.toUpperCase() + ' ' + player[resource]
+            + ' → ' + (player[resource] + amount);
+    }
+
+    function choose(player) {
+        focusPlayer = player.id;
+        if (player.position) selected = player.position;
+        if (player.hp > 0 && element('admin-target')) element('admin-target').value = player.id;
+        draw();
+        reflect();
+    }
+
+    function roster() {
+        const filter = element('admin-filter').value.trim().toLocaleLowerCase();
+        const sort = element('admin-sort').value;
+        const people = state.players.filter(player => player.name.toLocaleLowerCase().includes(filter))
+            .sort((a,b) => sort === 'name' ? a.name.localeCompare(b.name) : b[sort] - a[sort]);
+        const rows = people.map(player => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = player.name;
+            button.onclick = () => choose(player);
+            const range = player.range + (player.position && state.map.terrainRows[player.position.y][player.position.x] === 'M'
+                ? state.settings.mountainBonus : 0);
+            return [button, player.hp > 0 ? 'Alive' : player.position ? 'Eliminated' : 'Lobby',
+                player.position ? coordinateLabel(player.position) : '—', player.hp, player.ap, player.wood, player.metal,
+                player.range + ' / ' + range];
+        });
+        const target = element('admin-players');
+        target.replaceChildren();
+        createTable(target, ['Name', 'State', 'Tile', 'HP', 'AP', 'Wood', 'Metal', 'Base/effective'], rows);
+    }
+    element('admin-filter').oninput = element('admin-sort').onchange = roster;
+    for (const id of ['admin-target', 'admin-resource', 'admin-amount']) if (element(id)) element(id).oninput = reflect;
+    boardControls(element('admin-map'), element('admin-map-tools'), () => map.size, () => selected);
+    roster();
     draw();
+    reflect();
+
+    async function savedPlans() {
+        const panel = element('observer-plans');
+        panel.textContent = 'Loading saved plans…';
+        try {
+            const response = await fetch(endpoint + '/plans');
+            if (!response.ok) throw new Error(await response.text());
+            const plans = await response.json();
+            panel.replaceChildren(...plans.map(plan => {
+                const row = document.createElement('p');
+                const link = document.createElement('a');
+                const download = document.createElement('a');
+                link.href = endpoint + '/plans/' + plan.id;
+                link.textContent = plan.owner + ' · ' + plan.name + ' · R' + plan.round + ' · ' + plan.steps + ' steps';
+                download.href = link.href + '?format=json';
+                download.textContent = 'Export JSON';
+                row.append(link, download);
+                return row;
+            }));
+            if (!plans.length) panel.textContent = 'No saved plans.';
+        } catch (error) { panel.textContent = error.message; }
+    }
+    document.querySelectorAll('[data-observer-tab]').forEach(button => { button.onclick = () => {
+        document.querySelectorAll('[data-observer-tab]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        document.querySelectorAll('[data-observer-pane]').forEach(item => { item.hidden = item.dataset.observerPane !== button.dataset.observerTab; });
+        if (button.dataset.observerTab === 'Plans') savedPlans();
+    }; });
 
     function buildRequest(action) {
         const reason = reasonInput.value.trim();

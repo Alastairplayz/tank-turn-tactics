@@ -2,8 +2,8 @@ const { GameError } = require('./map');
 
 const DEFAULTS = Object.freeze({
     startingHp: 3, maxHp: 3, startingAp: 1, apIncome: 1, roundInterval: 24,
-    baseRange: 2, maxRange: 3, mountainBonus: 1, transferRange: 2,
-    attackCost: 1, attackDamage: 1, upgradeCost: 2,
+    baseRange: 2, maxRange: 5, mountainBonus: 1, transferRange: 2,
+    attackCost: 1, attackDamage: 1, upgradeCost: 2, upgradeCostStep: 2, factoryCollectionRange: 2,
     plainsCost: 1, forestCost: 1, mountainCost: 2, riverCost: 2, bridgeCost: 1,
     production: 1, storageCap: 2,
     healMetal: 2, healAp: 1, fortWood: 5, fortAp: 0, fortDemolishAp: 1,
@@ -13,9 +13,9 @@ const DEFAULTS = Object.freeze({
 const BOUNDARY_KEYS = new Set(['apIncome', 'production', 'roundInterval']);
 const LOCKED_ACTIVE = new Set([
     'startingHp', 'maxHp', 'startingAp', 'baseRange', 'maxRange', 'mountainBonus',
-    'transferRange', 'attackDamage', 'plainsCost', 'forestCost', 'mountainCost', 'riverCost', 'bridgeCost'
+    'transferRange', 'factoryCollectionRange', 'attackDamage', 'plainsCost', 'forestCost', 'mountainCost', 'riverCost', 'bridgeCost'
 ]);
-const ZERO_ALLOWED = new Set(['startingAp', 'mountainBonus', 'healMetal', 'healAp', 'fortWood', 'fortAp',
+const ZERO_ALLOWED = new Set(['startingAp', 'mountainBonus', 'upgradeCostStep', 'healMetal', 'healAp', 'fortWood', 'fortAp',
     'fortDemolishAp', 'buildBridgeWood', 'demolishBridgeAp', 'demolishFactoryAp',
     'rebuildFactoryWood', 'rebuildFactoryMetal', 'rebuildFactoryAp']);
 

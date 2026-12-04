@@ -1,321 +1,336 @@
 (() => {
-    const element = id => document.getElementById(id);
-    let game = JSON.parse(element('bop-data').textContent);
-    let selected = ownPlayer().position || { x: 0, y: 0 };
-    let path = [];
-    let busy = false;
-    let pollBusy = false;
-    const mode = element('bop-mode');
-    const primary = element('primary-action');
-    const amountInput = element('action-amount');
-    const resourceInput = element('action-resource');
-    const build = element('build-cross');
-    const { inRange } = rangeRules;
-    const { stepCost } = bopRules;
-    const same = sameBopTile;
-    const label = { ap: 'AP', wood: 'wood', metal: 'metal' };
+    const e = id => document.getElementById(id);
+    const section = e('live-workspace');
+    const board = e('bop-map');
+    let game = JSON.parse(e('bop-data').textContent);
+    const self = () => game.players.find(player => player.user_id === game.user_id);
     const endpoint = '/game/' + game._id;
+    const { inRange } = rangeRules;
+    const { same } = bopPath;
+    let selected = self().position || { x: 0, y: 0 };
+    let mode = 'inspect';
+    let waypoints = [];
+    let queued = null;
+    const bridgeChoices = new Map();
+    let requested = false;
+    let busy = false;
+    let fetching = false;
+    const amount = id => e(id).value === '' ? NaN : e(id).valueAsNumber;
+    const terrain = tile => game.terrainRows[tile.y][tile.x];
+    const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
+    const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
+    const write = (id, text) => { e(id).textContent = text; };
 
-    function ownPlayer() {
-        return game.players.find(player => player.user_id === game.user_id);
+    function affordability(cost) {
+        const field = Object.keys(cost).find(key => !Number.isSafeInteger(cost[key]) || self()[key] < cost[key]);
+        return field ? 'Insufficient ' + field.toUpperCase() + '.' : '';
     }
-
-    function otherAt(tile) {
-        return game.players.find(player => !player.user_id && player.alive && same(player.position, tile));
-    }
-
-    function terrainAt(tile) {
-        return game.terrainRows[tile.y][tile.x];
-    }
-
     function stateReason() {
         if (busy) return 'Waiting for the server.';
-        if (game.status === 'paused') return 'The game is paused.';
-        if (game.status === 'finished') return 'The game is finished.';
-        if (!ownPlayer().alive) return 'Defeated participants can view the map.';
+        if (game.status !== 'active') return 'Game is ' + game.status + '.';
+        if (!self().alive) return 'Defeated participants can inspect and plan.';
         return '';
     }
-
-    function affordability(cost, self = ownPlayer()) {
-        const resource = Object.keys(cost).find(key => !Number.isSafeInteger(cost[key]) || self[key] < cost[key]);
-        return resource ? 'Insufficient ' + label[resource] + '.' : '';
+    function price(cost) {
+        return Object.entries(cost).filter(([, value]) => value > 0)
+            .map(([key, value]) => value + ' ' + key.toUpperCase()).join(' + ') || 'Free';
     }
 
-    function formatCost(cost) {
-        const parts = Object.keys(cost).filter(key => cost[key] > 0).map(key => cost[key] + ' ' + label[key]);
-        return parts.length ? parts.join(' + ') : 'Free';
-    }
-
-    function projectedPath(candidate = path) {
-        let origin = ownPlayer().position;
-        const cost = { ap: 0, wood: 0 };
-        const bridges = new Set();
-        for (const tile of candidate) {
-            if (Math.abs(origin.x - tile.x) + Math.abs(origin.y - tile.y) !== 1) {
-                return { cost, reason: 'Choose orthogonally adjacent steps.' };
-            }
-            if (otherAt(tile)) return { cost, reason: 'A living participant occupies that tile.' };
-            const terrain = bridges.has(tileKey(tile)) ? 'B' : terrainAt(tile);
-            const price = stepCost(game.settings, terrain, tile.buildBridge);
-            if (!price) return { cost, reason: 'A bridge can only be built when entering river.' };
-            cost.ap += price.ap;
-            cost.wood += price.wood;
-            if (tile.buildBridge) bridges.add(tileKey(tile));
-            origin = tile;
+    function order() {
+        if (queued) return queued;
+        if (!self().position || !requested) return null;
+        if (mode === 'move') {
+            const route = bopPath.route(game, self().position, [...waypoints, selected], e('build-cross').checked, bridgeChoices);
+            return route?.path.length ? { action: mode, title: 'Move to ' + coordinateLabel(selected), path: route.path,
+                steps: route.path.map((step, i) => ({ ...step, cost: route.costs[i] })), cost: { ap: route.ap, wood: route.wood } }
+                : { reason: 'Choose a reachable open destination.', cost: {} };
         }
-        return { cost, reason: affordability(cost), bridges };
-    }
-
-    function nextStep(tile, movement) {
-        const terrain = movement.bridges?.has(tileKey(tile)) ? 'B' : terrainAt(tile);
-        return { ...tile, buildBridge: build.checked && terrain === 'R' };
-    }
-
-    function visibleCost(name, cost) {
-        return name + ' · ' + formatCost(cost);
-    }
-
-    function currentPlan() {
-        const self = ownPlayer();
-        if (mode.value === 'move') {
-            const movement = projectedPath();
-            return { action: 'move', path, title: 'Move', cost: movement.cost,
-                reason: movement.reason || (path.length ? '' : 'Select adjacent tiles to build a path.') };
+        if (!['attack', 'transferBundle'].includes(mode)) return null;
+        const target = occupant();
+        if (!target || target._id === self()._id) return { cost: {}, reason: 'Select another living participant.' };
+        const attack = mode === 'attack';
+        const title = (attack ? 'Attack ' : 'Transfer to ') + target.name;
+        const range = attack ? self().effectiveRange : game.settings.transferRange;
+        const args = { action: mode, title, target: target._id, cost: {} };
+        if (!inRange(self().position, selected, range)) return { ...args, reason: 'Target is out of range.' };
+        if (attack) {
+            const blocker = bopRules.shotBlocker(game.players, self().position, selected);
+            if (blocker) return { ...args, reason: 'Line of fire blocked by ' + blocker.name + '.' };
+            const quantity = amount('action-amount');
+            if (!Number.isSafeInteger(quantity) || quantity < 1) return { ...args, reason: 'Enter a positive whole attack amount.' };
+            return { ...args, amount: quantity, cost: { ap: quantity * game.settings.attackCost } };
         }
-        const amount = Number(amountInput.value);
-        const attack = mode.value === 'attack';
-        const target = otherAt(selected);
-        const resource = resourceInput.value;
-        const range = attack ? self.effectiveRange : game.settings.transferRange;
-        const cost = attack ? { ap: amount * game.settings.attackCost } : { [resource]: amount };
-        let reason = '';
-        if (!target) reason = 'Select another living participant.';
-        else if (!inRange(self.position, selected, range)) reason = 'Target is out of range.';
-        else if (!Number.isSafeInteger(amount) || amount < 1) reason = 'Enter a positive whole number.';
-        return { action: attack ? 'attack' : 'transfer', title: attack ? 'Attack' : 'Transfer',
-            target: target?._id, resource, amount, cost, reason: reason || affordability(cost) };
+        const amounts = bopRules.bundleAmounts(Object.fromEntries(['ap','wood','metal'].map(field => [field, amount('live-send-' + field)])));
+        return amounts ? { ...args, amounts, cost: amounts } : { ...args, reason: 'Enter at least one positive whole transfer amount.' };
     }
 
-    function selectTile(tile) {
-        selected = tile;
-        if (mode.value === 'move' && !stateReason()) {
-            const step = nextStep(tile, projectedPath());
-            const preview = projectedPath([...path, step]);
-            if (!preview.reason) {
-                path.push(step);
-                element('action-status').textContent = '';
-            } else {
-                element('action-status').textContent = preview.reason;
-            }
-        }
-        render();
-    }
-
-    const withPrice = (action, title, cost, reason, target) => ({ action, title, cost, reason, target });
-
-    function secondaryPlans() {
-        const self = ownPlayer();
+    function secondary() {
+        const player = self();
         const settings = game.settings;
-        const here = self.position;
-        const factory = game.factories.find(site => same(site, selected));
-        const fort = game.forts.some(site => same(site, here));
-        const loot = game.loot.some(site => same(site, here));
-        const hereTerrain = here ? terrainAt(here) : '';
-        const onTile = same(here, selected);
-        const near = here && inRange(here, selected, 1);
-        return [
-            withPrice('upgrade', 'Upgrade range', { ap: settings.upgradeCost },
-                self.range >= settings.maxRange ? 'Permanent range is at its cap.' : ''),
-            withPrice('heal', 'Restore 1 HP', { ap: settings.healAp, metal: settings.healMetal },
-                self.hp >= settings.maxHp ? 'HP is at its cap.' : ''),
-            withPrice('buildFort', 'Build fortification', { wood: settings.fortWood, ap: settings.fortAp },
-                fort || !['.', 'F', 'M'].includes(hereTerrain) ? 'Stand on unfortified land.' : ''),
-            withPrice('demolishFort', 'Demolish fortification', { ap: settings.fortDemolishAp },
-                fort ? '' : 'Stand on a fortification.'),
-            withPrice('demolishBridge', 'Demolish bridge', { ap: settings.demolishBridgeAp },
-                near && terrainAt(selected) === 'B' && !otherAt(selected) ? '' : 'Select an unoccupied bridge on or adjacent to your tile.', selected),
-            withPrice('collectFactory', 'Collect factory stock', {},
-                near && factory?.owner === self._id && factory.stored > 0 ? '' : 'Select an owned factory with stock within one tile.', selected),
-            withPrice('demolishFactory', 'Demolish factory', { ap: settings.demolishFactoryAp },
-                onTile && factory?.operational ? '' : 'Select the operational factory under your unit.', selected),
-            withPrice('rebuildFactory', 'Rebuild factory', { wood: settings.rebuildFactoryWood, metal: settings.rebuildFactoryMetal, ap: settings.rebuildFactoryAp },
-                onTile && factory && !factory.operational ? '' : 'Select the disabled factory under your unit.', selected),
-            withPrice('collectLoot', 'Collect loot', {}, loot ? '' : 'Stand on a loot cache.')
+        const site = siteAt();
+        const on = same(player.position, selected);
+        const ownFort = game.forts.some(fort => same(fort, player.position));
+        const results = [
+            ['upgrade', 'Upgrade range', { ap: bopRules.upgradePrice(settings, player.range) },
+                player.range >= settings.maxRange ? 'Range cap reached.' : ''],
+            ['heal', 'Restore 1 HP', { ap: settings.healAp, metal: settings.healMetal },
+                player.hp >= settings.maxHp ? 'HP cap reached.' : '']
         ];
-    }
-
-    async function send(plan) {
-        if (stateReason() || plan.reason || affordability(plan.cost)) return;
-        if (!window.confirm(visibleCost(plan.title, plan.cost) + '. Confirm?')) return;
-        const { action, target, amount, resource, path: requestedPath } = plan;
-        busy = true;
-        element('action-status').textContent = 'Submitting…';
-        render();
-        try {
-            const response = await sessionRequest(endpoint + '/action', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, target, amount, resource, path: requestedPath, revision: game.revision })
-            });
-            if (!response.ok) {
-                element('action-status').textContent = await response.text();
-                await refresh();
-                return;
-            }
-            game = await response.json();
-            if (action === 'move') {
-                selected = ownPlayer().position;
-                path = [];
-            }
-            element('action-status').textContent = plan.title + ' completed.';
-        } catch (error) {
-            element('action-status').textContent = 'The request could not be confirmed. Refreshing game state.';
-            await refresh();
-        } finally {
-            busy = false;
-            render();
+        if (on && ['.', 'F', 'M'].includes(terrain(selected))) {
+            results.push(ownFort ? ['demolishFort', 'Demolish fortification', { ap: settings.fortDemolishAp }, '']
+                : ['buildFort', 'Build fortification', { wood: settings.fortWood, ap: settings.fortAp }, '']);
         }
+        if (terrain(selected) === 'B' && player.position && inRange(player.position, selected, 1)) {
+            results.push(['demolishBridge', 'Demolish bridge', { ap: settings.demolishBridgeAp },
+                occupant()?._id && occupant()._id !== player._id ? 'Another unit occupies this bridge.' : '']);
+        }
+        if (site?.operational && site.owner === player._id) {
+            results.push(['collectFactory', 'Collect factory stock', {}, !inRange(player.position, selected, bopRules.collectionRange(settings))
+                ? 'Factory outside collection radius.' : !site.stored ? 'No materials ready.' : '']);
+        }
+        if (on && site) results.push(site.operational ? ['demolishFactory', 'Demolish factory', { ap: settings.demolishFactoryAp }, '']
+            : ['rebuildFactory', 'Rebuild factory', { ap: settings.rebuildFactoryAp, wood: settings.rebuildFactoryWood,
+                metal: settings.rebuildFactoryMetal }, '']);
+        if (on && game.loot.some(cache => same(cache, selected))) results.push(['collectLoot', 'Collect loot', {}, '']);
+        return results.map(([action, title, cost, reason]) => ({ action, title, cost, reason,
+            target: ['demolishBridge', 'collectFactory', 'demolishFactory', 'rebuildFactory'].includes(action) ? selected : undefined }));
     }
 
-    function drawActions() {
-        const reason = stateReason();
-        const canPlay = ownPlayer().alive && game.status === 'active';
-        element('action-options').hidden = !canPlay;
-        const moving = mode.value === 'move';
-        const transferring = mode.value === 'transfer';
-        const self = ownPlayer();
-        element('mode-hint').textContent = reason || (moving ? 'Select highlighted tiles one step at a time.'
-            : mode.value === 'attack' ? 'Attack radius: ' + self.effectiveRange : 'Transfer radius: ' + game.settings.transferRange);
-        if (!canPlay) return;
-        element('bridge-option').hidden = !moving;
-        element('amount-option').hidden = moving;
-        element('resource-option').hidden = !transferring;
-        element('clear-path').hidden = !moving;
-        const plan = currentPlan();
-        const disabled = reason || plan.reason;
-        primary.textContent = visibleCost(plan.title, plan.cost);
-        primary.disabled = Boolean(disabled);
-        primary.onclick = () => send(plan);
-        element('primary-reason').textContent = disabled;
+    function showTab(value) {
+        section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
+        section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
+    }
+    function select(tile) {
+        selected = tile;
+        requested = true;
+        queued = null;
+        write('action-status', '');
+        draw();
+    }
+    function setMode(value) {
+        mode = value;
+        requested = false;
+        queued = null;
+        waypoints = [];
+        bridgeChoices.clear();
+        write('action-status', '');
+        draw();
+    }
+    function choosePieces() {
+        e('bridge-option').hidden = mode !== 'move';
+        e('amount-option').hidden = mode !== 'attack';
+        e('live-bundle').hidden = mode !== 'transferBundle';
+        section.querySelectorAll('[data-live-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode)));
+    }
+    function factoryInfo() {
+        const site = siteAt();
+        if (!site) return '';
+        const owner = game.players.find(p => p._id === site.owner)?.name || 'Neutral';
+        return site.resource + ' factory · ' + (site.operational ? owner : 'Disabled')
+            + (site.stored === undefined ? '' : ' · Stock ' + site.stored);
+    }
+    function details() {
+        const player = self();
+        const tile = occupant();
+        const terrainCost = bopRules.stepCost(game.settings, terrain(selected));
+        const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(),
+            game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
+            game.loot.some(cache => same(cache, selected)) && 'Loot cache'];
+        write('tile-details', info.filter(Boolean).join(' · '));
+        write('live-inspector', info.filter(Boolean).join(' · ') + (tile && tile !== player ? ' · Opponent reserves, HP and range unknown.' : ''));
+        write('opponent-stats', tile && tile !== player ? 'Opponent reserves, HP and range unknown.' : '');
+        write('live-mobile-selected', coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
+    }
 
-        const buttons = secondaryPlans().map(plan => {
-            const row = document.createElement('div');
+    function orders() {
+        choosePieces();
+        const current = order();
+        const reason = stateReason() || current?.reason || (current ? affordability(current.cost) : '');
+        const before = current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
+            .map(([field, cost]) => field.toUpperCase() + ' ' + self()[field] + ' → ' + (self()[field] - cost)).join(' · ');
+        let preview = '';
+        if (current?.path) {
+            const captures = [...new Set(current.path.map(tile => siteAt(tile)).filter(site => site?.operational && site.owner !== self()._id))];
+            const builds = current.path.filter(tile => tile.buildBridge).length;
+            preview = (captures.length ? ' · Captures ' + captures.map(coordinateLabel).join(', ') : '') + (builds ? ' · Builds ' + builds + ' bridge tiles' : '');
+        }
+        write('mode-hint', stateReason() || (mode === 'move' ? 'Select a destination. Compare routes with or without bridge construction.'
+            : mode === 'attack' ? 'Choose a target. Exact effects depend on hidden HP and defenses.'
+            : mode === 'transferBundle' ? 'Select one recipient and enter all amounts to send together.' : 'Select a tile to inspect or choose an order.'));
+        write('primary-reason', current ? [current.title, price(current.cost), before, reason].filter(Boolean).join(' · ') + preview : reason);
+        const riverTiles = (current?.path || []).filter(step => terrain(step) === 'R');
+        renderBridgeChoices(e('live-bridge-steps'), riverTiles, bridgeChoices, draw);
+        const commit = e('primary-action');
+        commit.disabled = !current?.action || Boolean(reason);
+        commit.textContent = current?.title ? 'Confirm ' + current.title : 'Confirm order';
+        commit.onclick = () => submit(current);
+        e('tile-actions').replaceChildren(...secondary().map(item => {
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = visibleCost(plan.title, plan.cost);
-            const disabled = reason || plan.reason || affordability(plan.cost);
+            const disabled = stateReason() || item.reason || affordability(item.cost);
+            button.textContent = item.title + ' · ' + price(item.cost) + (disabled ? ' · ' + disabled : '');
             button.disabled = Boolean(disabled);
-            button.onclick = () => send(plan);
-            row.append(button);
-            if (disabled) {
-                const hint = document.createElement('small');
-                hint.textContent = disabled;
-                row.append(hint);
-            }
-            return row;
-        });
-        element('tile-actions').replaceChildren(...buttons);
-    }
-
-    function displayState() {
-        const self = ownPlayer();
-        const winner = game.players.find(player => player._id === game.winner);
-        const deadline = game.nextRoundAt ? ' · Next round ' + new Date(game.nextRoundAt).toLocaleString() : '';
-        const description = game.status === 'finished' ? (winner ? winner.name + ' won' : 'Finished') : game.status;
-        element('round-status').textContent = 'Round ' + game.roundNumber + ' · ' + description + deadline;
-        document.querySelector('.participant-count').textContent = game.players.length + ' participants';
-        element('your-stats').textContent = [
-            self.name, 'HP ' + self.hp + '/' + game.settings.maxHp, 'AP ' + self.ap,
-            'Wood ' + self.wood, 'Metal ' + self.metal, 'Range ' + self.effectiveRange + ' (base ' + self.range + ')'
-        ].join(' · ');
-        const factory = game.factories.find(site => same(site, selected));
-        const fort = game.forts.find(site => same(site, selected));
-        const cache = game.loot.find(site => same(site, selected));
-        const owner = game.players.find(player => player._id === factory?.owner);
-        const features = [
-            factory && (factory.resource + ' factory · ' + (factory.operational ? owner?.name || 'Neutral' : 'Disabled')
-                + (factory.stored === undefined ? '' : ' · Stock ' + factory.stored)),
-            fort && 'Fortification',
-            cache && (cache.wood === undefined ? 'Loot cache' : 'Loot ' + cache.wood + ' wood, ' + cache.metal + ' metal')
-        ].filter(Boolean);
-        element('tile-details').textContent = [coordinateLabel(selected), bopTerrain[terrainAt(selected)], ...features].join(' · ');
-        const enemy = otherAt(selected);
-        element('opponent-stats').textContent = enemy ? enemy.name + ' · HP — · AP — · Range — · Wood — · Metal —' : '';
-        const names = new Map(game.players.map(player => [player._id, player.name]));
-        const formatRules = change => Object.entries(change).map(([name, value]) => name + ' ' + value).join(', ');
-        element('public-log').replaceChildren(...game.publicLog.slice().reverse().map(event => {
-            const line = document.createElement('p');
-            const actor = names.get(event.actor);
-            const target = names.get(event.target);
-            const texts = {
-                move: actor + ' moved to ' + (event.tile && coordinateLabel(event.tile)),
-                attack: actor + ' attacked ' + target + (event.defeated ? ' and eliminated them' : ''),
-                transfer: actor + ' transferred reserves to ' + target,
-                demolishBridge: actor + ' demolished a bridge',
-                demolishFactory: actor + ' demolished a factory',
-                rebuildFactory: actor + ' rebuilt a factory',
-                settings: event.changes && 'Rules updated: ' + formatRules(event.changes)
-                    + (Object.keys(event.nextBoundary).length ? ' · Next round: ' + formatRules(event.nextBoundary) : ''),
-                jury: target + ' received a jury award of ' + event.amount + ' AP',
-                correction: 'An administrator published a correction notice',
-                map: 'The lobby map was replaced',
-                pause: 'The game was paused', resume: 'The game resumed'
-            };
-            line.textContent = 'Round ' + event.round + ' · ' + (texts[event.action] || event.action);
-            return line;
+            button.onclick = () => { queued = item; orders(); };
+            return button;
         }));
     }
 
-    function render() {
-        const self = ownPlayer();
-        const movement = projectedPath();
-        const visited = new Set(path.map(tileKey));
-        const last = path.at(-1) || self.position;
-        drawBopMap(element('bop-map'), game, {
-            selected, onSelect: selectTile,
-            highlight: tile => {
-                if (!self.alive || game.status !== 'active') return '';
-                if (mode.value === 'move') {
-                    if (visited.has(tileKey(tile))) return 'path';
-                    if (movement.reason || otherAt(tile) || Math.abs(last.x - tile.x) + Math.abs(last.y - tile.y) !== 1) return '';
-                    const step = nextStep(tile, movement);
-                    const terrain = movement.bridges?.has(tileKey(tile)) ? 'B' : terrainAt(tile);
-                    const cost = stepCost(game.settings, terrain, step.buildBridge);
-                    return affordability({ ap: movement.cost.ap + cost.ap, wood: movement.cost.wood + cost.wood }) ? '' : 'move';
-                }
-                if (same(self.position, tile)) return '';
-                const attack = mode.value === 'attack';
-                return inRange(self.position, tile, attack ? self.effectiveRange : game.settings.transferRange) ? mode.value : '';
-            }
-        });
-        displayState();
-        drawActions();
+    function displayHistory() {
+        const names = new Map(game.players.map(player => [player._id, player.name]));
+        const line = value => { const node = document.createElement('p'); node.textContent = value; return node; };
+        e('public-log').replaceChildren(...game.publicLog.slice().reverse().map(event => {
+            const actor = names.get(event.actor);
+            const target = names.get(event.target);
+            let value = actor ? actor + ' · ' + event.action + (target ? ' → ' + target : '') : event.action;
+            if (event.action === 'settings') value = 'Rules changed · ' + Object.entries(event.changes).map(([key,v]) => key + ' ' + v).join(', ');
+            if (event.action === 'jury') value = target + ' received a jury award of ' + event.amount + ' AP';
+            return line('R' + event.round + ' · ' + value);
+        }));
+        e('personal-log').replaceChildren(...(game.activity || []).slice().reverse().map(event => line('R' + event.round + ' · '
+            + (event.direction || 'owned') + ' ' + event.action + (event.other ? ' · ' + names.get(event.other) : '')
+            + (event.tile ? ' · ' + coordinateLabel(event.tile) : '')
+            + (event.damageTaken !== undefined ? ' · ' + event.damageTaken + ' HP lost' : '')
+            + (event.count !== undefined ? ' · ' + event.count + ' attack units' : '')
+            + (event.amounts ? ' · ' + price(event.amounts) : event.cost ? ' · ' + event.cost + ' AP' : ''))));
     }
 
-    async function refresh() {
-        if (pollBusy) return;
-        pollBusy = true;
+    function clock() {
+        const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - Date.now()) / 1000)) : null;
+        const winner = game.players.find(player => player._id === game.winner);
+        write('round-status', 'R' + game.roundNumber + ' · ' + (winner ? winner.name + ' won' : game.status)
+            + ' · ' + game.players.filter(p => p.alive).length + '/' + game.players.length + ' living'
+            + (seconds === null ? '' : ' · Next in ' + Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds / 60) % 60 + 'm ' + seconds % 60 + 's'));
+    }
+
+    function draw() {
+        const player = self();
+        const lights = e('live-factories').checked ? game.factories : game.factories.filter(site => same(site, selected));
+        const plan = order();
+        const affordable = mode === 'move' && player.alive ? bopPath.affordable(game, player.position, player) : new Set();
+        const pending = plan?.steps && player.position ? {
+            type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
+        } : null;
+        drawBopMap(board, game, {
+            selected, actor: player._id, onSelect: select, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
+            highlight: tile => {
+                const classes = [];
+                if (lights.some(site => inRange(site, tile, bopRules.collectionRange(game.settings)))) classes.push('collection');
+                if (siteAt(tile)?.owner === player._id && siteAt(tile).stored > 0) classes.push('collect-ready');
+                if (player.alive && !same(player.position, tile)) {
+                    if (mode === 'attack' && inRange(player.position, tile, player.effectiveRange)) {
+                        classes.push(bopRules.shotBlocker(game.players, player.position, tile) ? 'blocked' : 'attack');
+                    }
+                    if (mode === 'transferBundle' && inRange(player.position, tile, game.settings.transferRange)) classes.push('transfer');
+                    if (mode === 'move' && affordable.has(bopPath.key(tile))) classes.push('move');
+                    if (mode === 'move' && plan?.path?.some(point => same(tile, point))) classes.push('path');
+                }
+                return classes.join(' ');
+            }
+        });
+        clock();
+        document.querySelector('.participant-count').textContent = game.players.length + ' participants';
+        write('your-stats', player.name + ' · HP ' + player.hp + '/' + game.settings.maxHp + ' · AP ' + player.ap + ' · Wood '
+            + player.wood + ' · Metal ' + player.metal + ' · Range ' + player.range + ' base / ' + player.effectiveRange + ' effective');
+        details();
+        orders();
+        displayHistory();
+    }
+
+    function publish() { document.dispatchEvent(new CustomEvent('bop-live', { detail: game })); }
+    async function refresh(force = false) {
+        if (fetching) return;
+        fetching = true;
         try {
             const response = await fetch(endpoint);
             if (!response.ok) return;
             const latest = await response.json();
-            if (latest.revision <= game.revision) return;
-            const previousPosition = ownPlayer().position;
+            if (!force && latest.revision <= game.revision) return;
+            if (latest.revision < game.revision) return;
             game = latest;
-            if (!same(previousPosition, ownPlayer().position) || game.status !== 'active') path = [];
-            render();
+            queued = null;
+            publish();
+            if (!section.hidden) draw();
+        } catch (error) { /* Keep the last confirmed state visible. */ }
+        finally { fetching = false; }
+    }
+
+    async function submit(current) {
+        if (stateReason() || !current?.action || current.reason || affordability(current.cost)) return;
+        busy = true;
+        orders();
+        try {
+            const { action, target, path, amount, amounts } = current;
+            const response = await sessionRequest(endpoint + '/action', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision })
+            });
+            if (!response.ok) {
+                write('action-status', (await response.text()) + ' Review the updated order and confirm again.');
+                await refresh(true);
+                return;
+            }
+            game = await response.json();
+            if (action === 'move') selected = self().position;
+            if (action === 'transferBundle') for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0;
+            write('action-status', current.title + ' completed.');
+            requested = false;
+            waypoints = [];
+            bridgeChoices.clear();
+            queued = null;
+            publish();
         } catch (error) {
-            // Keep the last confirmed state visible until the next poll.
+            write('action-status', 'The request could not be confirmed. Review state before trying again.');
+            await refresh(true);
         } finally {
-            pollBusy = false;
+            busy = false;
+            if (!section.hidden) draw();
         }
     }
 
-    mode.onchange = () => { path = []; render(); };
-    build.onchange = render;
-    amountInput.oninput = drawActions;
-    resourceInput.onchange = drawActions;
-    element('clear-path').onclick = () => { path = []; render(); };
-    render();
+    section.querySelectorAll('[data-live-tab]').forEach(button => { button.onclick = () => showTab(button.dataset.liveTab); });
+    section.querySelectorAll('[data-live-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.liveMode); });
+    section.querySelectorAll('[data-live-jump]').forEach(button => { button.onclick = () => {
+        if (button.dataset.liveJump === 'orders') showTab('orders');
+        e(button.dataset.liveJump === 'map' ? 'live-map-tools' : 'live-orders-anchor').scrollIntoView({ block: 'start' });
+    }; });
+    section.querySelectorAll('[data-live-max]').forEach(button => { button.onclick = () => {
+        const field = button.dataset.liveMax;
+        e('live-send-' + field).value = self()[field];
+        orders();
+    }; });
+    for (const id of ['action-amount', 'live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
+    e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
+    e('live-waypoint').onclick = () => { if (order()?.path) { waypoints.push(selected); requested = false; draw(); } };
+    e('live-unwaypoint').onclick = () => { waypoints.pop(); draw(); };
+    e('clear-path').onclick = () => setMode(mode);
+    e('build-cross').onchange = e('live-factories').onchange = draw;
+    section.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
+        const hotkey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
+        if (hotkey) setMode(hotkey);
+        if (event.key === 'Escape') setMode('inspect');
+    });
+    e('live-wood-icon').prepend(factorySymbol('wood'));
+    e('live-metal-icon').prepend(factorySymbol('metal'));
+    e('planning-toggle').addEventListener('click', () => queueMicrotask(() => { if (!section.hidden) draw(); }));
+    async function portrait(method) {
+        const image = e('live-portrait').files[0];
+        if (method === 'PUT' && !image) return write('action-status', 'Choose a PNG, JPEG or WebP first.');
+        if (method === 'DELETE' && !confirm('Remove your account portrait?')) return;
+        try {
+            const response = await sessionRequest('/user/portrait', {
+                method, ...(method === 'PUT' ? { body: image, headers: { 'Content-Type': image.type || 'application/octet-stream' } } : {})
+            });
+            if (!response.ok) throw new Error(await response.text());
+            await refresh(true);
+            write('action-status', method === 'PUT' ? 'Portrait saved.' : 'Portrait removed.');
+        } catch (error) { write('action-status', error.message); }
+    }
+    e('live-upload').onclick = () => portrait('PUT');
+    e('live-remove-portrait').onclick = () => portrait('DELETE');
+    boardControls(board, e('live-map-tools'), () => game.size, () => self().position);
+    draw();
+    publish();
     setInterval(() => { if (!busy) refresh(); }, 3000);
+    setInterval(() => { if (!section.hidden) clock(); }, 1000);
 })();

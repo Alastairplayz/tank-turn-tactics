@@ -14,6 +14,10 @@ const userSchema = new mongoose.Schema({
         type: String,
         required: true
     },
+    portrait: {
+        type: new mongoose.Schema({ id: String, raster: Buffer }, { _id: false }),
+        select: false
+    },
     admin: {
         type: Boolean,
         default: false

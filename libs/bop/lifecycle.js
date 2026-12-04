@@ -18,7 +18,7 @@ function newPlayer(user, name) {
 
 function newState({ map, settings = {}, creator, name, observer, minuteMode }) {
     const state = {
-        revision: 0, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
+        revision: 0, captureOpening: true, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
         roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings),
         minuteMode: Boolean(minuteMode), map: makeMap(map), players: [], observers: observer ? [creator] : [],
         forts: [], loot: [], winner: null, audit: []
@@ -60,6 +60,15 @@ function start(state, now) {
             range: state.settings.baseRange
         });
     });
+    if (state.captureOpening) {
+        state.opening = {
+            terrainRows: [...state.map.terrainRows],
+            factories: state.map.factories.map(({ x, y, resource, operational, owner }) => ({ x, y, resource, operational, owner })),
+            players: state.players.map(({ id, position }) => ({ id, position: { ...position } })),
+            settings: { ...state.settings }
+        };
+        delete state.captureOpening;
+    }
     state.status = 'active';
     state.startedAt = now;
     state.nextRoundAt = now + intervalMs(state);
