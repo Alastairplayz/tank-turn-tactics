@@ -17,7 +17,8 @@ if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 
 // Post encoding
 app.use(express.urlencoded({ extended: true, limit: '512kb' }))
-app.use(express.json({ limit: '512kb' }))
+const gameJson = express.json({ limit: '512kb' });
+app.use((req, res, next) => req.path === '/backup/recover' ? next() : gameJson(req, res, next));
 
 // Serve static resources
 app.use(express.static(path.join(__dirname, 'public')))

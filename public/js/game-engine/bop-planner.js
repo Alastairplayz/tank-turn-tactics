@@ -24,7 +24,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             self: game.players.find(player => player.user_id)?._id,
             stage: opening ? 'opening' : starting ? 'starting' : 'snapshot',
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
-            settings, pending: starting ? {} : game.pending || {}, finished: !starting && game.status === 'finished',
+            settings, pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
             winner: !starting ? game.winner || null : null, events: [], annotations: {}, forts: {},
             players: [], factories: [], loot: []
         };
@@ -35,7 +35,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             const stats = Object.fromEntries(fields.map(field => {
                 let value = unknown();
                 if (starting && alive || alive && ['hp', 'range'].includes(field)) {
-                    const initial = { hp: settings.startingHp, range: settings.baseRange, ap: settings.startingAp, wood: 0, metal: 0 };
+                    const initial = { hp: settings.startingHp, range: settings.baseRange, ap: settings.startingAp, wood: settings.startingWood ?? 0, metal: settings.startingMetal ?? 0 };
                     value = exact(initial[field]);
                 }
                 if (!starting && player._id === state.self) value = exact(player[field], 'observed');
@@ -115,7 +115,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             case 'starting': {
                 require(actor?.alive, 'Select a living participant.');
                 for (const [field, value] of Object.entries({ ap: state.settings.startingAp, hp: state.settings.startingHp,
-                    range: state.settings.baseRange, wood: 0, metal: 0 })) actor.stats[field] = { ...exact(value), ...now };
+                    range: state.settings.baseRange, wood: state.settings.startingWood ?? 0, metal: state.settings.startingMetal ?? 0 })) actor.stats[field] = { ...exact(value), ...now };
                 return { type: 'starting', actor: actor._id };
             }
             case 'eliminate':
@@ -339,6 +339,23 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 };
                 break;
             }
+            case 'collectAllFactories': {
+                const inReach = state.factories.filter(site => site.operational && site.owner === actor._id
+                    && inRange(from, site, rules.collectionRange(settings)));
+                const stocks = inReach.map(site => [site, bounds(site.stock)]);
+                require(stocks.every(([, stock]) => stock && stock[0] === stock[1]),
+                    'Resolve uncertain stock for the owned factories in reach before collecting all.');
+                const available = stocks.filter(([, stock]) => stock[0] > 0);
+                require(available.length, 'No owned factories in collection range have stock ready.');
+                event.collected = available.map(([site, stock]) => ({ x: site.x, y: site.y, resource: site.resource, amount: stock[0] }));
+                effect = () => {
+                    for (const [site, stock] of available) {
+                        actor.stats[site.resource] = shift(actor.stats[site.resource], stock[0], now);
+                        site.stock = { ...exact(0), projected: true, ...now };
+                    }
+                };
+                break;
+            }
             case 'demolishFactory':
                 require(here && factory?.operational, 'Stand on an operational factory.');
                 info.cost.ap = settings.demolishFactoryAp;
@@ -389,7 +406,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
     }
 
     const actionTypes = new Set(['move', 'attack', 'transferBundle', 'upgrade', 'heal', 'buildFort', 'demolishFort',
-        'demolishBridge', 'collectFactory', 'demolishFactory', 'rebuildFactory', 'collectLoot']);
+        'demolishBridge', 'collectFactory', 'collectAllFactories', 'demolishFactory', 'rebuildFactory', 'collectLoot']);
 
     function run(state, command, preview = false) {
         const draft = clone(state);

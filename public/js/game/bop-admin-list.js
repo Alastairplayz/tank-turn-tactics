@@ -47,6 +47,7 @@
                 location.reload();
             });
             row.append(info,control);
+            if (game.controller && game.observing && !game.participating) row.append(open(game, 'Observer controls', '/admin/games/'));
             return row;
         }
         function render() {

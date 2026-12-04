@@ -21,12 +21,14 @@
         <div id="sandbox-create" hidden>
             <p>Sandbox controllers can see exact test state, act for any test actor, edit reserves and reset the game. Invited players are warned before entry.</p>
             <p><label><input type="checkbox" id="sandbox-ack"> I understand the sandbox controller powers</label></p>
-            <div class="setup-grid"><label>Clock <select id="setup-clock"><option value="manual">Manual</option><option value="timed">Timed</option></select></label>
+            <div class="setup-grid">
             <label>Fictional actors, one per line <textarea id="setup-actors" rows="4">Aster
 Birch
 Cedar
 Dune</textarea></label></div>
         </div>
+        <label>Clock <select id="setup-clock"><option value="timed">Continuous</option><option value="manual" <%= sandbox ? 'selected' : '' %>>Manual rounds</option><option value="session">Scheduled sessions</option></select></label>
+        <%- include('../../partials/game/session-fields.ejs', { prefix: 'setup-session', editable: true }) %>
         <p id="setup-review"></p>
         <p id="setup-feedback" role="status"></p>
         <button type="submit" class="shell-primary">Create lobby</button>
@@ -41,5 +43,5 @@ Dune</textarea></label></div>
     </form>
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, map:defaultMap }).replace(/</g,'\\u003c') %></script>
-<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-setup.js"></script>
+<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

@@ -1,7 +1,7 @@
 const { GameError } = require('./map');
 
 const DEFAULTS = Object.freeze({
-    startingHp: 3, maxHp: 3, startingAp: 1, apIncome: 1, roundInterval: 24,
+    startingHp: 3, maxHp: 3, startingAp: 1, startingWood: 0, startingMetal: 0, apIncome: 1, roundInterval: 24,
     baseRange: 2, maxRange: 5, mountainBonus: 1, transferRange: 2,
     attackCost: 1, attackDamage: 1, upgradeCost: 2, upgradeCostStep: 2, factoryCollectionRange: 2,
     plainsCost: 1, forestCost: 1, mountainCost: 2, riverCost: 2, bridgeCost: 1,
@@ -12,16 +12,16 @@ const DEFAULTS = Object.freeze({
 });
 const BOUNDARY_KEYS = new Set(['apIncome', 'production', 'roundInterval']);
 const LOCKED_ACTIVE = new Set([
-    'startingHp', 'maxHp', 'startingAp', 'baseRange', 'maxRange', 'mountainBonus',
+    'startingHp', 'maxHp', 'startingAp', 'startingWood', 'startingMetal', 'baseRange', 'maxRange', 'mountainBonus',
     'transferRange', 'factoryCollectionRange', 'attackDamage', 'plainsCost', 'forestCost', 'mountainCost', 'riverCost', 'bridgeCost'
 ]);
-const ZERO_ALLOWED = new Set(['startingAp', 'mountainBonus', 'upgradeCostStep', 'healMetal', 'healAp', 'fortWood', 'fortAp',
+const ZERO_ALLOWED = new Set(['startingAp', 'startingWood', 'startingMetal', 'mountainBonus', 'upgradeCostStep', 'healMetal', 'healAp', 'fortWood', 'fortAp',
     'fortDemolishAp', 'buildBridgeWood', 'demolishBridgeAp', 'demolishFactoryAp',
     'rebuildFactoryWood', 'rebuildFactoryMetal', 'rebuildFactoryAp']);
 
 const TIMING_VERSION = 2;
 const MAX_MINUTES = 43200;
-const TIMED_DEFAULTS = Object.freeze({ ...DEFAULTS, roundInterval: 1440 });
+const TIMED_DEFAULTS = Object.freeze({ ...DEFAULTS, roundInterval: 1440, baseRange: 3, upgradeCost: 4 });
 const MODES = ['standard', 'custom', 'sandbox'];
 
 function durationMinutes(duration) {

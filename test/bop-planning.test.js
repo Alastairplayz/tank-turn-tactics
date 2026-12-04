@@ -167,7 +167,7 @@ test('new progressive prices and atomic live bundle preserve old fallback and pu
     state.audit.push({ action:'transferBundle', actor:'alice',round:0,timestamp:0,...event });
     expect(bopGame({bop:state},'bob').activity[0].amounts).toEqual({ap:2,wood:1,metal:1});
     expect(bopGame({bop:state},'c').activity).toEqual([]);
-    expect(bopGame({bop:state},'c').publicLog[0]).not.toHaveProperty('amounts');
+    expect(bopGame({bop:state},'c').publicLog).toEqual([]);
 });
 
 test('validation migrates scalar estimates and rejects invalid interval and oversized commands', () => {

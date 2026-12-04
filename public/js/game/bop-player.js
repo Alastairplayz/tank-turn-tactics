@@ -25,6 +25,8 @@
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
     const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
     const targetModes = ['attack', 'transferBundle'];
+    const inbox = commandInbox(() => game, self, controller);
+    let dismissedOutcome;
     const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
     const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
     const write = (id, text) => { e(id).textContent = text; };
@@ -36,6 +38,7 @@
     function stateReason() {
         if (busy) return 'Waiting for the server.';
         if (game.status !== 'active') return 'Game is ' + game.status + '.';
+        if (game.clockMode === 'session' && !game.session?.open) return 'Play is closed until the next session.';
         if (!self().alive) return 'Defeated participants can inspect and plan.';
         return '';
     }
@@ -203,14 +206,20 @@
         if (!site) return '';
         const owner = game.players.find(p => p._id === site.owner)?.name || 'Neutral';
         return site.resource + ' factory · ' + (site.operational ? owner : 'Disabled')
-            + (site.stored === undefined ? '' : ' · Stock ' + site.stored);
+            + (site.operational && site.owner ? ' · Production ' + game.settings.production + ' per round' : '')
+            + (site.stored === undefined ? '' : ' · Factory stock ' + site.stored + '/' + game.settings.storageCap)
+            + (site.owner === self()._id ? ' · ' + (collectionReason(site) || 'Collect for free') : '')
+            + (site.operational && site.owner ? ' · ' + (game.nextRoundAt
+                ? 'Next production ' + new Date(game.nextRoundAt).toLocaleString()
+                : game.status === 'active' && game.clockMode === 'manual' ? 'Next manual round' : 'Production suspended') : '');
     }
     function details() {
         const player = self();
         const tile = occupant();
         const terrainCost = bopRules.stepCost(game.settings, terrain(selected));
         const cache = game.loot.find(item => same(item,selected));
-        const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(),
+        const defeated = game.players.filter(player => !player.alive && same(selected, player.position)).map(player => player.name);
+        const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(), defeated.length && 'Eliminated: ' + defeated.join(', '),
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
             cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
         write('tile-details', info.filter(Boolean).join(' · '));
@@ -229,8 +238,76 @@
             : coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
     }
 
+    function collectionReason(site) {
+        if (!site.operational) return 'Disabled';
+        const range = bopRules.collectionRange(game.settings);
+        if (!inRange(self().position, site, range)) return 'Outside collection radius of ' + range + ' tiles';
+        return site.stored ? '' : 'No stock ready';
+    }
+
+    function industry() {
+        const owned = game.factories.filter(site => site.owner === self()._id);
+        const list = e('industry-sites');
+        const stage = (action, target, title) => {
+            if (hasDraft() && !window.confirm('Discard the pending order and prepare collection?')) return;
+            clearOrder();
+            queued = { action, target, title, cost: {} };
+            showTab('orders');
+            draw();
+        };
+        const all = e('industry-all');
+        all.disabled = Boolean(stateReason()) || !owned.some(site => !collectionReason(site));
+        all.onclick = () => stage('collectAllFactories', undefined, 'Collect all available stock');
+        const rows = owned.map(site => {
+            const row = document.createElement('li');
+            const locate = document.createElement('button');
+            locate.type = 'button';
+            locate.textContent = 'Locate ' + coordinateLabel(site);
+            locate.onclick = () => {
+                if (hasDraft() && !window.confirm('Discard the pending order and locate this factory?')) return;
+                clearOrder();
+                selected = { x: site.x, y: site.y };
+                draw();
+                board.querySelector('[data-key="' + tileKey(site) + '"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            };
+            const collect = document.createElement('button');
+            collect.type = 'button';
+            const reason = collectionReason(site);
+            collect.textContent = reason || 'Collect free';
+            collect.disabled = Boolean(stateReason() || reason);
+            collect.onclick = () => stage('collectFactory', { x: site.x, y: site.y }, 'Collect ' + coordinateLabel(site));
+            row.append(factorySymbol(site.resource), ' ' + site.resource + ' · Stock ' + site.stored + '/' + game.settings.storageCap, locate, collect);
+            return row;
+        });
+        list.replaceChildren(...rows);
+        e('industry-empty').hidden = Boolean(rows.length);
+    }
+
+    function outcome() {
+        const banner = e('game-outcome');
+        const player = self();
+        const survivors = game.players.filter(actor => actor.alive);
+        const winner = survivors.find(actor => actor._id === game.winner);
+        let title, marker;
+        if (game.status === 'terminated') title = 'Terminated';
+        else if (game.status === 'finished') title = controller ? 'Game completed' : winner?._id === player._id
+            ? 'Victory' : !player.alive ? 'Defeat' : 'Game completed';
+        else if (!controller && !player.alive) title = 'Defeat';
+        if (title) marker = (game.epoch || 0) + ':' + game.status + ':' + title;
+        banner.hidden = !title || dismissedOutcome === marker;
+        if (banner.hidden) return;
+        const duration = (game.termination?.at ?? game.finishedAt) - new Date(game.startedAt).getTime();
+        write('outcome-title', title);
+        write('outcome-detail', [game.termination?.reason, winner && 'Winner: ' + winner.name, 'Round ' + game.roundNumber,
+            duration >= 0 && 'Duration ' + Math.floor(duration / 60000) + ' min',
+            'Survivors: ' + (survivors.map(actor => actor.name).join(', ') || 'None'),
+            game.status === 'active' && 'The game continues.'].filter(Boolean).join(' · '));
+        e('outcome-review').onclick = () => { dismissedOutcome = marker; banner.hidden = true; };
+    }
+
     function orders() {
         choosePieces();
+        industry();
         const target = lockedTarget();
         const sender = self();
         const pair = target ? sender.name + ' → ' + target.name : sender.name + ' → Choose a target';
@@ -313,8 +390,12 @@
     function clock() {
         const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - Date.now()) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
+        const session = game.session;
+        const sessionLabel = session && game.status === 'active' ? (session.open ? 'Session open · Closes ' + new Date(session.closesAt).toLocaleString()
+            : 'Session closed' + (session.opensAt ? ' · Opens ' + new Date(session.opensAt).toLocaleString() : ''))
+            + ' · ' + Math.ceil(session.remainingMs / 60000) + ' active min to round' : '';
         write('round-status', 'R' + game.roundNumber + ' · ' + (winner ? winner.name + ' won' : game.status)
-            + (game.clockMode === 'manual' ? ' · Manual clock' : '') + ' · ' + game.players.filter(p => p.alive).length + '/' + game.players.length + ' living'
+            + (game.clockMode === 'manual' ? ' · Manual clock' : sessionLabel ? ' · ' + sessionLabel : '') + ' · ' + game.players.filter(p => p.alive).length + '/' + game.players.length + ' living'
             + (seconds === null ? '' : ' · Next in ' + Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds / 60) % 60 + 'm ' + seconds % 60 + 's'));
     }
 
@@ -350,6 +431,8 @@
         details();
         orders();
         displayHistory();
+        inbox.draw();
+        outcome();
         updateSandbox?.(false);
     }
 
@@ -361,7 +444,14 @@
             const response = await fetch(endpoint);
             if (!response.ok) return;
             const latest = await response.json();
-            if (!force && latest.revision <= game.revision) return;
+            if (!force && latest.revision === game.revision) {
+                if (latest.session) game.session = latest.session;
+                if (JSON.stringify(game.notifications) !== JSON.stringify(latest.notifications)) {
+                    game.notifications = latest.notifications;
+                    inbox.draw();
+                }
+                return;
+            }
             if (latest.revision < game.revision) return;
             game = latest;
             updateSandbox?.(false);

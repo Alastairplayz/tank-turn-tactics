@@ -1,13 +1,15 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
 <link rel="stylesheet" href="/css/bop-secondary.css">
-<body class="bop-secondary">
+<link rel="stylesheet" href="/css/bop-command.css">
+<body class="bop-secondary bop-observer-command">
 <main class="bop-page">
     <header>
         <a href="/admin">Admin games</a>
         <h1><%= game.name %> · Observer</h1>
         <%- include('../../partials/game/invitation.ejs', { game: { inviteCode: game.inviteCode, players: game.bop.players } }) %>
         <p class="command-status"><strong>Actual state · Observer</strong> <%= game.bop.status %> · Round <%= game.bop.roundNumber %>
+            <% if (playerView.session && game.bop.status === 'active') { %> · <%= playerView.session.open ? 'Session open' : 'Session closed' %><% } %>
             · <%= game.bop.players.filter(p => p.hp > 0).length %> surviving · AP income <%= game.bop.settings.apIncome %>
             <% if (game.bop.pending?.apIncome !== undefined) { %> → <%= game.bop.pending.apIncome %> next round<% } %>
             · Settings version <%= game.bop.settingsVersion %>
@@ -48,7 +50,7 @@
                 </details>
             <% } %>
             <% if (game.bop.status === 'active' || game.bop.status === 'paused') { %>
-                <% if (game.bop.status === 'active' && game.bop.clockMode !== 'manual') { %>
+                <% if (game.bop.status === 'active' && !['manual','session'].includes(game.bop.clockMode)) { %>
                 <button type="button" data-admin="forceRound">Advance one round and restart deadline</button>
                 <% } %>
                 <button type="button" data-admin="<%= game.bop.status === 'active' ? 'pause' : 'resume' %>"><%= game.bop.status === 'active' ? 'Pause' : 'Resume' %></button>
@@ -81,10 +83,12 @@
                     <button type="button" data-admin="correction">Confirm correction</button>
                 </fieldset>
             <% } %>
+            <% if (['lobby', 'active', 'paused'].includes(game.bop.status)) { %><button type="button" data-admin="terminate">Terminate game</button><% } %>
+            <% if (game.bop.termination) { %><p>Terminated · <%= game.bop.termination.reason %></p><% } %>
             <button type="button" data-admin="delete">Delete game</button>
             </section>
         <section class="bop-panel" data-observer-pane="Rules" hidden>
-        <% if (game.bop.status !== 'finished') { %>
+        <% if (!['finished', 'terminated'].includes(game.bop.status)) { %>
             <h2>Game settings</h2>
             <p>AP income, production and interval changes take effect at the next round boundary once play begins.</p>
             <%- include('../../partials/game/setup-fields.ejs',{
@@ -100,6 +104,7 @@
         </section>
         <section class="bop-panel" data-observer-pane="Audit" hidden>
         <h2>Private audit history</h2>
+        <p><a href="/admin/games/<%= game._id %>/backup">Export confidential backup</a></p>
         <p><a href="/admin/games/<%= game._id %>/history">Export JSON</a>
            <a href="/admin/games/<%= game._id %>/history?format=csv">Export CSV</a></p>
         <div id="admin-audit">

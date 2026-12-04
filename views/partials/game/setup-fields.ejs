@@ -1,6 +1,6 @@
 <div class="setup-fields" id="setup-fields">
     <% const labels = {
-        startingAp:'Starting AP', apIncome:'AP per round', roundInterval:'Round duration',
+        startingAp:'Starting AP', startingWood:'Starting wood', startingMetal:'Starting metal', apIncome:'AP per round', roundInterval:'Round duration',
         startingHp:'Starting HP', maxHp:'Maximum HP', attackCost:'Attack cost (AP per unit)', attackDamage:'Damage per attack unit',
         baseRange:'Base range (tiles)', maxRange:'Maximum permanent range', mountainBonus:'Mountain range bonus',
         upgradeCost:'First range upgrade (AP)', upgradeCostStep:'Extra AP per range tier',
@@ -13,7 +13,7 @@
         buildBridgeWood:'Build and cross (wood)', buildBridgeAp:'Build and cross (AP)', demolishBridgeAp:'Demolish bridge (AP)'
     };
     const groups = [
-        ['Round economy', ['roundInterval','startingAp','apIncome']],
+        ['Round economy', ['roundInterval','startingAp','apIncome','startingWood','startingMetal']],
         ['Combat', ['startingHp','maxHp','attackCost','attackDamage','baseRange','maxRange','mountainBonus','upgradeCost','upgradeCostStep']],
         ['Logistics', ['transferRange','plainsCost','forestCost','mountainCost','riverCost','bridgeCost']],
         ['Industry', ['production','storageCap','factoryCollectionRange','demolishFactoryAp','rebuildFactoryAp','rebuildFactoryWood','rebuildFactoryMetal']],

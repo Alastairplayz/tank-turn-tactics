@@ -12,9 +12,11 @@
         <summary>Clock settings</summary>
         <button type="button" data-sandbox-action="pause">Pause</button>
         <button type="button" data-sandbox-action="resume">Resume</button>
-        <label>Clock <select id="sandbox-clock"><option value="manual">Manual</option><option value="timed">Timed</option></select></label>
+        <label>Clock <select id="sandbox-clock"><option value="manual">Manual</option><option value="timed">Timed</option><option value="session">Scheduled sessions</option></select></label>
         <label>Duration in minutes <input id="sandbox-minutes" type="number" min="1" max="43200" value="<%= game.settings.roundInterval %>"></label>
+        <%- include('session-fields.ejs', { prefix: 'sandbox-session', editable: true }) %>
         <button type="button" data-sandbox-action="clock">Apply clock and deadline</button>
+        <button type="button" data-sandbox-action="openSession">Open a manual sandbox session</button>
 
     </details>
     <details>

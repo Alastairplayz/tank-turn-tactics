@@ -2,6 +2,9 @@ const { randomBytes, randomInt } = require('crypto');
 const { GameError, makeMap, sampleSpawns, spawnCandidates, key } = require('./map');
 const { validateSettings, TIMED_DEFAULTS, TIMING_VERSION } = require('./settings');
 
+const { deliver } = require('./notifications');
+const { startSessionClock, settleSession } = require('./session_clock');
+
 const AUDIT_LIMIT = 200;
 const AUDIT_BYTES = 1024 * 1024;
 
@@ -16,11 +19,11 @@ function newPlayer(user, name) {
     return { id: randomBytes(12).toString('hex'), user, name, color: '#90b9ac', position: null, hp: 0, ap: 0, range: 0, wood: 0, metal: 0 };
 }
 
-function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', controllerOnly = false }) {
+function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', sessionSchedule, controllerOnly = false }) {
     const state = {
         revision: 0, captureOpening: true, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
         roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings, mode ? TIMED_DEFAULTS : undefined, false, mode ? TIMING_VERSION : undefined),
-        ...(mode ? { mode, timingVersion: TIMING_VERSION, clockMode } : {}),
+        ...(mode ? { mode, timingVersion: TIMING_VERSION, clockMode, ...(sessionSchedule ? { sessionSchedule } : {}) } : {}),
         minuteMode: Boolean(minuteMode), map: makeMap(map), players: [], observers: observer ? [creator] : [],
         forts: [], loot: [], winner: null, audit: []
     };
@@ -58,7 +61,7 @@ function start(state, now) {
     state.players.forEach((player, i) => {
         Object.assign(player, {
             position: positions[i], hp: state.settings.startingHp, ap: state.settings.startingAp,
-            range: state.settings.baseRange
+            range: state.settings.baseRange, wood: state.settings.startingWood ?? 0, metal: state.settings.startingMetal ?? 0
         });
     });
     if (state.captureOpening) {
@@ -73,11 +76,12 @@ function start(state, now) {
     }
     state.status = 'active';
     state.startedAt = now;
-    state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
+    if (state.clockMode === 'session') startSessionClock(state, now);
+    else state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
     if (state.mode === 'sandbox') {
         state.epoch = 1;
         state.sandboxOpening = JSON.parse(JSON.stringify({
-            map: state.map, players: state.players, settings: state.settings, clockMode: state.clockMode, opening: state.opening
+            map: state.map, players: state.players, settings: state.settings, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening
         }));
     }
     return state.players.map(({ id, position }) => ({ id, position }));
@@ -87,6 +91,7 @@ function record(state, now, actor, action, details, announcement) {
     const entry = { version: state.revision + 1, round: state.roundNumber, timestamp: now, actor, action, details };
     if (announcement) entry.public = announcement;
     state.audit.push(entry);
+    deliver(state, entry);
     let total = 0;
     let first = state.audit.length;
     while (first > 0 && state.audit.length - first < AUDIT_LIMIT) {
@@ -138,6 +143,7 @@ function accrueRounds(state, count) {
 }
 
 function settleRounds(state, now) {
+    if (state.clockMode === 'session') return settleSession(state, now, accrueRounds, record);
     if (state.status !== 'active' || state.clockMode === 'manual' || !Number.isSafeInteger(state.nextRoundAt) || state.nextRoundAt > now) return false;
     const firstBoundary = state.nextRoundAt;
     const interval = (state.pending?.roundInterval ?? state.settings.roundInterval)
@@ -156,6 +162,7 @@ function finishIfNeeded(state) {
     state.winner = remaining[0]?.id || null;
     state.nextRoundAt = null;
     state.remainingMs = null;
+    state.sessionCheckAt = null;
 }
 
 module.exports = { playerName, newPlayer, newState, findPlayer, participant, join, start, record, settleRounds, accrueRounds, finishIfNeeded, intervalMs };

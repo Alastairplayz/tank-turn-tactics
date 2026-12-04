@@ -3,6 +3,7 @@ const { newPlayer, playerName, findPlayer, accrueRounds, intervalMs } = require(
 const { validateSettings, unitsToSettings, TIMED_DEFAULTS, DEFAULTS, TIMING_VERSION } = require('./settings');
 const { requireRule, eliminate } = require('./actions');
 const { adminCommand, changeSettings } = require('./admin');
+const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
 
 function checkMap(state, map) {
     const eligible = new Set(spawnCandidates(map).map(key));
@@ -13,14 +14,20 @@ function checkMap(state, map) {
 
 function lobbySettings(state, input) {
     requireRule(state.status === 'lobby', 'Settings are locked after the lobby starts.', 409);
-    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','customize','reset','clockMode'].includes(key)),
+    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','customize','reset','clockMode','sessionSchedule'].includes(key)),
         'Unknown setup fields.');
     const { map, customize, reset, clockMode } = input;
     if (reset !== undefined) requireRule(reset === true, 'Confirm resetting the lobby defaults.');
     const oldMode = state.mode || 'standard';
     if (customize !== undefined) requireRule(customize === true && oldMode !== 'sandbox', 'Only a standard lobby can switch to Custom.');
-    if (clockMode !== undefined) requireRule(oldMode === 'sandbox' && ['manual','timed'].includes(clockMode), 'Only a sandbox can select clock mode.');
+
     const mode = customize ? 'custom' : oldMode;
+    const nextClock = clockMode ?? state.clockMode ?? 'timed';
+    requireRule(nextClock === 'timed' || mode === 'sandbox' && nextClock === 'manual' || mode !== 'standard' && nextClock === 'session', 'Choose a clock supported by this game mode.');
+    const previousSchedule = state.sessionSchedule;
+    const schedule = nextClock === 'session' ? input.sessionSchedule === undefined ? previousSchedule : validateSchedule(input.sessionSchedule) : undefined;
+    requireRule(nextClock !== 'session' || schedule && (mode === 'sandbox' || schedule.once.length || schedule.weekly.length),
+        'Add at least one scheduled window for a Custom game.');
     const patch = unitsToSettings(state, input.settings === undefined ? {} : input.settings, input.duration);
     const newMap = map === undefined ? state.map : makeMap(map);
     checkMap(state, newMap);
@@ -30,7 +37,8 @@ function lobbySettings(state, input) {
     const next = validateSettings(patch, reset === true ? defaults : state.settings, false, state.timingVersion);
     const changes = Object.fromEntries(Object.entries(next).filter(([name,value]) => state.settings[name] !== value));
     const old = Object.fromEntries(Object.keys(changes).map(name => [name,state.settings[name]]));
-    if (!Object.keys(changes).length && newMap === state.map && mode === oldMode && (clockMode === undefined || clockMode === state.clockMode)) {
+    if (!Object.keys(changes).length && newMap === state.map && mode === oldMode && nextClock === (state.clockMode || 'timed')
+        && JSON.stringify(schedule) === JSON.stringify(previousSchedule)) {
         return false;
     }
     const oldMap = newMap !== state.map ? { width: state.map.width, height: state.map.height } : undefined;
@@ -38,9 +46,11 @@ function lobbySettings(state, input) {
     state.settings = next;
     state.map = newMap;
     state.mode = mode;
-    if (clockMode !== undefined) state.clockMode = clockMode;
+    if (clockMode !== undefined) state.clockMode = nextClock;
+    if (schedule) state.sessionSchedule = schedule;
+    else delete state.sessionSchedule;
     state.settingsVersion++;
-    return { details: { old, new: changes, oldMode, mode, oldMap, previousClock, clockMode: state.clockMode || 'timed',
+    return { details: { old, new: changes, oldMode, mode, oldMap, previousClock, previousSchedule, schedule, clockMode: state.clockMode || 'timed',
         ...(oldMap ? { map: { width: newMap.width, height: newMap.height } } : {}) },
         public: { changes, settingsVersion: state.settingsVersion, nextBoundary: {}, mode } };
 }
@@ -90,20 +100,26 @@ function reset(state, now) {
     const verifiedMap = makeMap({ ...snapshot.map, resourceSites: snapshot.map.factories });
     checkMap({ players: snapshot.players }, verifiedMap);
     const available = new Set(spawnCandidates(verifiedMap).map(key));
-    requireRule(['manual','timed'].includes(snapshot.clockMode) && snapshot.players.every(actor =>
+    requireRule(['manual','timed','session'].includes(snapshot.clockMode) && snapshot.players.every(actor =>
         actor.position && available.delete(key(actor.position)) && Number.isSafeInteger(actor.hp)
         && actor.hp === snapshot.settings.startingHp && actor.range === snapshot.settings.baseRange
-        && actor.ap === snapshot.settings.startingAp && actor.wood === 0 && actor.metal === 0),
+        && actor.ap === snapshot.settings.startingAp && actor.wood === (snapshot.settings.startingWood ?? 0)
+        && actor.metal === (snapshot.settings.startingMetal ?? 0)),
         'The opening snapshot has invalid deployment or reserves.',409);
     validateSettings(snapshot.settings, {}, false, state.timingVersion);
     const old = { epoch: state.epoch, round: state.roundNumber, status: state.status };
     const names = new Map(state.players.map(actor => [actor.id,actor.name]));
     state.players = snapshot.players.map(actor => ({...actor,name:names.get(actor.id)}));
     Object.assign(state, { map: snapshot.map, settings: snapshot.settings, clockMode: snapshot.clockMode,
-        opening: snapshot.opening, pending: {}, forts: [], loot: [], status: 'active', winner: null,
+        opening: snapshot.opening, sessionSchedule: snapshot.sessionSchedule, pending: {}, forts: [], loot: [], status: 'active', winner: null,
         roundNumber: 0, startedAt: now, remainingMs: null, epoch: state.epoch + 1,
         settingsVersion: state.settingsVersion + 1 });
-    state.nextRoundAt = state.clockMode === 'timed' ? now + intervalMs(state) : null;
+    delete state.termination;
+    delete state.finishedAt;
+    delete state.manualSession;
+    state.sessionCheckAt = null;
+    if (state.clockMode === 'session') startSessionClock(state, now);
+    else state.nextRoundAt = state.clockMode === 'timed' ? now + intervalMs(state) : null;
     return { old, new: { epoch: state.epoch, round: 0, status: 'active' } };
 }
 
@@ -129,6 +145,7 @@ function setReserves(state,input) {
 
 function sandboxControl(state,input,now) {
     requireRule(state.mode === 'sandbox', 'Sandbox only.',404);
+    requireRule(state.status !== 'terminated' || input.action === 'reset', 'Only restoring the sandbox opening is allowed after termination.', 409);
     requireRule(input.confirm === true, 'Confirm the test intervention.');
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     requireRule(reason.length && reason.length <= 300, 'Enter a reason of up to 300 characters.');
@@ -150,19 +167,40 @@ function sandboxControl(state,input,now) {
             details = accrueRounds(state,input.count);
             break;
         }
+        case 'openSession': {
+            details = { old: state.manualSession || null, new: openManualWindow(state, now, input.minutes), effectiveAt: now };
+            break;
+        }
         case 'clock': {
-            requireRule(['active','paused'].includes(state.status) && ['manual','timed'].includes(input.clockMode), 'Choose a clock mode in a running sandbox.');
-            const old = { clockMode: state.clockMode, nextRoundAt: state.nextRoundAt };
+            requireRule(['active','paused'].includes(state.status) && ['manual','timed','session'].includes(input.clockMode), 'Choose a clock mode in a running sandbox.');
+            const old = { clockMode: state.clockMode, nextRoundAt: state.nextRoundAt, schedule: state.sessionSchedule, roundInterval: state.settings.roundInterval };
+            const oldInterval = intervalMs(state);
+            const remaining = state.clockMode === 'session'
+                ? (state.status === 'paused' ? state.sessionRemainingMs : measure(state, now).remaining)
+                : state.clockMode === 'timed' ? (state.remainingMs ?? state.nextRoundAt - now) : state.sessionRemainingMs;
             if (input.duration !== undefined) {
                 state.settings = validateSettings(unitsToSettings(state,{},input.duration),state.settings,false,state.timingVersion);
                 delete state.pending.roundInterval;
             }
+            const elapsed = Number.isSafeInteger(remaining) ? Math.max(0, oldInterval - remaining) : 0;
+            const nextRemaining = Math.max(1, intervalMs(state) - elapsed);
             state.clockMode = input.clockMode;
             state.status = 'active';
             state.remainingMs = null;
-            state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
+            state.sessionCheckAt = null;
+            state.sessionRemainingMs = nextRemaining;
+            delete state.manualSession;
+            if (state.clockMode === 'session') {
+                state.sessionSchedule = validateSchedule(input.sessionSchedule, now);
+                delete state.pending.roundInterval;
+                startSessionClock(state, now, nextRemaining);
+            } else {
+                delete state.sessionSchedule;
+                state.nextRoundAt = state.clockMode === 'manual' ? null : now + nextRemaining;
+            }
             state.settingsVersion++;
-            details = { old, new: { clockMode: state.clockMode, nextRoundAt: state.nextRoundAt } };
+            details = { old, new: { clockMode: state.clockMode, nextRoundAt: state.nextRoundAt,
+                schedule: state.sessionSchedule, roundInterval: state.settings.roundInterval }, effectiveAt: now };
             break;
         }
         case 'settings': details = changeSettings(state, unitsToSettings(state,input.settings,input.duration), true); break;

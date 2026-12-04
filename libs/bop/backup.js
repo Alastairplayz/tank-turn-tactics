@@ -1,0 +1,193 @@
+const { createHmac, timingSafeEqual } = require('crypto');
+const Game = require('../../models/GameModel');
+const User = require('../../models/UserModel');
+const BopPlan = require('../../models/BopPlan');
+const { GameError, makeMap, position, key } = require('./map');
+const { requireRule } = require('./actions');
+const { validateSettings } = require('./settings');
+const { validatePlan, MAX_PLANS, ID } = require('./plan_validation');
+const { VERSION, transition } = require('./store');
+const { measure } = require('./session_clock');
+
+const MAX_BYTES = 23 * 1024 * 1024;
+const schemaVersion = 1;
+const publicFields = ['name', 'createdAt', 'sourceId', 'sourceRevision', 'exporter', 'sourceOwner', 'kind', 'state', 'reads', 'plans', 'schemaVersion'];
+const validId = value => typeof value === 'string' && ID.test(value);
+const whole = value => Number.isSafeInteger(value) && value >= 0;
+
+function sign(payload) {
+    const secret = process.env.BOP_BACKUP_KEY || process.env.SESSION_SECRET;
+    requireRule(secret, 'Backup signing is unavailable on this installation.', 503);
+    const json = JSON.stringify(payload);
+    requireRule(Buffer.byteLength(json) <= MAX_BYTES, 'Backup exceeds the application limit. Use a database snapshot.', 413);
+    return createHmac('sha256', secret).update('balance-of-power/game-backup/v1\n').update(json).digest('hex');
+}
+
+const planBookQuery = id => BopPlan.find({ game: id }).sort('owner').lean();
+const planVersions = books => JSON.stringify(books.map(book => [String(book.owner),
+    book.plans.map(plan => [plan.id, plan.revision, plan.updatedAt])]));
+
+async function readSnapshot(id, authorize, session) {
+    const query = Game.findById(id).lean();
+    const planQuery = planBookQuery(id).select('owner plans -_id');
+    if (session) {
+        query.session(session);
+        planQuery.session(session);
+    }
+    const game = await query;
+    requireRule(game, 'Backup unavailable.', 404);
+    authorize(game.bop, game);
+    const plans = await planQuery;
+    const createdAt = Date.now();
+    if (!session) {
+        // Standalone MongoDB has no snapshot transactions. Reject any read that straddles a write.
+        const currentPlans = await planBookQuery(id).select('owner plans.id plans.revision plans.updatedAt -_id');
+        const latest = await Game.findById(id).select('bop.revision bopReads').lean();
+        if (latest?.bop.revision !== game.bop.revision || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
+            || planVersions(plans) !== planVersions(currentPlans)) return null;
+    }
+    return { game, plans, createdAt };
+}
+
+async function exportGame(id, user, kind, authorize) {
+    let useTransaction = true;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        await transition(id, { authorize });
+        let snapshot;
+        if (useTransaction) {
+            const session = await Game.startSession();
+            try {
+                await session.withTransaction(async () => {
+                    snapshot = await readSnapshot(id, authorize, session);
+                }, { readConcern: { level: 'snapshot' }, readPreference: 'primary' });
+            } catch (error) {
+                if ((error.originalError?.code ?? error.code) !== 20) throw error;
+                useTransaction = false;
+            } finally { await session.endSession(); }
+        }
+        if (!useTransaction) snapshot = await readSnapshot(id, authorize);
+        if (!snapshot) continue;
+        const { game, plans, createdAt } = snapshot;
+        const state = game.bop;
+        if (state.status === 'active' && state.clockMode === 'session') {
+            const progress = measure(state, createdAt);
+            if (progress.rounds || progress.incomplete) continue;
+            state.sessionCursor = createdAt;
+            state.sessionRemainingMs = progress.remaining;
+        } else if (state.status === 'active' && Number.isSafeInteger(state.nextRoundAt) && state.nextRoundAt <= createdAt) continue;
+        const payload = { schemaVersion, createdAt, sourceId: String(id), sourceRevision: game.bop.revision,
+            name: game.name, exporter: user, sourceOwner: String(game.creator_id), kind, state, reads: game.bopReads || {},
+            plans: plans.map(book => ({ owner: String(book.owner), plans: book.plans })) };
+        return { payload, signature: sign(payload) };
+    }
+    throw new GameError('The game is changing. Try the export again.', 409);
+}
+
+async function previewBackup(backup, user, administrator) {
+    const { payload, signature } = backup || {};
+    requireRule(payload && typeof payload === 'object' && !Array.isArray(payload)
+        && Object.keys(payload).every(field => publicFields.includes(field)) && payload.schemaVersion === schemaVersion
+        && typeof signature === 'string' && /^[a-f0-9]{64}$/.test(signature), 'Invalid backup envelope.');
+    requireRule(timingSafeEqual(Buffer.from(sign(payload), 'hex'), Buffer.from(signature, 'hex')), 'The backup signature is invalid.');
+    requireRule(payload.exporter === user && (payload.kind === 'sandbox' && payload.sourceOwner === user
+        || payload.kind === 'competitive' && administrator), 'Only the authorized exporting account can recover this game.', 403);
+    const { state, reads, plans } = payload;
+    requireRule(validId(payload.sourceId) && validId(payload.sourceOwner) && whole(payload.createdAt)
+        && whole(payload.sourceRevision) && state?.revision === payload.sourceRevision && whole(state.roundNumber)
+        && typeof payload.name === 'string' && payload.name.length > 0 && payload.name.length <= 80
+        && ['lobby', 'active', 'paused', 'finished', 'terminated'].includes(state.status)
+        && [undefined, 'standard', 'custom', 'sandbox'].includes(state.mode)
+        && [undefined, 'timed', 'manual', 'session'].includes(state.clockMode)
+        && (state.startedAt === null || whole(state.startedAt)) && Array.isArray(state.players)
+        && Array.isArray(state.observers) && Array.isArray(plans), 'Invalid backup game metadata.');
+    const map = makeMap({ ...state.map, resourceSites: state.map.factories });
+    validateSettings(state.settings, {}, false, state.timingVersion);
+    validateSettings(state.pending || {}, state.settings, false, state.timingVersion);
+    const actors = new Set();
+    const occupied = new Set();
+    const members = new Set();
+    for (const actor of state.players) {
+        requireRule(validId(actor.id) && !actors.has(actor.id) && (actor.user === null || validId(actor.user) && !members.has(actor.user))
+            && typeof actor.name === 'string' && actor.name.length <= 80
+            && ['hp', 'ap', 'wood', 'metal', 'range'].every(field => whole(actor[field]))
+            && actor.hp <= state.settings.maxHp && actor.range <= state.settings.maxRange, 'Invalid actor or reserve.');
+        if (actor.position) position(map, actor.position);
+        if (actor.spawn) position(map, actor.spawn);
+        if (actor.hp > 0) {
+            requireRule(actor.position && !occupied.has(key(actor.position)), 'Living positions overlap.');
+            occupied.add(key(actor.position));
+        }
+        actors.add(actor.id);
+        if (actor.user) members.add(actor.user);
+    }
+    requireRule(state.players.length <= map.width * map.height && (state.winner === null || actors.has(state.winner))
+        && state.observers.every(observer => validId(observer) && !members.has(observer))
+        && reads && Object.keys(reads).every(actor => actors.has(actor))
+        && Object.keys(state.inbox || {}).every(actor => actors.has(actor)), 'Invalid backup membership or actor reference.');
+    for (const factory of state.map.factories) requireRule((factory.owner === null || actors.has(factory.owner))
+        && typeof factory.operational === 'boolean' && whole(factory.stored) && factory.stored <= state.settings.storageCap, 'Invalid factory state.');
+    for (const group of [state.forts, state.loot]) {
+        requireRule(Array.isArray(group) && group.length <= map.width * map.height, 'Invalid board objects.');
+        for (const tile of group) position(map, tile);
+    }
+
+    const accounts = new Set([payload.sourceOwner, ...members, ...state.observers, user]);
+    const existing = await User.find({ _id: { $in: [...accounts] } }).select('_id admin').lean();
+    requireRule(existing.length === accounts.size, 'One or more original accounts no longer exist. Recovery cannot remap them automatically.', 409);
+    const admins = new Set(existing.filter(account => account.admin === true).map(account => String(account._id)));
+    requireRule(state.observers.every(observer => admins.has(observer)), 'An original observer no longer has administrator privileges.', 409);
+    const planOwners = new Set();
+    for (const book of plans) {
+        requireRule(members.has(book.owner) && !planOwners.has(book.owner)
+            && Array.isArray(book.plans) && book.plans.length <= MAX_PLANS, 'Invalid backup plan ownership.');
+        planOwners.add(book.owner);
+        const planIds = new Set();
+        for (const plan of book.plans) {
+            const { id, updatedAt, checkpoint, round, ...input } = plan;
+            requireRule(validId(id) && !planIds.has(id) && whole(updatedAt) && whole(checkpoint) && whole(round)
+                && Number.isSafeInteger(input.revision) && input.revision > 0, 'Invalid saved plan metadata.');
+            validatePlan(input, { bop: state, size: { width: map.width, height: map.height } }, book.owner);
+            planIds.add(id);
+        }
+    }
+    if (payload.kind === 'competitive') requireRule(admins.has(user) && !members.has(user) && state.observers.includes(user),
+        'An enrolled nonparticipating administrator is required.', 403);
+    else requireRule(state.mode === 'sandbox', 'Only an owning sandbox controller can use this export.', 403);
+
+    return { payload, info: { name: payload.name, sourceId: payload.sourceId, revision: state.revision, status: state.status,
+        recoverAs: state.status === 'active' ? 'paused' : state.status, participants: state.players.map(actor => ({ name: actor.name, account: actor.user })),
+        observers: state.observers, owner: payload.sourceOwner, plans: plans.reduce((sum, book) => sum + book.plans.length, 0),
+        factories: state.map.factories.length } };
+}
+
+async function restoreBackup(verified) {
+    const now = Date.now();
+    const { payload } = verified;
+    const state = payload.state;
+    state.recovery = { sourceId: payload.sourceId, sourceRevision: payload.sourceRevision, sourceStatus: state.status, restoredAt: now };
+    if (state.status === 'active') {
+        state.status = 'paused';
+        state.remainingMs = Number.isSafeInteger(state.nextRoundAt) ? Math.max(0, state.nextRoundAt - payload.createdAt) : state.remainingMs;
+    }
+    state.nextRoundAt = null;
+    state.sessionCheckAt = null;
+    delete state.manualSession;
+    const name = (payload.name.slice(0, 69) + ' · Recovery').slice(0, 80);
+    // The staging marker keeps the invite, routes and scheduler closed until all plan books are written.
+    const game = await Game.createWithInviteCode({ name, creator_id: payload.sourceOwner, ruleset: VERSION,
+        size: { width: state.map.width, height: state.map.height }, hasStarted: state.startedAt !== null,
+        startedAt: state.startedAt === null ? undefined : new Date(state.startedAt), bop: state, bopReads: payload.reads,
+        deletion: { by: payload.exporter, reason: 'Recovery staging', holdUntil: new Date(now + 60 * 60 * 1000) } });
+    try {
+        if (payload.plans.length) await BopPlan.insertMany(payload.plans.map(book => ({ ...book, game: game._id })));
+        const result = await Game.updateOne({ _id: game._id, 'deletion.reason': 'Recovery staging' }, { $unset: { deletion: 1 } });
+        requireRule(result.nModified, 'Recovery did not commit.', 409);
+    } catch (error) {
+        await BopPlan.deleteMany({ game: game._id });
+        await Game.deleteOne({ _id: game._id, 'deletion.reason': 'Recovery staging' });
+        throw error;
+    }
+    return payload.kind === 'sandbox' ? '/play?game=' + game.id : '/admin/games/' + game.id;
+}
+
+module.exports = { exportGame, previewBackup, restoreBackup };

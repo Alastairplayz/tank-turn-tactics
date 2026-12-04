@@ -2,6 +2,7 @@ const { inRange } = require('../../public/js/game-engine/range-rules');
 const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts } = require('../../public/js/game-engine/bop-rules');
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
+const sessionClock = require('./session_clock');
 
 const occupiedByOther = (state, player, tile) => state.players.some(other =>
     other !== player && other.hp > 0 && sameTile(other.position, tile));
@@ -77,7 +78,7 @@ function move(state, actor, input) {
     for (const { x, y } of path) {
         actor.position = { x, y };
         const site = factoryAt(state, actor.position);
-        if (site?.operational && site.owner !== actor.id) captured.push({ x, y, resource: site.resource });
+        if (site?.operational && site.owner !== actor.id) captured.push({ x, y, resource: site.resource, previousOwner: site.owner });
         capture(state, actor);
     }
     return { details: { path: path.map(({ x, y, buildBridge }) => buildBridge ? [x, y, true] : [x, y]), cost, captured },
@@ -100,9 +101,10 @@ function attack(state, actor, input) {
     requireRule(Number.isSafeInteger(damage), 'Damage exceeds the supported integer range.');
     spend(actor, { ap: count * state.settings.attackCost });
     let remaining = damage;
+    let absorbed = 0;
     const fort = fortAt(state, target.position);
     if (fort) {
-        const absorbed = Math.min(remaining, fort.durability);
+        absorbed = Math.min(remaining, fort.durability);
         remaining -= absorbed;
         fort.durability -= absorbed;
         if (!fort.durability) state.forts.splice(state.forts.indexOf(fort), 1);
@@ -111,8 +113,10 @@ function attack(state, actor, input) {
     target.hp = Math.max(0, target.hp - remaining);
     const hpLost = hpBefore - target.hp;
     const defeated = target.hp === 0;
+    const lostFactories = defeated ? state.map.factories.filter(site => site.owner === target.id)
+        .map(({ x, y, resource }) => ({ x, y, resource })) : [];
     if (defeated) eliminate(state, target);
-    return { details: { target: target.id, count, damage, hpLost, defeated }, public: { target: target.id, defeated } };
+    return { details: { target: target.id, count, damage, hpLost, absorbed, defeated, lostFactories } };
 }
 
 function transfer(state, actor, input) {
@@ -122,7 +126,7 @@ function transfer(state, actor, input) {
     requireRule(Number.isSafeInteger(target[input.resource] + count), 'Recipient reserve exceeds the supported integer range.');
     spend(actor, { [input.resource]: count });
     target[input.resource] += count;
-    return { details: { target: target.id, resource: input.resource, count }, public: { target: target.id } };
+    return { details: { target: target.id, resource: input.resource, count } };
 }
 
 function transferBundle(state, actor, input) {
@@ -134,7 +138,28 @@ function transferBundle(state, actor, input) {
     }
     spend(actor, amounts);
     for (const [resource, amount] of Object.entries(amounts)) target[resource] += amount;
-    return { details: { target: target.id, amounts }, public: { target: target.id } };
+    return { details: { target: target.id, amounts } };
+}
+
+function collectionIssue(state, actor, site) {
+    if (!site?.operational || site.owner !== actor.id) return 'Choose an owned operational factory.';
+    const range = collectionRange(state.settings);
+    if (!inRange(actor.position, site, range)) return 'Factory is outside your collection radius of ' + range + ' tiles.';
+    if (!site.stored) return 'This factory has no stock ready to collect.';
+    return '';
+}
+
+function collectSites(actor, sites) {
+    const totals = { wood: 0, metal: 0 };
+    const collected = sites.map(site => {
+        totals[site.resource] += site.stored;
+        return { tile: { x: site.x, y: site.y }, resource: site.resource, amount: site.stored, owner: actor.id };
+    });
+    requireRule(Object.entries(totals).every(([resource, amount]) => Number.isSafeInteger(actor[resource] + amount)),
+        'The resulting reserves would exceed the supported integer range.');
+    for (const [resource, amount] of Object.entries(totals)) actor[resource] += amount;
+    for (const site of sites) site.stored = 0;
+    return collected;
 }
 
 function terrainAction(state, actor, input) {
@@ -176,13 +201,14 @@ function terrainAction(state, actor, input) {
             setTerrain(state.map, tile, 'R');
             return { details: { tile }, public: { tile } };
         case 'collectFactory': {
-            requireRule(factory?.operational && factory.owner === actor.id
-                && inRange(here, tile, collectionRange(rules)) && factory.stored > 0, 'Choose an owned factory with materials within one tile.');
-            const amount = factory.stored;
-            requireRule(Number.isSafeInteger(actor[factory.resource] + amount), 'The resulting reserve would exceed the supported integer range.');
-            actor[factory.resource] += amount;
-            factory.stored = 0;
-            return { details: { tile, resource: factory.resource, amount, owner: actor.id } };
+            const issue = collectionIssue(state, actor, factory);
+            requireRule(!issue, issue);
+            return { details: collectSites(actor, [factory])[0] };
+        }
+        case 'collectAllFactories': {
+            const sites = state.map.factories.filter(site => !collectionIssue(state, actor, site));
+            requireRule(sites.length, 'No owned factories in collection range have stock ready.');
+            return { details: { collected: collectSites(actor, sites) } };
         }
         case 'demolishFactory':
             requireRule(onTile && factory?.operational, 'Stand on an operational factory to demolish it.');
@@ -210,12 +236,14 @@ function terrainAction(state, actor, input) {
     }
 }
 
-function perform(state, user, input) {
-    return performAs(state, participant(state, user), input);
+function perform(state, user, input, now) {
+    return performAs(state, participant(state, user), input, now);
 }
 
-function performAs(state, actor, input) {
+function performAs(state, actor, input, now = Date.now()) {
     requireRule(state.status === 'active', 'The game is not accepting player actions.', 409);
+    requireRule(state.clockMode !== 'session' || sessionClock.view(state, now)?.open,
+        'Play is closed until the next session.', 409);
     requireRule(actor?.hp > 0, 'Only living participants can perform this action.', 403);
 
     switch (input.action) {

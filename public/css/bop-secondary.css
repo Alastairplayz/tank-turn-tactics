@@ -35,6 +35,8 @@ body.bop-secondary {
 .bop-secondary .setup-columns > :is(aside,div) { min-width: 0; }
 .bop-secondary .setup-columns > aside > .setup-group { margin: 0; border: 0; padding: 0; }
 .bop-secondary .setup-map-scroll { background: #181b19; }
+.bop-secondary #setup-session > label { display: grid; gap: .25rem; margin-block: .5rem; }
+.bop-secondary #setup-session :is(input,select) { width: min(100%, 14rem); }
 .bop-secondary .game-invitation .invite-code { width: 9.5ch; }
 .bop-secondary .bop-map .tile { min-height: 0; }
 .bop-secondary .section iframe { display: block; width: min(100%, 560px); height: auto; aspect-ratio: 16 / 9; border: 0; }

@@ -186,6 +186,7 @@
 .home-status.finished { color: #c6c6c0; }
 .home-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; background: currentColor; }
 .home-row-actions .home-action { min-width: 92px; white-space: nowrap; }
+.bop-home .home-row-actions .home-notifications { min-width: 44px; padding-inline: .5rem; }
 .home-manage { position: relative; }
 .bop-home .home-manage summary { min-width: 0; cursor: pointer; list-style: none; }
 .bop-home .home-manage[open] summary { background: #2a271e; color: var(--home-gold); }

@@ -37,7 +37,7 @@
     const actor = () => engine.find(view, actorId);
     const subject = () => engine.find(view, intelId);
     const target = () => view.players.find(player => player.alive && same(player.position, selected));
-    const canEdit = () => !readonly && review === null && !working;
+    const canEdit = () => !readonly && live?.status !== 'terminated' && review === null && !working;
     const asNumber = field => field.value === '' ? NaN : field.valueAsNumber;
 
     function describe(estimate, compact = false) {
@@ -381,6 +381,7 @@
         const on = same(active?.position, selected);
         const site = view.factories.find(factory => same(factory, selected));
         const options = [['upgrade', 'Upgrade range'], ['heal', 'Restore HP']];
+        if (view.factories.some(factory => factory.owner === actorId)) options.push(['collectAllFactories', 'Collect all available stock']);
         if (on) options.push(['buildFort', 'Build fortification'], ['demolishFort', 'Demolish fortification']);
         if (on && view.loot.some(cache => same(cache, selected))) options.push(['collectLoot', 'Collect loot']);
         if (site) {
@@ -766,6 +767,7 @@
         e('planning-toggle').setAttribute('aria-pressed', String(!root.hidden));
         if (!root.hidden) {
             if (!plan) create('snapshot');
+            if (live.status === 'terminated') { dirty = false; message('This game was terminated. Saved plans remain available for review.'); }
             try { await list(); } catch (error) { message(error.message); }
         }
     };

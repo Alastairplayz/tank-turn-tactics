@@ -23,7 +23,7 @@ async function finishDeletion(id, session) {
 async function removeGame(id, user, administrator, { confirm, revision, reason }) {
     const game = await Game.findOne({ _id: id, ruleset: VERSION, deletion: { $exists: false } }).lean();
     if (!game) {
-        const pending = await Game.exists({ _id: id, ruleset: VERSION, deletion: { $exists: true }, 'deletion.by': user });
+        const pending = await Game.exists({ _id: id, ruleset: VERSION, deletion: { $exists: true }, 'deletion.by': user, 'deletion.holdUntil': { $exists: false } });
         if (!pending || confirm !== true) throw new GameError('Game unavailable.', 404);
         await finishDeletion(id);
         return;
@@ -70,7 +70,9 @@ async function removeGame(id, user, administrator, { confirm, revision, reason }
 }
 
 async function reconcileDeletedGames() {
-    const games = Game.find({ deletion: { $exists: true } }).select('_id').lean().cursor();
+    const games = Game.find({ deletion: { $exists: true }, $or: [
+        { 'deletion.holdUntil': { $exists: false } }, { 'deletion.holdUntil': { $lte: new Date() } }
+    ] }).select('_id').lean().cursor();
     for await (const { _id } of games) await finishDeletion(_id);
 }
 
