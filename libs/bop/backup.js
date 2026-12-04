@@ -4,7 +4,7 @@ const User = require('../../models/UserModel');
 const BopPlan = require('../../models/BopPlan');
 const { GameError, makeMap, position, key } = require('./map');
 const { requireRule } = require('./actions');
-const { validateSettings } = require('./settings');
+const { validateSettings, INDUSTRY_VERSION } = require('./settings');
 const { validatePlan, MAX_PLANS, ID } = require('./plan_validation');
 const { VERSION, transition } = require('./store');
 const { measure } = require('./session_clock');
@@ -101,8 +101,9 @@ async function previewBackup(backup, user, administrator) {
         && (state.startedAt === null || whole(state.startedAt)) && Array.isArray(state.players)
         && Array.isArray(state.observers) && Array.isArray(plans), 'Invalid backup game metadata.');
     const map = makeMap({ ...state.map, resourceSites: state.map.factories });
-    validateSettings(state.settings, {}, false, state.timingVersion);
-    validateSettings(state.pending || {}, state.settings, false, state.timingVersion);
+    requireRule(state.economyVersion === undefined || state.economyVersion === INDUSTRY_VERSION, 'Invalid economy version.');
+    validateSettings(state.settings, {}, false, state.timingVersion, state.economyVersion);
+    validateSettings(state.pending || {}, state.settings, false, state.timingVersion, state.economyVersion);
     const actors = new Set();
     const occupied = new Set();
     const members = new Set();
@@ -126,6 +127,20 @@ async function previewBackup(backup, user, administrator) {
         && Object.keys(state.inbox || {}).every(actor => actors.has(actor)), 'Invalid backup membership or actor reference.');
     for (const factory of state.map.factories) requireRule((factory.owner === null || actors.has(factory.owner))
         && typeof factory.operational === 'boolean' && whole(factory.stored) && factory.stored <= state.settings.storageCap, 'Invalid factory state.');
+    if (state.economyVersion === INDUSTRY_VERSION) {
+        const ledger = state.industry;
+        const keys = new Set(map.factories.map(key));
+        requireRule(whole(state.settings.neutralAllowance)
+            && (state.startedAt === null || ledger?.round === state.roundNumber)
+            && (!ledger || ledger.round === state.roundNumber && ledger.claims && ledger.paid
+                && Object.entries(ledger.paid).every(([site, actor]) => keys.has(site) && actors.has(actor))
+                && Object.entries(ledger.claims).every(([actor, claims]) => actors.has(actor) && claims
+                    && Object.entries(claims).every(([site, amount]) => keys.has(site) && whole(amount) && amount <= 10))),
+            'Invalid factory entitlement ledger.');
+        requireRule((!state.opening || state.opening.economyVersion === state.economyVersion)
+            && (!state.sandboxOpening || state.sandboxOpening.economyVersion === state.economyVersion),
+            'Invalid opening economy.');
+    }
     for (const group of [state.forts, state.loot]) {
         requireRule(Array.isArray(group) && group.length <= map.width * map.height, 'Invalid board objects.');
         for (const tile of group) position(map, tile);

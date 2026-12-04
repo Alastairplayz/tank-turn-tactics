@@ -15,7 +15,8 @@ function commandInbox(getGame, self, controller) {
                 .map(([field, value]) => value + ' ' + field.toUpperCase()).join(', ');
             case 'captureFactory': case 'loseFactory': return (entry.action === 'captureFactory' ? 'Captured ' : 'Lost ')
                 + entry.resource + ' factory at ' + coordinateLabel(entry);
-            case 'rounds': return 'Rounds credited: ' + (entry.from === entry.to ? entry.to : entry.from + '–' + entry.to);
+            case 'rounds': return 'Rounds credited: ' + (entry.from === entry.to ? entry.to : entry.from + '–' + entry.to)
+                + (entry.amounts ? ' · Factory income: ' + entry.amounts.wood + ' wood, ' + entry.amounts.metal + ' metal' : '');
             case 'pause': return 'Administrator paused the game';
             case 'resume': return 'Administrator resumed the game';
             case 'terminate': return 'Game terminated · ' + entry.reason;

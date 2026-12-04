@@ -35,6 +35,7 @@ function deliver(state, event) {
         for (const player of state.players) if (player.user || state.mode === 'sandbox') send(player.id, {
             action: kind, from: kind === 'rounds' ? details.from : undefined,
             to: kind === 'rounds' ? details.to : undefined,
+            amounts: kind === 'rounds' ? details.industryIncome?.[player.id] : undefined,
             reason: kind === 'terminate' ? details.reason : undefined
         });
     }

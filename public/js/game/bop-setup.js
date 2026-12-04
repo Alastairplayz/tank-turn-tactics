@@ -84,6 +84,7 @@
         }).join(' · ') : '');
         text('setup-review', (clock() === 'manual' ? 'Manual clock' : clock() === 'session' ? 'Scheduled sessions · ' + label + ' per round' : 'Timed · ' + label)
             + ' · ' + all.startingAp + ' AP initially, ' + all.apIncome + ' AP per round · Starting wood ' + all.startingWood + ' · Starting metal ' + all.startingMetal + ' · HP ' + all.startingHp + '/' + all.maxHp
+            + (config.economyVersion ? ' · Owned factories +' + all.production + '/round · Neutral allowance ' + all.neutralAllowance + ' each within ' + all.factoryCollectionRange + ' tiles' : '')
             + ' · Range ' + all.baseRange + '→' + all.maxRange + ' · ' + map.size.width + '×' + map.size.height
             + (game ? ' · Rules v' + game.settingsVersion : '')
             + (diff.length && editable() ? ' · Unsaved: ' + diff.join(', ') : '')

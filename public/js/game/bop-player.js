@@ -96,9 +96,8 @@
             results.push(['demolishBridge', 'Demolish bridge', { ap: settings.demolishBridgeAp },
                 occupant()?._id && occupant()._id !== player._id ? 'Another unit occupies this bridge.' : '']);
         }
-        if (site?.operational && site.owner === player._id) {
-            results.push(['collectFactory', 'Collect factory stock', {}, !inRange(player.position, selected, bopRules.collectionRange(settings))
-                ? 'Factory outside collection radius.' : !site.stored ? 'No materials ready.' : '']);
+        if (site?.operational && (revisedIndustry() ? site.owner === null : site.owner === player._id)) {
+            results.push(['collectFactory', revisedIndustry() ? 'Collect neutral material' : 'Collect factory stock', {}, collectionReason(site)]);
         }
         if (on && site) results.push(site.operational ? ['demolishFactory', 'Demolish factory', { ap: settings.demolishFactoryAp }, '']
             : ['rebuildFactory', 'Rebuild factory', { ap: settings.rebuildFactoryAp, wood: settings.rebuildFactoryWood,
@@ -201,10 +200,20 @@
         e('live-bundle').hidden = mode !== 'transferBundle';
         section.querySelectorAll('[data-live-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode)));
     }
+    const revisedIndustry = () => game.economyVersion === bopRules.INDUSTRY_VERSION;
+    const nextOwnedRate = () => game.pending.production ?? game.settings.production;
+    const allowance = site => bopRules.allowance(game.industry, game.roundNumber, game.settings, site, self()._id);
     function factoryInfo() {
         const site = siteAt();
         if (!site) return '';
         const owner = game.players.find(p => p._id === site.owner)?.name || 'Neutral';
+        if (revisedIndustry()) {
+            const type = site.resource + ' factory';
+            if (!site.operational) return type + ' · Disabled';
+            if (!site.owner) return type + ' · Neutral · Radius ' + bopRules.collectionRange(game.settings)
+                + ' · Personal allowance ' + allowance(site) + ' remaining · ' + (collectionReason(site) || stateReason() || 'Available now');
+            return type + ' · ' + owner + (site.owner === self()._id ? ' · Automatic +' + nextOwnedRate() + ' per round · ' + nextProduction() : '');
+        }
         return site.resource + ' factory · ' + (site.operational ? owner : 'Disabled')
             + (site.operational && site.owner ? ' · Production ' + game.settings.production + ' per round' : '')
             + (site.stored === undefined ? '' : ' · Factory stock ' + site.stored + '/' + game.settings.storageCap)
@@ -238,16 +247,33 @@
             : coordinateLabel(selected) + (tile ? ' · ' + tile.name : ''));
     }
 
+    function nextProduction() {
+        if (game.status !== 'active') return 'Production suspended';
+        if (game.nextRoundAt) return 'Next production ' + new Date(game.nextRoundAt).toLocaleString();
+        return game.clockMode === 'manual' ? 'Next manual round' : 'Next accruing session round';
+    }
+
     function collectionReason(site) {
         if (!site.operational) return 'Disabled';
+        if (revisedIndustry() && site.owner !== null) return 'Automatic delivery';
         const range = bopRules.collectionRange(game.settings);
-        if (!inRange(self().position, site, range)) return 'Outside collection radius of ' + range + ' tiles';
+        if (!self().position || !inRange(self().position, site, range)) return 'Outside collection radius of ' + range + ' tiles';
+        if (revisedIndustry()) return allowance(site) ? '' : game.industry?.paid?.[tileKey(site)] === self()._id
+            ? 'Already received this round’s owned payout' : 'Already collected this round';
         return site.stored ? '' : 'No stock ready';
     }
 
     function industry() {
         const owned = game.factories.filter(site => site.owner === self()._id);
         const list = e('industry-sites');
+        const revised = revisedIndustry();
+        const neutral = revised ? game.factories.filter(site => site.operational && site.owner === null && self().position
+            && inRange(self().position, site, bopRules.collectionRange(game.settings))) : [];
+        if (revised) {
+            const rate = nextOwnedRate();
+            const totals = ['wood', 'metal'].map(field => (self().alive ? owned.filter(site => site.operational && site.resource === field).length * rate : 0) + ' ' + field);
+            write('industry-income', 'Owned income per round: ' + totals.join(' · ') + ' · ' + nextProduction());
+        }
         const stage = (action, target, title) => {
             if (hasDraft() && !window.confirm('Discard the pending order and prepare collection?')) return;
             clearOrder();
@@ -256,9 +282,9 @@
             draw();
         };
         const all = e('industry-all');
-        all.disabled = Boolean(stateReason()) || !owned.some(site => !collectionReason(site));
-        all.onclick = () => stage('collectAllFactories', undefined, 'Collect all available stock');
-        const rows = owned.map(site => {
+        all.disabled = Boolean(stateReason()) || !(revised ? neutral : owned).some(site => !collectionReason(site));
+        all.onclick = () => stage('collectAllFactories', undefined, revised ? 'Collect all available neutral materials' : 'Collect all available stock');
+        const rows = [...owned, ...neutral].map(site => {
             const row = document.createElement('li');
             const locate = document.createElement('button');
             locate.type = 'button';
@@ -276,7 +302,10 @@
             collect.textContent = reason || 'Collect free';
             collect.disabled = Boolean(stateReason() || reason);
             collect.onclick = () => stage('collectFactory', { x: site.x, y: site.y }, 'Collect ' + coordinateLabel(site));
-            row.append(factorySymbol(site.resource), ' ' + site.resource + ' · Stock ' + site.stored + '/' + game.settings.storageCap, locate, collect);
+            const summary = revised ? (site.owner ? ' · Automatic +' + nextOwnedRate() + ' per round'
+                : ' · Neutral · ' + allowance(site) + ' personal allowance left') : ' · Stock ' + site.stored + '/' + game.settings.storageCap;
+            row.append(factorySymbol(site.resource), ' ' + site.resource + summary, locate);
+            if (!revised || !site.owner) row.append(collect);
             return row;
         });
         list.replaceChildren(...rows);
@@ -401,7 +430,8 @@
 
     function draw() {
         const player = self();
-        const lights = e('live-factories').checked ? game.factories : game.factories.filter(site => same(site, selected));
+        const lights = game.factories.filter(site => (e('live-factories').checked || same(site, selected))
+            && (!revisedIndustry() || site.operational && !site.owner));
         const plan = order();
         const affordable = mode === 'move' && player.alive ? bopPath.affordable(game, player.position, player) : new Set();
         const pending = plan?.steps && player.position ? {
@@ -412,7 +442,9 @@
             highlight: tile => {
                 const classes = [];
                 if (lights.some(site => inRange(site, tile, bopRules.collectionRange(game.settings)))) classes.push('collection');
-                if (siteAt(tile)?.owner === player._id && siteAt(tile).stored > 0) classes.push('collect-ready');
+                const factory = siteAt(tile);
+                if (factory && player.alive && (revisedIndustry() ? !stateReason() && !collectionReason(factory)
+                    : factory.owner === player._id && factory.stored > 0)) classes.push('collect-ready');
                 if (player.alive && !same(player.position, tile)) {
                     if (mode === 'attack' && inRange(player.position, tile, player.effectiveRange)) {
                         classes.push(bopRules.shotBlocker(game.players, player.position, tile) ? 'blocked' : 'attack');
@@ -427,7 +459,8 @@
         clock();
         document.querySelector('.participant-count').textContent = game.players.length + ' participants';
         drawActingCard(e('your-stats'), player, 'HP ' + player.hp + '/' + game.settings.maxHp + ' · AP ' + player.ap + ' · Wood '
-            + player.wood + ' · Metal ' + player.metal + ' · Range ' + player.range + ' base / ' + player.effectiveRange + ' effective');
+            + player.wood + ' · Metal ' + player.metal + ' · Range ' + player.range + ' base / ' + player.effectiveRange + ' effective',
+            'Shield +' + (player.shield ?? 0) + ' · Effective HP ' + (player.hp + (player.shield ?? 0)));
         details();
         orders();
         displayHistory();

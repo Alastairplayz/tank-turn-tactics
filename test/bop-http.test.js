@@ -653,14 +653,14 @@ test('sandbox controller and ordinary invitees receive different combat scope; c
     players.forEach((player, index) => { player.position = positions[index]; });
     players[0].ap = 10;
     const captured = game.bop.map.factories.filter(site => site.y === 1 && [1, 3].includes(site.x));
-    captured.forEach(factory => { factory.owner = players[0].id; factory.stored = 2; });
+    expect(captured).toHaveLength(2);
     await Game.updateOne({ _id: id }, { $set: { 'bop.players': players, 'bop.map.factories': game.bop.map.factories } });
     const collect = { action: 'collectAllFactories', revision: game.bop.revision, actor: players[0].id };
     expect((await Promise.all([controller(box + '/action', 'POST', collect), controller(box + '/action', 'POST', collect)]))
         .map(item => item.status).sort()).toEqual([200, 409]);
     const collected = (await controller(box)).json();
-    expect(collected.players[0]).toMatchObject({ wood: 2, metal: 2 });
-    expect(collected.factories.filter(site => site.owner === players[0].id).map(site => site.stored)).toEqual([0, 0]);
+    expect(collected.players[0]).toMatchObject({ wood: 1, metal: 1 });
+    expect(collected.industry.claims[players[0].id]).toEqual({ '1,1': 1, '3,1': 1 });
     const hit = { action: 'attack', actor: players[0].id, target: players[4].id, amount: 1, revision: collected.revision };
     expect((await controller(box + '/action', 'POST', hit)).status).toBe(200);
     expect((await controller(box)).json().interventions.at(-1)).toMatchObject({ action: 'attack', actingId: players[0].id });
@@ -669,5 +669,41 @@ test('sandbox controller and ordinary invitees receive different combat scope; c
     expect(unrelated.publicLog).toEqual([]);
     expect(unrelated.notifications).toEqual([]);
     expect(unrelated.factories.every(site => !Object.hasOwn(site, 'stored'))).toBe(true);
+    expect(Object.keys(unrelated.industry.claims)).toEqual([players[5].id]);
+    expect(JSON.stringify(unrelated.industry)).not.toContain(players[0].id);
+    expect(unrelated.players[0]).not.toHaveProperty('shield');
     expect((await third(box)).status).toBe(404);
+
+    const thirdRead = (await third(path)).json();
+    const baseline = require('../public/js/game-engine/bop-planner').baseline(thirdRead);
+    const saved = await third(path + '/plans', 'POST', { name: 'Private entitlement baseline', notes: '', baseline, commands: [] });
+    expect(saved.status).toBe(201);
+    expect(Object.keys(saved.json().baseline.industry.claims)).toEqual([players[5].id]);
+    const prev = process.env.BOP_BACKUP_KEY;
+    process.env.BOP_BACKUP_KEY = 'isolated-industrial-backup';
+    try {
+        const exported = await controller(path + '/backup');
+        expect(exported.status).toBe(200);
+        const backup = exported.json();
+        const restored = await controller('/backup/recover', 'POST', {
+            backup, confirm: true, sourceRevision: backup.payload.sourceRevision
+        });
+        expect(restored.status).toBe(201);
+        const recoveredPath = '/game/' + restored.json().url.split('=').at(-1);
+        const copy = (await controller(recoveredPath + '/sandbox')).json();
+        const current = (await controller(box)).json();
+        expect(copy).toMatchObject({ economyVersion: 2, status: 'paused', industry: current.industry });
+        expect((await third(recoveredPath + '/plans')).json()).toHaveLength(1);
+        const resumed = await controller(recoveredPath + '/sandbox/control', 'POST', {
+            action:'resume', reason:'Recovery test', confirm:true, revision:copy.revision
+        });
+        expect(resumed.status).toBe(200);
+        expect((await controller(recoveredPath + '/sandbox/action', 'POST', {
+            action:'collectFactory', actor:players[0].id, target:{ x:1,y:1 }, revision:resumed.json().revision
+        })).status).toBe(400);
+        expect((await controller(path + '/backup')).status).toBe(200);
+    } finally {
+        if (prev === undefined) delete process.env.BOP_BACKUP_KEY;
+        else process.env.BOP_BACKUP_KEY = prev;
+    }
 });

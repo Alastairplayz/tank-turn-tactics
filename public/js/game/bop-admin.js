@@ -20,7 +20,7 @@
         const loot = state.loot.find(item => sameBopTile(item, selected));
         const owner = state.players.find(player => player.id === factory?.owner);
         element('admin-tile').textContent = [coordinateLabel(selected), bopTerrain[state.map.terrainRows[selected.y][selected.x]],
-            factory && factory.resource + ' · ' + (factory.operational ? owner?.name || 'Neutral' : 'Disabled') + ' · stock ' + factory.stored,
+            factory && factory.resource + ' · ' + (factory.operational ? owner?.name || 'Neutral' : 'Disabled') + (state.economyVersion ? '' : ' · stock ' + factory.stored),
             fort && 'Fortification ' + fort.durability, loot && 'Loot ' + loot.wood + ' wood, ' + loot.metal + ' metal'
         ].filter(Boolean).join(' · ');
     }
@@ -54,13 +54,15 @@
             button.onclick = () => choose(player);
             const range = player.range + (player.position && state.map.terrainRows[player.position.y][player.position.x] === 'M'
                 ? state.settings.mountainBonus : 0);
+            const shield = player.hp > 0 ? bopRules.shieldAt(state.forts, player.position) : 0;
             return [button, player.hp > 0 ? 'Alive' : player.position ? 'Eliminated' : 'Lobby',
-                player.position ? coordinateLabel(player.position) : '—', player.hp, player.ap, player.wood, player.metal,
+                player.position ? coordinateLabel(player.position) : '—', player.hp + '/' + state.settings.maxHp,
+                shield, player.hp + shield, player.ap, player.wood, player.metal,
                 player.range + ' / ' + range];
         });
         const target = element('admin-players');
         target.replaceChildren();
-        createTable(target, ['Name', 'State', 'Tile', 'HP', 'AP', 'Wood', 'Metal', 'Base/effective'], rows);
+        createTable(target, ['Name', 'State', 'Tile', 'HP', 'Shield', 'Effective HP', 'AP', 'Wood', 'Metal', 'Base/effective'], rows);
     }
     element('admin-filter').oninput = element('admin-sort').onchange = roster;
     for (const id of ['admin-target', 'admin-resource', 'admin-amount']) if (element(id)) element(id).oninput = reflect;

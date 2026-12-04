@@ -17,7 +17,7 @@ const membership = guarded(async (req, res, next) => {
     const user = String(req.user.id);
     const id = gameId(req);
     req.planGame = await Game.findOne({ _id: id, ruleset: VERSION, hasStarted: true, 'bop.players.user': user })
-        .select('name size bop.players bop.opening bop.status').lean();
+        .select('name size bop.players bop.opening bop.status bop.economyVersion').lean();
     if (!req.planGame) return res.sendStatus(404);
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.planGame.bop.status === 'terminated') {
         return res.status(409).send('Plans for terminated games are read-only.');

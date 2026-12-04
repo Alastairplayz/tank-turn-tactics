@@ -283,8 +283,8 @@
         const active = actor();
         const origins = active?.alive && active.position;
         const reach = origins && engine.effectiveBounds(view, active);
-        const factories = e('plan-all-factories').checked ? view.factories :
-            view.factories.filter(factory => same(selected, factory));
+        const factories = view.factories.filter(factory => (e('plan-all-factories').checked || same(selected, factory))
+            && (!view.economyVersion || factory.operational && !factory.owner));
         drawBopMap(board, mapState(), {
             selected, actor: actorId, onSelect: select,
             badge: player => ({
@@ -381,11 +381,13 @@
         const on = same(active?.position, selected);
         const site = view.factories.find(factory => same(factory, selected));
         const options = [['upgrade', 'Upgrade range'], ['heal', 'Restore HP']];
-        if (view.factories.some(factory => factory.owner === actorId)) options.push(['collectAllFactories', 'Collect all available stock']);
+        if (view.factories.some(factory => view.economyVersion ? factory.operational && !factory.owner : factory.owner === actorId)) {
+            options.push(['collectAllFactories', view.economyVersion ? 'Collect all available neutral materials' : 'Collect all available stock']);
+        }
         if (on) options.push(['buildFort', 'Build fortification'], ['demolishFort', 'Demolish fortification']);
         if (on && view.loot.some(cache => same(cache, selected))) options.push(['collectLoot', 'Collect loot']);
         if (site) {
-            options.push(['collectFactory', 'Collect factory']);
+            if (!view.economyVersion || !site.owner && site.operational) options.push(['collectFactory', view.economyVersion ? 'Collect neutral material' : 'Collect factory']);
             if (on) options.push(site.operational ? ['demolishFactory', 'Demolish factory'] : ['rebuildFactory', 'Rebuild factory']);
         }
         if (view.terrainRows[selected.y][selected.x] === 'B') options.push(['demolishBridge', 'Demolish bridge']);
@@ -526,7 +528,7 @@
             const owner = engine.find(view, factory.owner)?.name || 'Neutral';
             const info = document.createElement('p');
             info.textContent = factory.resource + ' factory · ' + owner + ' · ' + (factory.operational ? 'operational' : 'disabled')
-                + ' · Stock ' + describe(factory.stock);
+                + (view.economyVersion ? (factory.owner ? ' · Automatic income +' + view.settings.production + ' per round' : ' · Personal neutral collection') : ' · Stock ' + describe(factory.stock));
             blocks.push(info);
         }
         const note = view.annotations[key(selected)];
@@ -541,7 +543,7 @@
             options(fortState, [['unknown', 'Unknown fortification'], ['0', 'Assume no fortification'], ['1', 'Assume fortification']], fort === null ? 'unknown' : fort);
             blocks.push(fortState, actionButton('Apply fort assumption', () => apply({ type: 'fort', tile: selected,
                 value: fortState.value === 'unknown' ? null : Number(fortState.value) })));
-            if (factory) {
+            if (factory && !view.economyVersion) {
                 const input = document.createElement('input');
                 input.type = 'number';
                 input.min = '0';
@@ -595,8 +597,12 @@
             + (live && live.revision > plan.baseline.baseRevision ? ' · Live has advanced' : '')
             + (plan.parent ? ' · Forked from ' + plan.parent.name + ' at R' + plan.parent.round + ' #' + plan.parent.checkpoint : '')
             + (plan.updatedAt ? ' · Saved ' + new Date(plan.updatedAt).toLocaleString() : ''));
+        const shield = !active?.alive ? 0 : active.position ? engine.fortAt(view, active.position) : null;
+        const hp = active && bounds(active.stats.hp);
+        const protection = shield === null ? 'Scenario shield unknown · Effective HP unknown'
+            : 'Scenario shield +' + shield + ' · Effective HP ' + (hp ? [...new Set(hp.map(value => value + shield))].join('–') : 'unknown');
         drawActingCard(e('plan-acting-card'), active && { ...active, portrait: live?.players.find(player => player._id === active._id)?.portrait },
-            stats + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?'));
+            stats + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?'), protection);
         text('plan-selection', armed && target() ? active.name + ' → ' + target().name
             : 'Selected ' + coordinateLabel(selected) + (target() ? ' · ' + target().name : ''));
         e('plan-change-target').hidden = !armed || !target();

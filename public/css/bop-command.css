@@ -16,6 +16,8 @@ body.bop-command, body.bop-observer-command {
 .bop-command :is([data-live-mode="transferBundle"], [data-plan-mode="transferBundle"])[aria-pressed=true] { border-color: #a9cd9b; }
 .bop-command .bop-map :is(.unit-name, .axis) { color: #fff7e6; }
 .bop-command #primary-action:not(:disabled), .bop-command #plan-commit:not(:disabled) { background: #daba70; color: #17140d; border-color: #edce87; }
+.acting-shield { display: block; color: #bcd8f0; font-weight: 700; }
+.acting-shield:empty { display: none; }
 .bop-command .game-outcome { border-color: #d8b979; }
 .bop-command .game-outcome a { display: inline-block; }
 .bop-command .notification-menu { position: relative; max-width: min(22rem, 100%); }
