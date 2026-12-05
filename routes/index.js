@@ -4,7 +4,7 @@ const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const Bop = require('../controllers/BopController');
 const { defaultsFor, TIMING_VERSION, INDUSTRY_VERSION } = require('../libs/bop/settings');
-const { upgradePrice } = require('../public/js/game-engine/bop-rules');
+const { upgradePrice, councilBills } = require('../public/js/game-engine/bop-rules');
 const standardRules = defaultsFor(TIMING_VERSION, INDUSTRY_VERSION);
 const Backups = require('../controllers/BackupController');
 const defaultMap = require('../config/maps/riverlands-c.json');
@@ -75,7 +75,7 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
             return res.render('pages/game/terminated-lobby', { game, observer: false });
         }
         if (game.hasStarted) {
-            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game) });
+            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game), administrator:req.user.admin === true });
         } else {
             const isCreator = String(header.creator_id) === String(req.user.id) || Boolean(game.controller);
             if (game.ruleset === VERSION) res.render('pages/game/bop-lobby', { game, isCreator, setupConfig:Bop.formConfig(game), observer:false });
@@ -89,14 +89,14 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
 // Footer
 
 router.get('/rules', (req, res) => {
-    res.render('pages/game/rules', { game: null, standard: standardRules, upgradePrice });
+    res.render('pages/game/rules', { game:null,standard:standardRules,upgradePrice,councilBills });
 });
 
 router.get('/rules/:gameId', isLoggedIn, Bop.guarded(async (req, res) => {
     const id = Bop.gameId(req);
     const game = await Bop.playPage(req, id) || await getGame(id, req.user.id);
     if (!game || game.ruleset !== VERSION) return res.sendStatus(404);
-    res.render('pages/game/rules', { game, standard: standardRules, upgradePrice });
+    res.render('pages/game/rules', { game,standard:standardRules,upgradePrice,councilBills });
 }));
 
 router.get('/how-to-play', (req, res) => {
@@ -120,14 +120,18 @@ router.get('/admin/games/:gameId', isAdmin, Bop.adminPage);
 router.post('/admin/games/:gameId/observe', isAdmin, Bop.enroll);
 router.get('/admin/games/:gameId/lobby-data', isAdmin, Bop.observerLobbyData);
 router.get('/admin/games/:gameId/history', isAdmin, Bop.history);
+router.get('/admin/games/:gameId/admission',isAdmin,Bop.admissionEndpoint(true));
+router.post('/admin/games/:gameId/admission',isAdmin,Bop.admissionEndpoint(true));
 router.post('/admin/games/:gameId/control', isAdmin, Bop.edit);
 
 module.exports = (app) => {
     app.use('/', router)
     app.use('/auth', require('./auth_router.js'))
+    app.use('/admin/security', require('./security_admin_router'));
     app.use('/user', require('./user_router.js'))
     const plans = require('./plans_router');
     app.use('/game/:gameId/plans', plans.router);
+    app.use('/game/:gameId/sandbox/plans', plans.router);
     app.use('/admin/games/:gameId/plans', plans.observer);
     app.use('/game', require('./game_router.js'))
     app.use('/action', require('./action_router.js'))

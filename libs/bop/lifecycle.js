@@ -137,9 +137,11 @@ function accrueRounds(state, count) {
     const industryIncome = Object.create(null);
     const effective = { ...state.pending };
     let apIncome = 0;
+    const events = [];
     for (let index = 0; index < count && state.status === 'active'; index++) {
         state.roundNumber++;
         council.boundary(state);
+        events.push(...state.council.results.filter(event=>event.round===state.roundNumber));
         if (state.status !== 'active') break;
         state.roundNumber--;
         const details = accrueBase(state, 1, state.council.active);
@@ -154,7 +156,7 @@ function accrueRounds(state, count) {
         }
     }
     return { from, to:state.roundNumber, apIncome, effective, industryIncome,
-        council:state.council.results.filter(event => event.round >= from) };
+        council:events };
 }
 
 function accrueBase(state, count, law) {

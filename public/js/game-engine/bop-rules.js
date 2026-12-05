@@ -25,7 +25,7 @@ const bopRules = (() => {
         const bill = law && Object.hasOwn(councilBills, law.bill) && councilBills[law.bill];
         if (!bill) return settings;
         const effective = { ...settings };
-        for (const [field, delta] of Object.entries(bill.changes || {})) {
+        for (const [field, delta] of Object.entries(law.modifier?.changes || bill.changes || {})) {
             const floor = ['mountainCost','riverCost'].includes(field) ? 1 : 0;
             effective[field] = Math.max(floor, (effective[field] ?? 1) + delta);
         }
@@ -34,7 +34,7 @@ const bopRules = (() => {
     }
 
     function effectiveAttackRange(range, law) {
-        return Math.max(1, range + (law && Object.hasOwn(councilBills, law.bill) ? councilBills[law.bill].range || 0 : 0));
+        return Math.max(1, range + (law && Object.hasOwn(councilBills, law.bill) ? (law.modifier?.range ?? councilBills[law.bill].range) || 0 : 0));
     }
 
     function stepCost(settings, terrain, buildBridge = false) {

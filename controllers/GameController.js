@@ -94,11 +94,14 @@ module.exports.joinGameRequest = async function (req, res) {
                 return res.redirect(invitationUrl('/join', reference, 'sandbox'));
             }
             try {
-                await Bop.joinBop(game, req);
+                const updated = await Bop.joinBop(game,req);
+                if (!updated.bop.players.some(player=>player.user===String(req.user.id))) {
+                    return res.redirect(invitationUrl('/join',reference,'pending'));
+                }
                 return res.redirect(playUrl);
             } catch (error) {
                 if (!(error instanceof GameError)) throw error;
-                const code = error.status === 403 ? 'observer' : error.status === 409
+                const code = error.status === 403 ? (error.message.includes('rejoin') ? 'blocked' : 'observer') : error.status === 409
                     ? (game.bop.status === 'terminated' ? 'terminated' : error.message.includes('started') ? 'gameStarted' : 'unavailable') : 'name';
                 return res.redirect(invitationUrl('/join', reference, code));
             }
@@ -265,13 +268,13 @@ module.exports.deleteGameRequest = async (req, res) => {
 
 // The admin list exposes metadata only. Private state is on the observer route.
 module.exports.getAllGamesRequest = async (req, res) => {
-    const games = await Game.find().select('name ruleset hasStarted startedAt inviteCode creator_id bop.status bop.mode bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.user bop.observers').lean();
+    const games = await Game.find().select('name ruleset hasStarted startedAt inviteCode creator_id bop.status bop.mode bop.revision bop.roundNumber bop.nextRoundAt bop.clockMode bop.players.user bop.observers').lean();
     const user = String(req.user.id);
     const matches = OBJECT_ID_PATTERN.test(user) ? await Player.find({ user_id: user }).select('game_id').lean() : [];
     const legacyMemberships = new Set(matches.map(player => String(player.game_id)));
     res.json(games.map(game => ({
         ...listing(game, []), inviteCode: game.inviteCode,
-        participantCount:game.bop?.players?.length, round:game.bop?.roundNumber,
+        participantCount:game.bop?.players?.length, round:game.bop?.roundNumber, revision:game.bop?.revision,
         controller:game.bop?.mode==='sandbox' && String(game.creator_id)===user,
         observing: Boolean(game.bop?.observers?.includes(user)),
         participating: game.ruleset === VERSION ? game.bop.players.some(player => player.user === user)

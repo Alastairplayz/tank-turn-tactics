@@ -1,5 +1,7 @@
 const Game = require('../models/GameModel');
 const User = require('../models/UserModel');
+const { currentAdmin, operator, confirmed } = require('../libs/account_policy');
+const admission = require('../libs/bop/admission');
 const council = require('../libs/bop/council');
 const { portraitOwners } = require('../libs/bop/portraits');
 const { removeGame } = require('../libs/bop/game_cleanup');
@@ -7,11 +9,11 @@ const { notificationView } = require('../libs/bop/notifications');
 const { validateSchedule } = require('../libs/bop/session_clock');
 const { OBJECT_ID_PATTERN } = require('../libs/invitations');
 const { GameError, spawnCandidates } = require('../libs/bop/map');
-const { newState, findPlayer, participant, playerName, start, join } = require('../libs/bop/lifecycle');
+const { newState, findPlayer, participant, playerName, start } = require('../libs/bop/lifecycle');
 const { perform, performAs, requireRule } = require('../libs/bop/actions');
 const { adminCommand } = require('../libs/bop/admin');
 const { VERSION, transition } = require('../libs/bop/store');
-const { LOCKED_ACTIVE, INDUSTRY_VERSION, defaultsFor, MODES, boundsFor, unitsToSettings } = require('../libs/bop/settings');
+const { INDUSTRY_VERSION, defaultsFor, MODES, boundsFor, unitsToSettings } = require('../libs/bop/settings');
 const { scenario, demoRoster, stageDemonstration } = require('../libs/bop/demo');
 const { lobbySettings, addFictional, sandboxControl } = require('../libs/bop/setup');
 const { bopGame, sandboxGame } = require('../libs/game_dto');
@@ -86,10 +88,7 @@ async function create(req, res) {
         mode, map: mapPreset === undefined ? map : { ...map, resourceSites: map.factories }, settings, observer,
         clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
     if (mapPreset !== undefined || !map) state.mapPreset = mapPreset ?? 'riverlands-c';
-    if (!demo || ['political','endgame'].includes(demo.name)) {
-        const options = council.policy(demo ? {} : req.body.councilPolicy, mode === 'standard' || Boolean(demo));
-        council.initialize(state, options, demo ? 'riverlands-' + demo.name : undefined);
-    }
+    council.initialize(state,council.policy({},true),demo ? 'riverlands-' + demo.name : undefined);
     if (sandbox) {
         const names = demo ? demoRoster : req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
         requireRule(Array.isArray(names) && names.length <= spawnCandidates(state.map).length, 'Enter a valid fictional roster for this map.');
@@ -126,8 +125,7 @@ function controllerOnly(req) {
 
 function canEditLobby(req, state, game) {
     const user = String(req.user.id);
-    return canControl(req,state,game) || String(game.creator_id) === user && Boolean(participant(state,user))
-        || req.user.admin === true && state.observers?.includes(user) && !participant(state,user);
+    return canControl(req,state,game) || String(game.creator_id) === user && Boolean(participant(state,user));
 }
 
 function revisionRequired(state, input) {
@@ -165,7 +163,7 @@ const setup = guarded(async (req,res) => {
     const user = String(req.user.id);
     requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0, 'A current lobby revision is required.', 409);
     const game = await transition(gameId(req), {
-        authorize:(state,game) => requireRule(canEditLobby(req,state,game), 'Only the host or an enrolled observer can edit this lobby.',403),
+        authorize:(state,game) => requireRule(canEditLobby(req,state,game), 'Use the host controls or open Game Administration.',403),
         actor:user, action:'settings', revision:req.body.revision, apply:state => lobbySettings(state,req.body)
     });
     res.json({ revision:game.bop.revision, settingsVersion:game.bop.settingsVersion });
@@ -202,14 +200,14 @@ async function joinBop(game, req) {
             requireRule(!state.observers.includes(user), 'An observer cannot join as a participant.', 403);
             requireRule(state.status === 'lobby', 'This game has already started.', 409);
         },
-        apply: state => join(state, user, name) ? { details: { name } } : false
+        apply: (state,now) => participant(state,user) ? false : admission.requestJoin(state,user,name,now)
     });
 }
 
 async function startBop(req, id) {
     const actor = String(req.user.id);
     return transition(id, { actor, action: 'start', revision: req.body?.revision,
-        authorize: (state, game) => requireRule(canEditLobby(req,state,game), 'Only the host or an enrolled observer can start this lobby.',403),
+        authorize: (state, game) => requireRule(canEditLobby(req,state,game), 'Use the host controls or open Game Administration.',403),
         apply: (state, now) => {
             revisionRequired(state,req.body || {});
             const positions = start(state, now);
@@ -249,35 +247,98 @@ async function getObserved(req) {
     return transition(gameId(req), { authorize: observerOnly(req, String(req.user.id)) });
 }
 
+async function getManaged(req) {
+    await currentAdmin(req);
+    return transition(gameId(req));
+}
+
 const adminPage = guarded(async (req, res) => {
-    const game = await getObserved(req);
+    const game = await getManaged(req);
+    await operator(req,{ action:'game:inspect',subject:String(game._id),revision:game.bop.revision },async()=>{});
 
     if (game.bop.status === 'lobby') {
         const view = bopGame(game,null,await portraitOwners(game));
-        return res.render('pages/game/bop-lobby', { game:view, isCreator:true, setupConfig:formConfig(view), observer:true });
+        return res.render('pages/game/bop-lobby', { game:view, isCreator:true, setupConfig:formConfig(view), observer:true, management:true });
     }
-    if (game.bop.status === 'terminated' && !game.hasStarted) {
-        return res.render('pages/game/terminated-lobby', { game: bopGame(game, null), observer: true });
-    }
-    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(game.bop) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: LOCKED_ACTIVE,
+    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(game.bop) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: new Set(),
         setupConfig: formConfig({ ...game.bop, ruleset: VERSION }) });
 });
 
+function admissionEndpoint(asAdmin) {
+    return guarded(async (req,res) => {
+        const id = gameId(req);
+        const user = String(req.user.id);
+        if (asAdmin) await currentAdmin(req);
+        const authorize = (state,game) => requireRule(state.status === 'lobby' && state.mode !== 'sandbox'
+            && (asAdmin || String(game.creator_id) === user && participant(state,user)), 'Admission controls are unavailable.',404);
+        if (req.method === 'GET') {
+            const game = await transition(id,{authorize});
+            const state = game.bop;
+            return res.json({ revision:state.revision, admission:state.admission || {policy:'invitation',pending:[],blocked:[]},
+                roster:state.players.filter(player=>player.user && player.user!==String(game.creator_id))
+                    .map(player=>({user:player.user,name:player.name})) });
+        }
+        const { revision,action } = req.body;
+        const reason = confirmed(req.body);
+        requireRule(Number.isSafeInteger(revision) && revision>=0,'A current revision is required.',409);
+        const apply = async () => {
+            if (asAdmin) await currentAdmin(req);
+            const updated = await transition(id,{authorize,revision,actor:user,action:'admission:'+action,
+                apply:(state,now,game)=>{
+                    const event = admission.administer(state,req.body,game);
+                    return { ...event,details:{...event.details,reason} };
+                }});
+            return {value:updated.bop.revision};
+        };
+        const value = asAdmin ? await operator(req,{action:'game:admission',subject:id,reason,revision},apply) : (await apply()).value;
+        res.json({revision:value});
+    });
+}
+
 const edit = guarded(async (req, res) => {
+    await currentAdmin(req);
     const user = String(req.user.id);
-    const name = req.body.action;
-    requireRule(typeof name === 'string', 'Choose an admin action.');
-    const game = await transition(gameId(req), { authorize: observerOnly(req, user), actor: user, action: name,
-        revision: req.body.revision, apply: (state, now) => {
-            if ((typeof name === 'string' && name.startsWith('council')) || ['forceRound', 'terminate'].includes(name) || state.clockMode === 'session' && ['pause','resume'].includes(name)) requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0, 'A current revision is required.', 409);
-            if (state.mode && state.status === 'lobby' && ['map','settings'].includes(name)) throw new GameError('Use the shared lobby settings editor.');
-            return adminCommand(state, req.body, now);
-        } });
-    res.json({ revision: game.bop.revision });
+    const id = gameId(req);
+    const { action:name, revision, gameName } = req.body;
+    requireRule(typeof name === 'string' && /^[a-zA-Z]{1,30}$/.test(name), 'Choose an admin action.');
+    requireRule(Number.isSafeInteger(revision) && revision >= 0, 'A current revision is required.',409);
+    const reason = confirmed(req.body);
+    const game = await operator(req,{action:'game:'+name,subject:id,reason,revision},async()=>{
+        await currentAdmin(req);
+        let details;
+        const updated = await transition(id,{ actor:user,action:name,revision,apply:(state,now,document) => {
+            requireRule(!['terminate','reset'].includes(name) || gameName === document.name, 'Enter the exact game name to confirm this action.');
+            if (name === 'start') {
+                const positions = start(state,now);
+                details = { old:'lobby',new:'active',positions,staging:stageDemonstration(state,now),reason };
+                return { details,public:{} };
+            }
+            if (name === 'setup') {
+                const event = lobbySettings(state,req.body.setup);
+                details = event && { ...event.details, reason };
+                return event && { ...event,details };
+            }
+            if (name === 'reset') {
+                const event = sandboxControl(state,req.body,now);
+                details = event.details;
+                return event;
+            }
+            const event = adminCommand(state,req.body,now,true);
+            details = event.details;
+            return event;
+        }});
+        return { value:updated, journal:{ revision:updated.bop.revision, round:updated.bop.roundNumber,
+            ...(details ? { changed:Object.keys(details).filter(key=>key!=='reason'),
+                ...(['settings','adjust','correction','terminate','restoreActor'].includes(name)
+                    ? {before:details.old,after:details.new} : {}) } : {}) } };
+    });
+    res.json({ revision:game.bop.revision });
 });
 
 const history = guarded(async (req, res) => {
-    const { bop } = await getObserved(req);
+    const managed = await getManaged(req);
+    const { bop } = managed;
+    await operator(req,{ action:'game:history',subject:String(managed._id),revision:bop.revision },async()=>{});
     res.set('Cache-Control', 'no-store');
     if (req.query.format !== 'csv') return res.attachment('game-audit.json').json(bop.audit);
     // Prefix potentially formula-like text for spreadsheet-safe manual export.
@@ -294,14 +355,25 @@ const history = guarded(async (req, res) => {
 });
 
 async function remove(req, res) {
-    await removeGame(gameId(req), String(req.user.id), req.user.admin === true, req.body);
+    const id = gameId(req);
+    const user = String(req.user.id);
+    if (req.user.admin && req.body.administration === true) {
+        await currentAdmin(req);
+        const reason = confirmed(req.body);
+        const game = await Game.findById(id).select('name ruleset').lean();
+        requireRule(game?.ruleset === VERSION && req.body.gameName === game.name, 'Enter the exact game name to confirm deletion.');
+        await operator(req,{action:'game:delete',subject:id,reason,revision:req.body.revision},async()=>{
+            await currentAdmin(req);
+            await removeGame(id,user,true,req.body,true);
+        });
+    } else await removeGame(id,user,false,req.body);
     res.sendStatus(204);
 }
 
 const portrait = guarded(async (req, res) => {
     const game = await Game.findOne({ _id: gameId(req), ruleset: VERSION }).select('creator_id bop.mode bop.players bop.observers').lean();
     const user = String(req.user.id);
-    if (!game || (!participant(game.bop, user) && !(req.user.admin === true && game.bop.observers?.includes(user)) && !canControl(req,game.bop,game))) {
+    if (!game || (!participant(game.bop,user) && req.user.admin!==true && !canControl(req,game.bop,game))) {
         return res.sendStatus(404);
     }
     const target = game.bop.players.find(player => player.id === req.params.playerId);
@@ -312,7 +384,7 @@ const portrait = guarded(async (req, res) => {
 });
 
 const observerLobbyData = guarded(async (req,res) => {
-    const game = await getObserved(req);
+    const game = await getManaged(req);
     res.json(bopGame(game,null,await portraitOwners(game)));
 });
 
@@ -369,4 +441,4 @@ const readNotifications = guarded(async (req, res) => {
     throw new GameError('The inbox changed. Refresh and try again.', 409);
 });
 
-module.exports = { councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };
+module.exports = { admissionEndpoint, canControl, councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };

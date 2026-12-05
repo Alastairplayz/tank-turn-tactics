@@ -4,8 +4,8 @@
     <form>
         <label>Reason <input name="reason" required maxlength="300"></label>
         <div class="setup-grid">
-            <% for (const [key,label] of [['enabled','Enable Council'],['events','Supply drops'],['collective','Collective victory'],['stats','Publish postgame statistics']]) { %>
-                <% if (key !== 'stats' || councilLobby) { %><label><input type="checkbox" name="<%= key %>" <%= councilPolicy[key] ? 'checked' : '' %>> <%= label %></label><% } %>
+            <% for (const [key,label] of [['enabled','Enable Council'],['jury','Jury AP awards'],['legislation','Legislation'],['events','Supply drops'],['collective','Collective victory'],['stats','Publish postgame statistics']]) { %>
+                <% if (key !== 'stats' || councilLobby) { %><label><input type="checkbox" name="<%= key %>" <%= (councilPolicy[key] ?? ['jury','legislation'].includes(key)) ? 'checked' : '' %>> <%= label %></label><% } %>
             <% } %>
         </div>
         <button type="submit" value="councilPolicy">Save council policy</button>

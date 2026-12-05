@@ -9,7 +9,7 @@
     const effective = () => bopRules.effectiveSettings(view.settings,view.law);
     const trace = (state,from,path,reserves) => bopPath.trace({ ...state, settings:effective() },from,path,reserves);
     let live = e('bop-data') ? JSON.parse(e('bop-data').textContent) : null;
-    const endpoint = live && '/game/' + live._id + '/plans';
+    const endpoint = live && '/game/' + live._id + (live.controller ? '/sandbox' : '') + '/plans';
     let plan;
     let latest;
     let view;
@@ -99,7 +99,9 @@
     }
 
     function create(stage) {
-        const baseline = engine.baseline(live, stage);
+        const baseline = engine.baseline(live,stage,live.controller ? (
+            live.players.find(player=>player.fictional && player._id===e('sandbox-actor')?.value)
+            || live.players.find(player=>player.fictional && player.alive) || live.players.find(player=>player.fictional))?._id : undefined);
         setPlan({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
             notes: '', commands: [], baseline, parent: null }, true);
     }
@@ -288,7 +290,7 @@
         const factories = view.factories.filter(factory => (e('plan-all-factories').checked || same(selected, factory))
             && (!view.economyVersion || factory.operational && !factory.owner));
         drawBopMap(board, mapState(), {
-            selected, actor: actorId, onSelect: select,
+            selected, actor: actorId, onSelect: select, supplyRadius:e('plan-supply-radius').checked,
             badge: player => ({
                 text: e('plan-expanded').checked ? ['ap', 'wood', 'metal'].map(field => describe(player.stats[field], true)).join('/') : describe(player.stats.ap, true),
                 label: fields.map(field => field.toUpperCase() + ' ' + describe(player.stats[field])).join('; ')
@@ -393,10 +395,35 @@
             if (on) options.push(site.operational ? ['demolishFactory', 'Demolish factory'] : ['rebuildFactory', 'Rebuild factory']);
         }
         if (view.terrainRows[selected.y][selected.x] === 'B') options.push(['demolishBridge', 'Demolish bridge']);
-        e('plan-tile-actions').replaceChildren(...options.map(([type, name]) => actionButton(name, () => {
+        const drops = view.drops?.filter(drop=>rangeRules.inRange(drop.tile,selected,1)) || [];
+        if (drops.length) describeSelectedDrops(drops,active);
+        else text('plan-supply-status','');
+        e('plan-tile-actions').replaceChildren(...drops.map(drop => {
+            const order = { type:'collectDrop',actor:actorId,drop:drop.id };
+            const reason = engine.run(view,order,true).error;
+            return actionButton(reason ? 'Drop #' + drop.id + ' · ' + reason : 'Preview projected collection #' + drop.id,
+                () => { pending = order; drawOrders(true); }, !canEdit() || Boolean(reason));
+        }), ...options.map(([type, name]) => actionButton(name, () => {
             pending = { type, actor: actorId, tile: selected };
             drawOrders(true);
         }, !canEdit())));
+    }
+
+    function describeSelectedDrops(drops, actor) {
+        text('plan-supply-status',drops.map(drop => {
+            const distance = actor?.position ? Math.hypot(actor.position.x-drop.tile.x,actor.position.y-drop.tile.y) : null;
+            const reward = Object.entries(drop.reward).map(([field,amount]) => amount + ' ' + field.toUpperCase()).join(', ');
+            return 'Projected drop #' + drop.id + ' · ' + engine.dropStatus(drop,view.round) + ' · ' + reward
+                + ' · Arrives R' + drop.arrival + ', expires R' + drop.expires
+                + (distance === null ? '' : ' · Distance ' + Number(distance.toFixed(2)));
+        }).join(' | '));
+    }
+
+    function refreshDropAdvisory() {
+        const current = live && engine.publicDrops(live);
+        const stale = current && plan.baseline.drops?.some(drop =>
+            !current.some(item => JSON.stringify(item) === JSON.stringify(drop)));
+        text('plan-drop-advisory',stale ? 'Live supply drops changed. This plan keeps its recorded assumptions.' : '');
     }
 
     function draftSummary(player) {
@@ -605,6 +632,7 @@
 
     function render(updateIntel) {
         if (!view) return;
+        refreshDropAdvisory();
         updateDirectory(view.players.map(player => ({ ...player, portrait: live?.players.find(item => item._id === player._id)?.portrait })));
         const active = actor();
         const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
@@ -700,7 +728,7 @@
             plan = saved;
             dirty = false;
             await list();
-            message(hasIntelDrafts() ? 'Saved applied estimates. Unapplied intelligence drafts remain local.' : 'Saved. Enrolled observers can review this copy.');
+            message(hasIntelDrafts() ? 'Saved applied estimates. Unapplied intelligence drafts remain local.' : live.controller ? 'Saved in your private sandbox plans.' : 'Saved. Enrolled observers can review this copy.');
         } catch (error) { message(error.message); }
         finally { working = false; render(true); }
     }
@@ -737,7 +765,7 @@
         drawOrders();
     }; });
     ['plan-amount', 'plan-send-ap', 'plan-send-wood', 'plan-send-metal'].forEach(id => { e(id).oninput = () => drawOrders(); });
-    ['plan-show-arrows', 'plan-combine-arrows', 'plan-all-factories', 'plan-expanded', 'plan-arrow-round',
+    ['plan-show-arrows', 'plan-combine-arrows', 'plan-all-factories', 'plan-supply-radius', 'plan-expanded', 'plan-arrow-round',
         'plan-arrow-type', 'plan-forecast', 'plan-outcome', 'plan-bridge'].forEach(id => { e(id).onchange = () => drawOrders(true); });
     e('plan-actor').onchange = event => { chooseActor(event.target.value); render(true); };
     e('plan-intel-actor').onchange = event => { intelId = event.target.value; showIntel(); };
@@ -781,6 +809,7 @@
     document.addEventListener('bop-live', event => {
         live = event.detail;
         if (plan && !root.hidden) {
+            refreshDropAdvisory();
             text('plan-round', 'Live R' + live.roundNumber + ' · Baseline R' + plan.baseline.round
                 + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
         }

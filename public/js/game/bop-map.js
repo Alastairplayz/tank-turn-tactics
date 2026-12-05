@@ -48,7 +48,7 @@ function drawActingCard(container, player, stats, protection = '') {
     container.querySelector('.acting-shield').textContent = protection;
 }
 
-function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, overlay } = {}) {
+function drawBopMap(container, state, { selected, actor, highlight = () => '', onSelect, badge, overlay, supplyRadius = false } = {}) {
     const focusKey = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const { width, height } = state.size;
     container.style.setProperty('--columns', width);
@@ -57,6 +57,12 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
     const factories = index(state.factories);
     const forts = index(state.forts);
     const loot = index(state.loot);
+    const projected = Array.isArray(state.drops);
+    const drops = projected ? state.drops.map(drop => ({ ...drop, status:bopPlanner.dropStatus(drop,state.round) }))
+        : [state.council?.drop && { ...state.council.drop, status:'active' },
+            state.council?.upcoming && { ...state.council.upcoming, status:'announced' }].filter(Boolean);
+    const visibleDrops = drops.filter(drop => !drop.claimed && ['active','announced'].includes(drop.status));
+    const dropMarkers = new Map(visibleDrops.map(drop => [tileKey(drop.tile),drop]));
     const players = new Map(state.players.filter(player => player.alive && player.position)
         .map(player => [tileKey(player.position), player]));
     const eliminated = new Map();
@@ -66,7 +72,7 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
         if (!eliminated.has(key)) eliminated.set(key, []);
         eliminated.get(key).push(player);
     }
-    const blocked = new Set([...factories.keys(), ...players.keys(), ...forts.keys(), ...loot.keys()]);
+    const blocked = new Set([...factories.keys(), ...players.keys(), ...forts.keys(), ...loot.keys(), ...dropMarkers.keys()]);
     const banners = new Map();
     const axis = label => {
         const cell = document.createElement('span');
@@ -87,10 +93,10 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
             const factory = factories.get(key);
             const casualties = eliminated.get(key) || [];
             const stock = factory && actor && factory.owner === actor ? factory.stored : undefined;
+            const drop = dropMarkers.get(key);
             const features = [
                 factory && factoryName(factory.resource),
-                state.council?.drop && !state.council.drop.claimed && sameBopTile(state.council.drop.tile,position) && 'Supply drop',
-                state.council?.upcoming && sameBopTile(state.council.upcoming.tile,position) && 'Scheduled supply drop',
+                drop && (projected ? 'Projected ' : '') + (drop.status === 'active' ? 'supply drop' : 'announced drop, arrives at R' + drop.arrival),
                 forts.has(key) && 'fortification',
                 loot.has(key) && 'loot',
                 ...(casualties.length ? ['Eliminated: ' + casualties.map(unit => unit.name).join(', ')] : []),
@@ -159,8 +165,20 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
                 building.append(factorySymbol(factory.resource));
                 tile.append(building);
             }
-            const activeDrop = state.council?.drop;
-            if (activeDrop && !activeDrop.claimed && sameBopTile(activeDrop.tile, position)) tile.classList.add('supply-drop');
+            const coverage = supplyRadius && visibleDrops.filter(item=>rangeRules.inRange(item.tile,position,1));
+            if (coverage?.length) {
+                const boundary = document.createElement('span');
+                boundary.className = 'supply-radius ' + (coverage.some(item=>item.status==='active') ? 'active' : 'announced');
+                boundary.setAttribute('aria-hidden','true');
+                tile.append(boundary);
+            }
+            if (drop) {
+                const marker = document.createElement('span');
+                marker.className = 'supply-marker ' + drop.status;
+                marker.setAttribute('aria-hidden','true');
+                marker.textContent = drop.status === 'announced' ? 'R'+drop.arrival : '▣';
+                tile.append(marker);
+            }
             const markers = [forts.has(key) && '◇', loot.has(key) && '▣', stock > 0 && (stock >= state.settings?.storageCap ? '■' : '•')].filter(Boolean);
             if (markers.length) {
                 const mark = document.createElement('small');

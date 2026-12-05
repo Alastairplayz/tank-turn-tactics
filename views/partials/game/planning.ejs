@@ -3,6 +3,7 @@
         <strong>Planning · hypothetical only</strong>
         <span id="plan-round"></span>
         <span id="plan-meta"></span>
+        <p id="plan-drop-advisory" role="status"></p>
         <div id="plan-acting-card" class="acting-card"></div>
         <% if (!readonlyPlan) { %>
         <div class="plan-tools">
@@ -40,13 +41,14 @@
                     <label><input type="checkbox" id="plan-show-arrows" checked> Plan arrows</label>
                     <label><input type="checkbox" id="plan-combine-arrows" checked> Combine arrows</label>
                     <label><input type="checkbox" id="plan-all-factories"> All collection radii</label>
+                    <label><input type="checkbox" id="plan-supply-radius" checked> Supply drop radius</label>
                     <label><input type="checkbox" id="plan-expanded"> Expanded reserves</label>
                     <label>Arrow round <select id="plan-arrow-round"></select></label>
                     <label>Arrow type <select id="plan-arrow-type"><option value="">All</option><option value="move">Movement</option><option value="attack">Attack</option><option value="transferBundle">Transfer</option></select></label>
                 </details>
             </div>
             <div class="bop-grid-scroll command-map-scroll"><div id="plan-map" class="bop-map" aria-label="Hypothetical command map"></div></div>
-            <p class="bop-legend">Solid reach = guaranteed within estimates · Dashed reach = possible · Dashed arrows = pending</p>
+            <p class="bop-legend">Solid reach = guaranteed within estimates · Dashed reach = possible · Dashed arrows = pending · Crates show recorded drops only. Future announcements are unknown.</p>
         </section>
         <aside id="plan-orders-anchor">
             <nav class="workspace-tabs" aria-label="Planning workspace">
@@ -88,7 +90,7 @@
                     <p id="plan-forecast-message"></p>
                     <button type="button" id="plan-wait" hidden>Advance scenario only</button>
                 </details>
-                <div id="plan-tile-actions"></div>
+                <p id="plan-supply-status"></p><div id="plan-tile-actions"></div>
             </section>
             <section class="bop-panel" data-plan-pane="intel" hidden>
                 <h2>Intelligence</h2>

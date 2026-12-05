@@ -47,9 +47,9 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
     } catch (error) { throw new GameError(error.message); }
 }
 
-function validateBaseline(value, game, owner) {
+function validateBaseline(value, game, owner, controller) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
-        'settings', 'law', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
+        'settings', 'law', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot', 'drops'], 'baseline');
     check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
         && (!value.annotations || !Object.keys(value.annotations).length)
         && ['snapshot', 'opening', 'starting'].includes(value.stage) && typeof value.finished === 'boolean'
@@ -65,15 +65,27 @@ function validateBaseline(value, game, owner) {
     check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed','session'].includes(value.clockMode)
         && (value.epoch === undefined || integer(value.epoch,1)), 'Invalid baseline timing or epoch.');
     if (value.law !== undefined) {
-        object(value.law, ['bill','expires'], 'temporary law');
-        check(Object.hasOwn(councilBills,value.law.bill) && integer(value.law.expires,value.round+1,value.round+2)
+        object(value.law, ['bill','expires','modifier'], 'temporary law');
+        check(Object.hasOwn(councilBills,value.law.bill) && integer(value.law.expires,value.round+1,value.round+12)
             && councilBills[value.law.bill].duration > 0, 'Invalid temporary law.');
+        if (value.law.modifier !== undefined) {
+            const base = councilBills[value.law.bill];
+            const modifier = value.law.modifier;
+            object(modifier,['changes','range'],'temporary law modifier');
+            if (modifier.changes !== undefined) {
+                object(modifier.changes,Object.keys(base.changes || {}),'temporary law prices');
+                check(Object.values(modifier.changes).every(delta=>integer(delta,-10,10)),'Invalid price modifier.');
+            }
+            if (modifier.range !== undefined) check(base.range && integer(modifier.range,-10,10),'Invalid range modifier.');
+        }
     }
     object(value.pending, [...BOUNDARY_KEYS], 'pending rules');
     validateSettings(value.pending, settings, false, value.timingVersion, value.economyVersion);
     const players = new Map(game.bop.players.map(p => [p.id, p]));
     const self = players.get(value.self);
-    check(self?.user === owner && Array.isArray(value.players) && value.players.length <= players.size, 'Invalid baseline members.');
+    const authorized = controller ? game.bop.mode === 'sandbox' && self?.fictional === true && self.user === null
+        && integer(value.epoch,1,game.bop.epoch) : self?.user === owner;
+    check(authorized && Array.isArray(value.players) && value.players.length <= players.size, 'Invalid baseline members.');
     check(value.winner === null || players.has(value.winner), 'Invalid winner.');
     const ids = new Set();
     const tiles = new Set();
@@ -90,7 +102,7 @@ function validateBaseline(value, game, owner) {
         object(actor.stats, fields, 'reserve');
         const stats = Object.fromEntries(fields.map(field => {
             const entry = estimate(actor.stats[field], field, settings, actor.alive, 'assumed');
-            check(actor._id === value.self || entry.source !== 'observed' || (field === 'hp' && !actor.alive && entry.value === 0),
+            check(actor._id === value.self || controller && live.fictional && live.user === null || entry.source !== 'observed' || (field === 'hp' && !actor.alive && entry.value === 0),
                 'An opponent cannot have private observed estimates.');
             return [field, entry];
         }));
@@ -100,13 +112,15 @@ function validateBaseline(value, game, owner) {
     if (value.economyVersion === INDUSTRY_VERSION) {
         object(value.industry, ['round', 'claims', 'paid'], 'factory ledger');
         check(value.industry.round === value.round && integer(settings.neutralAllowance, 1, 10), 'Invalid neutral factory rules.');
-        object(value.industry.claims, [value.self], 'personal claims');
+        const authorized = controller ? [...players.values()].filter(actor=>actor.fictional && actor.user===null).map(actor=>actor.id) : [value.self];
+        object(value.industry.claims,authorized,'personal claims');
         const sites = map.factories.map(key);
-        const claims = value.industry.claims[value.self] || {};
-        object(claims, sites, 'claimed sites');
-        object(value.industry.paid, sites, 'paid sites');
-        check(Object.values(claims).every(amount => integer(amount, 1, 10))
-            && Object.values(value.industry.paid).every(actor => actor === value.self), 'Invalid personal factory entitlement.');
+        for (const claims of Object.values(value.industry.claims)) {
+            object(claims,sites,'claimed sites');
+            check(Object.values(claims).every(amount=>integer(amount,1,10)),'Invalid personal factory entitlement.');
+        }
+        object(value.industry.paid,sites,'paid sites');
+        check(Object.values(value.industry.paid).every(actor=>authorized.includes(actor)),'Invalid personal factory entitlement.');
     } else check(value.industry === undefined, 'Legacy plans do not track factory entitlements.');
     const factories = value.factories.map(site => {
         object(site, ['x', 'y', 'resource', 'operational', 'owner', 'stock'], 'factory');
@@ -128,7 +142,31 @@ function validateBaseline(value, game, owner) {
         return { x: cache.x, y: cache.y, wood: estimate(cache.wood, 'wood', settings, true, 'unknown'),
             metal: estimate(cache.metal, 'metal', settings, true, 'unknown') };
     });
-    return { ...value, players: actors, settings, factories, loot, annotations: {} };
+    const drops = value.drops === undefined ? undefined : validateDrops(value.drops,map,value.stage,value.round);
+    return { ...value, players: actors, settings, factories, loot, ...(drops === undefined ? {} : { drops }), annotations: {} };
+}
+
+function validateDrops(drops, map, stage, round) {
+    check(Array.isArray(drops) && drops.length <= 2 && (stage === 'snapshot' || drops.length === 0), 'Invalid supply drop snapshot.');
+    const seen = new Set();
+    const limits = { ap:100, wood:100, metal:100 };
+    return drops.map(drop => {
+        object(drop,['id','tile','reward','arrival','expires','claimed','source'],'supply drop');
+        coordinate(map,drop.tile);
+        object(drop.reward,Object.keys(limits),'supply drop reward');
+        check(integer(drop.id,1) && !seen.has(drop.id)
+            && integer(drop.arrival,1,Math.min(Number.MAX_SAFE_INTEGER,round+24)) && integer(drop.expires) && integer(drop.expires-drop.arrival,1,12)
+            && round < drop.expires && (!drop.claimed || round >= drop.arrival)
+            && typeof drop.claimed === 'boolean' && drop.source === 'hypothetical'
+            && Object.values(drop.reward).some(amount => amount > 0)
+            && Object.entries(drop.reward).every(([field,amount]) => integer(amount,1,limits[field])),
+        'Invalid supply drop snapshot.');
+        seen.add(drop.id);
+        return { id:drop.id,tile:{ ...drop.tile },
+            reward:Object.fromEntries(Object.keys(limits).filter(field => Object.hasOwn(drop.reward,field))
+                .map(field => [field,drop.reward[field]])),
+            arrival:drop.arrival,expires:drop.expires,claimed:drop.claimed,source:'hypothetical' };
+    });
 }
 
 const commandFields = {
@@ -136,21 +174,23 @@ const commandFields = {
     fort: ['tile', 'value'], stock: ['tile', 'value'], loot: ['tile', 'field', 'value'],
     annotate: ['tile', 'kind', 'text'], advance: [],
     move: ['actor', 'path', 'confirm'], attack: ['actor', 'target', 'amount', 'outcome', 'confirm'],
-    transferBundle: ['actor', 'target', 'amounts', 'confirm']
+    transferBundle: ['actor', 'target', 'amounts', 'confirm'],
+    collectDrop: ['actor', 'drop', 'confirm']
 };
 
-function validatePlan(body, game, owner) {
+function validatePlan(body, game, owner, controller = false) {
     object(body, ['schemaVersion', 'name', 'notes', 'baseline', 'commands', 'parent', 'revision'], 'plan');
     check(Buffer.byteLength(JSON.stringify(body)) <= MAX_BYTES
         && [undefined, 1, 2].includes(body.schemaVersion)
         && typeof body.name === 'string' && body.name.trim().length > 0 && body.name.trim().length <= 80
         && typeof body.notes === 'string' && body.notes.length <= 4000
         && Array.isArray(body.commands) && body.commands.length <= MAX_COMMANDS, 'Plan exceeds limits or is invalid.');
-    const initial = validateBaseline(body.baseline, game, owner);
+    const initial = validateBaseline(body.baseline, game, owner, controller);
     const commands = body.commands.map(command => {
         const keys = commandFields[command?.type] ?? (planner.actionTypes.has(command?.type) ? ['actor', 'tile', 'confirm'] : null);
         check(Array.isArray(keys), 'Unknown plan command.');
         object(command, ['type', ...keys], 'command');
+        if (command.type === 'collectDrop') check(integer(command.drop,1), 'Invalid supply drop ID.');
         if (Object.hasOwn(command, 'tile')) coordinate(initial.size, command.tile);
         if (command.path) {
             check(Array.isArray(command.path) && command.path.length <= 4096, 'Invalid path.');

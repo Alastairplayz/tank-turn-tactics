@@ -167,7 +167,6 @@
             e('ordinary-sandbox-actors').hidden = demo;
             e('create-advanced-rules').hidden = demo;
             e('setup-role').disabled = demo;
-            e('setup-council-policy').hidden = demo;
         }
         if (presetSelect) presetSelect.disabled = demo || !editable();
         if (creating) planned.disabled = demo;
@@ -293,7 +292,6 @@
     schedule.onChange(mark);
     if(creating) {
         e('setup-mode').onchange=()=>{
-            e('setup-council-enabled').checked=mode()==='standard';
             if(mode()==='sandbox') { e('setup-role').value='controller'; e('setup-clock').value='manual'; }
             else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='timed';
             if(!browse()) {setFields(config.defaults);e('setup-map-json').value='';previewMap();}
@@ -307,7 +305,6 @@
             if(!preset)return;
             e('setup-mode').value=preset==='quick'?'custom':preset==='demonstration'?'sandbox':preset;
             setFields(config.defaults);
-            e('setup-council-enabled').checked=mode()==='standard';
             if(preset==='quick')setDuration(1);
             if (preset === 'demonstration') { presetPatch=undefined; presetSelect.value='riverlands-c'; e('setup-map-json').value = ''; previewMap(); }
             if(preset==='sandbox'||preset==='demonstration'){e('setup-role').value='controller';e('setup-clock').value='manual';}
@@ -316,7 +313,6 @@
         };
         if(mode()==='sandbox') {
             e('setup-role').value='controller';
-            e('setup-council-enabled').checked=false;
         }
         e('game-setup-form').onsubmit=async event=>{
             event.preventDefault();
@@ -330,8 +326,6 @@
                 const sandbox=mode()==='sandbox';
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
-                    ...(!demo ? { councilPolicy:Object.fromEntries(['enabled','events','collective','stats']
-                        .map(field => [field,e('setup-council-'+field).checked])) } : {}),
                     clockMode:demo ? 'manual' : clock(), ...(demo ? { demonstration: e('demo-scenario').value } : {}), ...(clock() === 'session' && !demo ? { sessionSchedule: schedule.read() } : {}),
                     ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
                     playAsParticipant:!demo && e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
@@ -348,7 +342,8 @@
             busy = true;
             try {
                 await request('/admin/games/' + game._id + '/control', 'POST',
-                    { action: 'terminate', reason, confirm: true, revision: game.revision });
+                    { action:'terminate', reason, confirm:true, revision:game.revision,
+                        gameName:window.prompt('Enter the exact game name to confirm.') });
                 location.reload();
             } catch (error) { text('setup-feedback', error.message); await poll(); }
             finally { busy = false; }
@@ -360,10 +355,16 @@
             if(!payload)return;
             busy=true;review();
             try{
-                await request(endpoint+'/setup','PATCH',{...payload,revision:editRevision,
+                const setup = {...payload,revision:editRevision,
                     ...(game.mode==='standard' && e('lobby-custom')?.checked ? {customize:true} : {}),
                     ...(clock()!==(game.clockMode || 'timed') ? {clockMode:clock()} : {}),
-                    ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {})});
+                    ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {})};
+                if (data.management) {
+                    const reason = window.prompt('Reason for this administrative change');
+                    if (!reason?.trim()) return;
+                    await request('/admin/games/'+game._id+'/control','POST',
+                        {action:'setup',setup,revision:editRevision,reason,confirm:true});
+                } else await request(endpoint+'/setup','PATCH',setup);
                 dirty=false;await poll(true);text('setup-feedback','Lobby settings saved.');
             }catch(error){
                 if(error.status===409){await poll();editRevision=game.revision;}
@@ -377,7 +378,14 @@
         if(e('startGame'))e('startGame').onclick=async()=>{
             if(busy||dirty||!confirm('Start with the displayed saved rules and roster? Setup will lock.'))return;
             busy=true;review();
-            try{await request(endpoint+'/start','PATCH',{revision:game.revision});location.reload();}
+            try{
+                if (data.management) {
+                    const reason = window.prompt('Reason for starting the campaign');
+                    if (!reason?.trim()) return;
+                    await request('/admin/games/'+game._id+'/control','POST',{action:'start',revision:game.revision,reason,confirm:true});
+                } else await request(endpoint+'/start','PATCH',{revision:game.revision});
+                location.reload();
+            }
             catch(error){text('setup-feedback',error.message);await poll();}
             finally{busy=false;review();}
         };

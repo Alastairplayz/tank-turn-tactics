@@ -5,6 +5,7 @@
 <body class="bop-secondary"><main class="bop-page game-shell">
     <%- include('../../partials/game/shell-nav.ejs') %>
     <section class="bop-panel"><h1>Join by code</h1>
+        <p>Game administrators, including administrators who play, can inspect private game state and intervene through a separate audited workspace. Individual ballots remain private.</p>
         <form action="/game/player" method="POST">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <%
@@ -15,6 +16,8 @@
                     ['terminated', 'This game has been terminated and is closed to new participants.'],
                     ['unavailable', 'There are no open tiles for new participants in this game.'],
                     ['observer', 'An observer cannot join this game as a participant.'],
+                    ['pending', 'Your request is pending review. Return with this invitation after approval.'],
+                    ['blocked', 'This account cannot rejoin the lobby unless the host restores access.'],
                     ['name', 'Enter a display name of up to 80 characters.'],
                     ['sandbox', 'Acknowledge the sandbox controller powers before joining.'],
                     ['server', 'The game could not be joined. Please try again.']

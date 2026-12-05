@@ -52,6 +52,7 @@ function stageCouncil(state, name) {
     const survivors = state.players.slice(0,-count);
     for (const actor of jurors) eliminate(state,actor);
     accrueRounds(state,2);
+    if (!state.council?.policy.enabled) return { scenario:name, fictionalEliminations:count, stageRound:state.roundNumber };
     if (name === 'political') {
         const bill = 'embargo';
         council.operate(state,jurors[0],{ action:'proposal', bill, title:'Strategic Materials Embargo',
@@ -59,7 +60,7 @@ function stageCouncil(state, name) {
         const { closes, proposals } = state.council.session;
         for (const juror of jurors) council.operate(state,juror,{ action:'billVote', closes, choice:proposals[0].id });
         for (const juror of jurors) council.operate(state,juror,{ action:'juryVote', closes:state.council.jury.closes, choice:survivors[0].id });
-    } else {
+    } else if (state.council.policy.collective) {
         council.operate(state,survivors[0],{ action:'collectivePropose' });
         for (const actor of survivors.slice(0,-1)) council.operate(state,actor,{
             action:'collectiveVote', closes:state.council.collective.closes, choice:true

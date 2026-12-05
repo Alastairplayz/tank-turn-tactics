@@ -4,10 +4,19 @@
 <body class="bop-secondary"><main class="bop-page game-shell">
     <a href="<%= game ? '/play?game=' + game._id : '/how-to-play' %>"><%= game ? 'Return to game' : 'Return to How to play' %></a>
     <h1><%= game ? game.name + ' rules' : 'Standard rules reference' %></h1>
-    <% const rules = game?.settings || standard; const modern = !game || Boolean(game.economyVersion); %>
+    <% const base = game?.settings || standard; const rules = game?.effectiveSettings || base; const modern = !game || Boolean(game.economyVersion); %>
     <p><%= game ? (game.mode + ' · ' + game.status + ' · Settings revision ' + game.settingsVersion + ' · ' + (modern ? 'Revised industry' : 'Original factory stock')) : 'Defaults for new Standard games.' %></p>
     <% if (game) { %>
     <p><a href="/rules">Compare with new Standard defaults</a></p>
+    <% if (game.council?.active) { %>
+    <section class="bop-panel">
+        <h2>Base and effective settings</h2>
+        <p><%= councilBills[game.council.active.bill]?.name %> expires at the opening of R<%= game.council.active.expires %>.</p>
+        <ul><% for (const key of Object.keys(base).filter(key=>rules[key]!==base[key])) { %>
+            <li><%= key.replace(/([A-Z])/g,' $1') %> · Base <%= base[key] %> · Effective <%= rules[key] %></li>
+        <% } %></ul>
+        <% if (game.council.active.bill === 'embargo') { %><p>Wood and metal transfers are suspended. AP transfers remain available.</p><% } %>
+    </section><% } %>
     <% if (Object.keys(game.pending || {}).length) { %>
     <section class="bop-panel"><h2>Pending changes</h2><ul>
         <% for (const [key, value] of Object.entries(game.pending)) { %><li><%= key.replace(/([A-Z])/g,' $1') %> · <%= value %></li><% } %>
@@ -38,7 +47,9 @@
     </section>
     <section class="bop-panel" id="industry"><h2>Industry</h2>
         <p>Starting wood <%= rules.startingWood ?? 0 %> · Starting metal <%= rules.startingMetal ?? 0 %>. Moving onto an operational factory captures it.</p>
-        <% if (modern) { %><p>Collect one unit at a time for free from neutral sites within <%= rules.factoryCollectionRange %> tiles. Each actor has <%= rules.neutralAllowance %> per site per round, starting in round 0. Allowances expire. Owned operational sites deliver <%= rules.production %> per round to the owner. That payout uses the owner's neutral eligibility at the site for that round.</p>
+        <% if (modern) { %><p>Collect one unit at a time for free from neutral sites within <%= rules.factoryCollectionRange %> tiles. Each actor has <%= rules.neutralAllowance %> per site per round, starting in round 0. Collection is manual and free, and Collect all gathers from eligible sites. Range is Euclidean. Other players’ collections do not use your allowance, and unused allowances expire at the boundary.
+            Capturing a site ends neutral collection there and pays nothing immediately. Each operational owned site delivers <%= rules.production %> of its resource per credited round to its living owner at any location.
+            Receiving owned production prevents that actor from also taking the site's neutral allowance in the same round if ownership later changes.</p>
         <% } else { %><p>Owned sites store <%= rules.production %> per round up to <%= rules.storageCap %>. Collect from owned sites within <%= rules.factoryCollectionRange ?? 1 %> tiles.</p><% } %>
         <p>Demolish a factory for <%= rules.demolishFactoryAp %> AP. Rebuild for <%= rules.rebuildFactoryAp %> AP, <%= rules.rebuildFactoryWood %> wood and <%= rules.rebuildFactoryMetal %> metal.</p>
     </section>
@@ -50,6 +61,6 @@
         <% if (game?.council?.active) { %><p>A temporary law applies until the opening of R<%= game.council.active.expires %>. Live order previews show the effective prices.</p><% } %>
     </section><% } %>
     <section class="bop-panel"><h2>Planning, elimination and victory</h2>
-        <p>Plans are hypothetical. Confirm an order in Live to execute it. Defeated units cannot act or block movement. The last surviving participant wins. <% if (game && !game.council?.policy.enabled) { %>An enrolled, nonparticipating administrator can record a manual jury AP award.<% } %></p>
+        <p>Plans are hypothetical. Confirm an order in Live to execute it. Defeated units cannot act or block movement. The last surviving participant wins. <% if (game && !game.council?.policy.enabled) { %>An administrator can record a manual jury AP award when required.<% } %></p>
     </section>
 </main><%- include('../../partials/footer.html') %></body>

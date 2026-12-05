@@ -127,7 +127,12 @@ function reset(state, now) {
     if (snapshot.industry) state.industry = snapshot.industry;
     else delete state.industry;
     delete state.winners;
-    if (snapshot.councilPolicy) council.initialize(state, snapshot.councilPolicy, snapshot.councilSeed);
+    if (state.council || snapshot.councilPolicy) {
+        const current = state.council;
+        council.initialize(state,current?.policy || snapshot.councilPolicy,snapshot.councilSeed || current?.seed);
+        if (current?.disabled) state.council.disabled = current.disabled;
+        if (current?.rules) state.council.rules = current.rules;
+    }
     council.open(state);
     delete state.termination;
     delete state.finishedAt;

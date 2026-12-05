@@ -4,6 +4,13 @@ const { inRange } = require('../../public/js/game-engine/range-rules');
 const rules = require('../../public/js/game-engine/bop-rules');
 
 const bills = rules.councilBills;
+const defaults = Object.freeze({ awardRatio:3,awardCap:3,minorJurors:3,majorJurors:6,minorPercent:50,majorPercent:0,
+    sessionRounds:2,dropInterval:3,dropLifetime:3 });
+const limits = { awardRatio:[1,25],awardCap:[0,20],minorJurors:[1,25],majorJurors:[1,25],
+    minorPercent:[1,99],majorPercent:[0,100],sessionRounds:[2,12],dropInterval:[2,24],dropLifetime:[1,12] };
+const config = c => ({ ...defaults,...c.rules });
+const billFor = (c,id) => ({ ...bills[id],...c.rules?.bills?.[id] });
+const pool = (c,size) => c.policy.jury === false ? 0 : Math.min(config(c).awardCap,Math.floor(size/config(c).awardRatio));
 const actorId = /^[a-f0-9]{24}$/;
 const rewards = [
     [15, { wood:8, metal:2 }], [30, { wood:2, metal:8 }], [50, { wood:5, metal:5 }],
@@ -16,9 +23,9 @@ function check(ok, message, status = 400) {
 
 function policy(input = {}, enabled = false) {
     check(input && typeof input === 'object' && !Array.isArray(input)
-        && Object.entries(input).every(([name, value]) => ['enabled','events','collective','stats'].includes(name)
+        && Object.entries(input).every(([name, value]) => ['enabled','events','collective','stats','jury','legislation'].includes(name)
             && typeof value === 'boolean'), 'Invalid council policy.');
-    return { enabled, events: true, collective: true, stats: false, ...input };
+    return { enabled, events:true, collective:true, stats:false, jury:true, legislation:true, ...input };
 }
 
 function initialize(state, options, seed = randomBytes(24).toString('hex')) {
@@ -30,21 +37,21 @@ function initialize(state, options, seed = randomBytes(24).toString('hex')) {
 
 function open(state) {
     const c = state.council;
-    if (!c?.policy.enabled) return;
+    if (!c?.policy.enabled || (c.activateAt || 0)>state.roundNumber) return;
     const electorate = state.players.filter(p => p.hp === 0).map(p => p.id);
     if (!c.jury) {
-        c.jury = { closes:state.roundNumber + 1, electorate, pool:Math.min(3, Math.floor(electorate.length / 3)) };
+        c.jury = { closes:state.roundNumber + 1, electorate, pool:pool(c,electorate.length) };
         if (c.jury.pool) result(state,{ type:'juryOpened', closes:c.jury.closes });
     }
-    if (!c.session) {
-        c.session = { closes:state.roundNumber + 2, electorate, proposals:[], id:++c.sessionIndex };
-        if (electorate.length >= 3) result(state,{ type:'legislationOpened', closes:c.session.closes });
+    if (!c.session && c.policy.legislation !== false) {
+        c.session = { closes:state.roundNumber + config(c).sessionRounds, electorate, proposals:[], id:++c.sessionIndex };
+        if (electorate.length >= config(c).minorJurors) result(state,{ type:'legislationOpened', closes:c.session.closes });
     }
 }
 
 function result(state, event) {
     const outcomes = state.council.results;
-    outcomes.push({ ...event, round: state.roundNumber });
+    outcomes.push({ ...JSON.parse(JSON.stringify(event)), round:state.roundNumber });
     if (outcomes.length > 36) outcomes.shift();
 }
 
@@ -91,7 +98,7 @@ function schedule(state) {
     if (arrival > state.roundNumber + 2 || (!c.shipments && c.nextRegular > arrival)) return;
     const shipment = Boolean(c.shipments);
     if (shipment) c.shipments--;
-    else c.nextRegular = arrival + 3;
+    else c.nextRegular = arrival + config(c).dropInterval;
     const digest = createHash('sha256').update(c.seed + ':' + c.dropIndex++).digest();
     const occupied = new Set(state.players.filter(p => p.hp > 0).map(p => key(p.position)));
     const sites = new Set(state.map.factories.map(key));
@@ -101,8 +108,9 @@ function schedule(state) {
     const choices = preferred.length ? preferred : land;
     if (!choices.length) return;
     const tile = choices[digest.readUInt32BE(0) % choices.length];
-    const reward = rewards.find(([threshold]) => digest.readUInt32BE(4) % 100 < threshold)[1];
-    c.upcoming = { id: c.dropIndex, tile, reward, arrival, expires: arrival + 3,
+    const entries = c.rules?.rewards || rewards;
+    const reward = entries.find(([threshold]) => digest.readUInt32BE(4)%100<threshold)[1];
+    c.upcoming = { id: c.dropIndex, tile, reward, arrival, expires: arrival + config(c).dropLifetime,
         ...(shipment ? { shipment:true } : {}) };
     result(state, { type:'dropAnnounced', drop:c.upcoming });
 }
@@ -112,19 +120,24 @@ function enact(state) {
     const { electorate, proposals } = c.session;
     const votes = Object.entries(c.secret.legislation || {});
     const qualified = proposals.flatMap(proposal => {
-        const bill = bills[proposal.bill];
+        const bill = billFor(c,proposal.bill);
         const support = votes.filter(([juror, id]) => electorate.includes(juror) && id === proposal.id).length;
-        const enough = bill.min === 6 ? support * 3 >= electorate.length * 2 : support * 2 > electorate.length;
+        const policy = config(c);
+        const minimum = bills[proposal.bill].min===6 ? policy.majorJurors : policy.minorJurors;
+        const enough = bills[proposal.bill].min===6
+            ? policy.majorPercent ? support*100>=electorate.length*policy.majorPercent : support*3>=electorate.length*2
+            : support*100>electorate.length*policy.minorPercent;
         const targetValid = !proposal.target || state.players.some(p => p.id === proposal.target && p.hp > 0);
-        return !c.active && electorate.length >= bill.min && enough && targetValid
+        return c.policy.legislation !== false && !c.active && electorate.length >= minimum && enough && targetValid
             && !c.disabled[proposal.bill] && (c.cooldowns[bill.group || proposal.bill] || 0) <= state.roundNumber
             && (proposal.bill !== 'shipment' || c.policy.events) ? [{ proposal, support }] : [];
     }).sort((a,b) => b.support - a.support);
     const first = qualified[0];
     if (first && first.support !== qualified[1]?.support) {
         const { proposal } = first;
-        const { duration, cooldown, group } = bills[proposal.bill];
-        if (duration) c.active = { bill:proposal.bill, expires:state.roundNumber + duration };
+        const { duration, cooldown, group, changes, range } = billFor(c,proposal.bill);
+        if (duration) c.active = { bill:proposal.bill,expires:state.roundNumber+duration,
+            ...(c.rules?.bills?.[proposal.bill] ? { modifier:{ ...(changes ? {changes} : {}), ...(range === undefined ? {} : {range}) } } : {}) };
         if (proposal.bill === 'appropriation') {
             const actor = state.players.find(p => p.id === proposal.target);
             actor[proposal.material] += Math.min(4, Number.MAX_SAFE_INTEGER - actor[proposal.material]);
@@ -150,6 +163,11 @@ function boundary(state) {
     const c = state.council;
     if (!c?.policy.enabled) return;
     const round = state.roundNumber;
+    if ((c.activateAt || 0)>round) return;
+    if (c.activateAt) {
+        delete c.activateAt;
+        result(state,{type:'councilActivated'});
+    }
     if (c.active?.expires <= round) {
         result(state, { type:'expired', bill:c.active.bill });
         delete c.active;
@@ -179,6 +197,7 @@ function boundary(state) {
     if (c.upcoming?.arrival <= round) {
         c.drop = c.upcoming;
         delete c.upcoming;
+        result(state,{type:'dropArrived',drop:c.drop});
     }
     if (!c.upcoming && c.policy.events) schedule(state);
     open(state);
@@ -186,7 +205,7 @@ function boundary(state) {
 
 function operate(state, actor, input) {
     const c = state.council;
-    check(c?.policy.enabled && state.status === 'active', 'Council is closed.', 409);
+    check(c?.policy.enabled && !(c.activateAt > state.roundNumber) && state.status === 'active', 'Council is closed.', 409);
     check(actor, 'Council unavailable.', 404);
     const alive = actor.hp > 0;
     const { action } = input;
@@ -195,12 +214,12 @@ function operate(state, actor, input) {
         check(alive && c.policy.collective && !c.collective && (c.collectiveAfter || 0) <= state.roundNumber
             && eligible.length > 1 && eligible.length * 2 <= state.players.length, 'Collective victory is unavailable.', 409);
         c.collective = { electorate:eligible, closes: state.roundNumber + 1 };
-        return { details: {}, public: {} };
+        return { details:{council:[{type:'collectiveProposed',closes:c.collective.closes,round:state.roundNumber}]},public:{} };
     }
     if (action === 'proposal') {
         const session = c.session;
-        const bill = Object.hasOwn(bills, input.bill) && bills[input.bill];
-        check(!alive && session?.electorate.includes(actor.id) && bill && session.electorate.length >= bill.min
+        const bill = Object.hasOwn(bills,input.bill) && billFor(c,input.bill);
+        check(!alive && session?.electorate.includes(actor.id) && bill && session.electorate.length >= (bills[input.bill].min===6 ? config(c).majorJurors : config(c).minorJurors)
             && !c.disabled[input.bill] && (c.cooldowns[bill.group || input.bill] || 0) <= session.closes
             && !session.proposals.some(item => item.proposer === actor.id), 'This bill is not available to this juror.', 409);
         const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -213,7 +232,7 @@ function operate(state, actor, input) {
         const proposal = { id, proposer:actor.id, bill:input.bill, title, argument,
             ...(targeted ? { target:input.target, material:input.material } : {}) };
         session.proposals.push(proposal);
-        return { details: { proposal:proposal.id }, public: {} };
+        return { details:{proposal:proposal.id,council:[{type:'proposalCreated',bill:proposal.bill,round:state.roundNumber}]},public:{} };
     }
     const type = Object.hasOwn(ballotTypes,action) && ballotTypes[action];
     check(typeof type === 'string', 'Unknown council command.');
@@ -244,15 +263,22 @@ function administer(state, input) {
                 delete c.active;
                 c.secret = {};
             }
+            if (c.policy.jury === false) { delete c.jury; delete c.secret.jury; }
+            if (c.policy.legislation === false) { delete c.session; delete c.secret.legislation; delete c.active; }
             if (!c.policy.enabled || !c.policy.collective) cancelCollective(state);
             if (!c.policy.enabled || !c.policy.events) {
                 delete c.drop;
                 delete c.upcoming;
                 c.shipments = 0;
             }
-            if (state.startedAt !== null && c.policy.enabled && !c.jury) open(state);
+            if (state.startedAt !== null && c.policy.enabled) open(state);
             break;
         }
+        case 'councilRules':
+            applyCouncilRules(state,input.rules);
+            break;
+        case 'councilOverride':
+            return override(state,input);
         case 'councilBill':
             check(Object.hasOwn(bills, input.bill) && typeof input.disabled === 'boolean', 'Choose a bill and its status.');
             c.disabled[input.bill] = input.disabled;
@@ -288,16 +314,118 @@ function administer(state, input) {
     return { control: input.action, policy:c.policy, ...(input.bill ? { bill:input.bill, disabled:input.disabled } : {}) };
 }
 
-function collect(state, actor) {
+function applyCouncilRules(state, patch) {
+    check(patch && typeof patch === 'object' && !Array.isArray(patch)
+        && Object.keys(patch).length && Object.keys(patch).every(key=>Object.hasOwn(limits,key) || ['bills','rewards'].includes(key)),
+        'Choose supported Council rule fields.');
+    const c = state.council;
+    const next = { ...c.rules };
+    for (const [field,bounds] of Object.entries(limits)) if (Object.hasOwn(patch,field)) {
+        const value = patch[field];
+        check(Number.isInteger(value) && value>=bounds[0] && value<=bounds[1],'Invalid Council value for '+field+'.');
+        next[field]=value;
+    }
+    if (patch.bills !== undefined) {
+        check(patch.bills && typeof patch.bills === 'object' && !Array.isArray(patch.bills),'Invalid bill overrides.');
+        next.bills={ ...next.bills };
+        for (const [id,entry] of Object.entries(patch.bills)) {
+            const base = Object.hasOwn(bills,id) && bills[id];
+            check(base && entry && typeof entry==='object' && !Array.isArray(entry)
+                && Object.keys(entry).every(key=>['duration','cooldown','changes','range'].includes(key)), 'Invalid bill override.');
+            const values = { ...next.bills[id] };
+            for (const [key,max] of [['duration',12],['cooldown',24]]) if (Object.hasOwn(entry,key)) {
+                check(Number.isInteger(entry[key]) && entry[key] >= (key==='duration' && base.duration ? 1 : 0)
+                    && entry[key] <= (key==='duration' && !base.duration ? 0 : max),'Invalid bill timing.');
+                values[key]=entry[key];
+            }
+            if (entry.changes !== undefined) {
+                check(entry.changes && typeof entry.changes==='object' && !Array.isArray(entry.changes)
+                    && Object.entries(entry.changes).every(([field,value])=>Object.hasOwn(base.changes || {},field)
+                        && Number.isInteger(value) && Math.abs(value)<=10),'Invalid bill price modifier.');
+                values.changes={ ...base.changes,...values.changes,...entry.changes };
+            }
+            if (entry.range !== undefined) {
+                check(base.range && Number.isInteger(entry.range) && Math.abs(entry.range)<=10,'Invalid effective attack range override.');
+                values.range=entry.range;
+            }
+            next.bills[id]=values;
+        }
+    }
+    if (patch.rewards !== undefined) {
+        check(Array.isArray(patch.rewards) && patch.rewards.length>=1 && patch.rewards.length<=12,'Invalid reward table.');
+        let total=0;
+        next.rewards=patch.rewards.map(entry=>{
+            check(Number.isInteger(entry?.weight) && entry.weight>0 && entry.weight<=100 && validReward(entry.reward),
+                'Choose a bounded positive reward and weight.');
+            total+=entry.weight;
+            return [total,{...entry.reward}];
+        });
+        check(total===100,'Reward weights must total 100.');
+    }
+    check((next.majorJurors ?? defaults.majorJurors)>=(next.minorJurors ?? defaults.minorJurors),'The major threshold must meet the minor threshold.');
+    c.rules=next;
+    delete c.jury;
+    delete c.session;
+    delete c.secret.jury;
+    delete c.secret.legislation;
+    if (state.startedAt!==null) open(state);
+}
+
+function validReward(reward) {
+    return Boolean(reward && typeof reward==='object' && !Array.isArray(reward) && Object.keys(reward).length
+        && Object.entries(reward).every(([field,value])=>['ap','wood','metal'].includes(field)
+            && Number.isInteger(value) && value>0 && value<=100));
+}
+
+function override(state,input) {
+    const c=state.council;
+    check(c.policy.enabled && state.status==='active','Council overrides require active Council.',409);
+    const events=[];
+    if (input.operation==='award') {
+        const actor=state.players.find(p=>p.id===input.target && p.hp>0);
+        check(actor && validReward(input.amounts),'Choose a living recipient and a bounded award.');
+        credit(actor,input.amounts);
+        if (input.amounts.ap) { delete c.jury; delete c.secret.jury; }
+        events.push({type:'manualAward',round:state.roundNumber,actor:actor.id});
+    } else if (input.operation==='law') {
+        const bill=Object.hasOwn(bills,input.bill) && billFor(c,input.bill);
+        check(bill?.duration && !c.disabled[input.bill],'Choose an enabled, temporary bill.');
+        c.active={bill:input.bill,expires:state.roundNumber+bill.duration,
+            ...(c.rules?.bills?.[input.bill] ? { modifier:{ ...(bill.changes ? {changes:bill.changes} : {}),
+                ...(bill.range === undefined ? {} : {range:bill.range}) } } : {})};
+        c.cooldowns[bill.group || input.bill]=c.active.expires+bill.cooldown;
+        delete c.session;
+        delete c.secret.legislation;
+        events.push({type:'enacted',round:state.roundNumber,bill:input.bill,expires:c.active.expires});
+    } else if (input.operation==='drop') {
+        const tile=position(state.map,input.tile);
+        check(c.policy.events && isLand(state.map.terrainRows[tile.y][tile.x]) && validReward(input.reward),
+            'Choose an announcement location and reward.');
+        const arrival=Math.max(state.roundNumber+2,c.drop && !c.drop.claimed ? c.drop.expires : 0);
+        c.upcoming={id:++c.dropIndex,tile,reward:{...input.reward},arrival,expires:arrival+config(c).dropLifetime};
+        events.push({type:'dropAnnounced',round:state.roundNumber,drop:c.upcoming});
+    } else if (input.operation==='reopen') {
+        check(['jury','legislation','collective'].includes(input.window),'Choose a ballot.');
+        if (input.window==='jury') { delete c.jury; delete c.secret.jury; }
+        if (input.window==='legislation') { delete c.session; delete c.secret.legislation; }
+        if (input.window==='collective') cancelCollective(state);
+        open(state);
+    } else throw new GameError('Unknown Council override.');
+    for (const event of events) result(state,event);
+    return {operation:input.operation,council:events,...(input.operation==='award' ? {target:input.target,amounts:input.amounts} : {})};
+}
+
+function collect(state, actor, id) {
     const c = state.council;
     const drop = c?.drop;
-    check(c?.policy.enabled && c.policy.events && drop && !drop.claimed && drop.arrival <= state.roundNumber
+    check(c?.policy.enabled && c.policy.events && drop && drop.id === id && !drop.claimed && drop.arrival <= state.roundNumber
         && state.roundNumber < drop.expires, 'There is no available supply drop.', 409);
     check(inRange(actor.position, drop.tile, 1), 'Move within one tile of the supply drop.');
     credit(actor, drop.reward);
     drop.claimed = true;
     stat(state, actor, { drops:1 });
-    return { details: { tile:drop.tile, reward:drop.reward } };
+    return { details:{ tile:drop.tile,reward:drop.reward,
+        council:[{type:'dropCollected',round:state.roundNumber,tile:drop.tile}] } };
 }
 
 function stat(state, actor, increments) {
@@ -314,7 +442,7 @@ function view(state, actor) {
     if (!c) return undefined;
     const id = actor?.id;
     const { jury, session, collective } = c;
-    return { policy:c.policy, active:c.active, drop:c.drop, upcoming:c.upcoming, cooldowns:c.cooldowns, disabled:c.disabled,
+    return { policy:c.policy, rules:config(c), activateAt:c.activateAt, active:c.active, drop:c.drop, upcoming:c.upcoming, cooldowns:c.cooldowns, disabled:c.disabled,
         results:c.results, collectiveAfter:c.collectiveAfter,
         jury:jury && { closes:jury.closes, pool:jury.pool, size:jury.electorate.length, eligible:jury.electorate.includes(id), own:c.secret.jury?.[id] },
         session:session && { closes:session.closes, size:session.electorate.length, proposals:session.proposals,
@@ -343,6 +471,25 @@ function validateSecret(state, secret) {
 }
 
 const ballotTypes = Object.freeze({ juryVote:'jury', billVote:'legislation', collectiveVote:'collective' });
+function invalidateElectorate(state,id) {
+    const c = state.council;
+    if (!c) return;
+    cancelCollective(state);
+    for (const [kind,window] of [['jury',c.jury],['legislation',c.session]]) {
+        if (!window?.electorate.includes(id)) continue;
+        window.electorate = window.electorate.filter(actor=>actor!==id);
+        delete c.secret[kind]?.[id];
+        if (kind === 'jury') window.pool = pool(c,window.electorate.length);
+        else {
+            const removed=window.proposals.filter(proposal=>proposal.proposer===id).map(proposal=>proposal.id);
+            window.proposals=window.proposals.filter(proposal=>proposal.proposer!==id);
+            for (const [actor,choice] of Object.entries(c.secret.legislation || {})) {
+                if (removed.includes(choice)) delete c.secret.legislation[actor];
+            }
+        }
+    }
+}
+
 const privateActions = new Set(Object.keys(ballotTypes));
 module.exports = { policy, initialize, open, boundary, operate, administer, collect, cancelCollective, stat, view,
-    forObserver, validateSecret, privateActions };
+    forObserver, validateSecret, privateActions, invalidateElectorate };

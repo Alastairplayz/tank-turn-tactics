@@ -28,7 +28,7 @@
             }
             const response = await sessionRequest('/backup/recover', { method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ backup, confirm, sourceRevision: preview?.revision }) });
+                body: JSON.stringify({ backup,confirm,sourceRevision:preview?.revision,reason:e('recovery-reason').value }) });
             if (!response.ok) throw new Error(await response.text());
             const result = await response.json();
             if (confirm) return location.assign(result.url);

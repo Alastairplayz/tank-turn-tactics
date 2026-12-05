@@ -9,7 +9,7 @@
     const reasonInput = element('admin-reason');
 
     function draw() {
-        drawBopMap(element('admin-map'), map, { selected, actor: focusPlayer, onSelect: tile => {
+        drawBopMap(element('admin-map'), map, { selected,actor:focusPlayer,supplyRadius:element('admin-drop-radius').checked, onSelect: tile => {
             selected = tile;
             const player = state.players.find(item => item.hp > 0 && sameBopTile(item.position, tile));
             if (player) choose(player);
@@ -66,6 +66,7 @@
     }
     element('admin-filter').oninput = element('admin-sort').onchange = roster;
     for (const id of ['admin-target', 'admin-resource', 'admin-amount']) if (element(id)) element(id).oninput = reflect;
+    element('admin-drop-radius').onchange=draw;
     boardControls(element('admin-map'), element('admin-map-tools'), () => map.size, () => selected);
     roster();
     draw();
@@ -109,13 +110,18 @@
         const input = { action, reason, revision: state.revision };
         if (action === 'settings') {
             input.settings = {};
+            input.immediate = element('admin-immediate').checked;
             for (const field of document.querySelectorAll('[data-rule]:enabled')) {
                 const key=field.dataset.rule;
                 if (key==='roundInterval' && element('setup-unit')) {
                     const unit=element('setup-unit').value;
                     const factor={minutes:1,hours:60,days:1440}[unit];
-                    if(field.valueAsNumber*factor!==Number(field.defaultValue))input.duration={value:field.valueAsNumber,unit};
-                } else if (field.value !== field.defaultValue) input.settings[key] = field.valueAsNumber;
+                    if(field.valueAsNumber*factor!==Number(field.defaultValue) || input.immediate && Object.hasOwn(state.pending,key)) {
+                        input.duration={value:field.valueAsNumber,unit};
+                    }
+                } else if (field.value !== field.defaultValue || input.immediate && Object.hasOwn(state.pending,key)) {
+                    input.settings[key] = field.valueAsNumber;
+                }
             }
         }
         if (action === 'adjust' || action === 'jury' || action === 'correction') input.target = element('admin-target').value;
@@ -142,6 +148,11 @@
             const prompt = action === 'terminate' ? 'Terminate “' + publicView.name + '”? Its board and history will remain available.' : action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
             if (!window.confirm(prompt)) return;
             input.confirm = true;
+            if (['delete','terminate','reset'].includes(action)) {
+                input.gameName = window.prompt('Enter the exact game name to confirm.');
+                if (input.gameName !== publicView.name) throw new Error('Game name did not match.');
+            }
+            if (action === 'delete') input.administration = true;
             busy = true;
             const gameUrl = '/game/' + id;
             const url = action === 'start' ? gameUrl + '/start' : action === 'delete' ? gameUrl : endpoint + '/control';

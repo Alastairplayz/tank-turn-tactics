@@ -4,9 +4,11 @@
 <body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
+        <% if (typeof administrator !== 'undefined' && administrator) { %><a id="game-administration-open" href="/admin/games/<%= game._id %>">Administrator · Game Administration</a><% } %>
         <%- include('../../partials/game/profile.ejs') %>
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
-        <% if (!game.controller) { %><button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button><% } else { %>
+        <button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button>
+        <% if (game.controller) { %>
         <strong class="sandbox-label"><%= game.demonstration ? 'SANDBOX / STAGED DEMONSTRATION · ' + game.demonstration.title : 'SANDBOX · actual test state' %></strong>
         <% if (game.demonstration) { %><button id="demo-recording" type="button" aria-pressed="false">Hide test controls</button><% } %>
         <label>Act as <select id="sandbox-actor"></select></label>
@@ -22,6 +24,11 @@
             <a href="/game/<%= game._id %>/backup">Export sandbox backup</a><a href="/backup/recover">Recover backup</a>
         </details><% } %>
     </header>
+    <% if (typeof administrator !== 'undefined' && administrator) { %>
+    <dialog id="game-administration-drawer" aria-label="Game Administration">
+        <button id="game-administration-close" type="button">Return to player view</button>
+        <iframe title="Privileged Game Administration"></iframe>
+    </dialog><% } %>
     <% if (game.mode === 'sandbox' && !game.controller) { %><p class="sandbox-label">Sandbox participant · controllers may intervene in this test game.</p><% } %>
     <section id="game-outcome" class="bop-panel game-outcome" aria-labelledby="outcome-title" hidden>
         <h2 id="outcome-title"></h2><p id="outcome-detail"></p>
@@ -46,7 +53,7 @@
                     <button type="button" data-board="less" aria-label="Zoom out">−</button>
                     <button type="button" data-board="more" aria-label="Zoom in">+</button>
                     <button type="button" data-board="fit">Fit map</button>
-                    <details><summary>Layers &amp; display</summary><label><input type="checkbox" id="live-factories"> All collection radii</label></details>
+                    <details><summary>Layers &amp; display</summary><label><input type="checkbox" id="live-factories"> All collection radii</label> <label><input type="checkbox" id="live-supply-radius" checked> Supply drop radius</label></details>
                     <%- include('../../partials/game/directory.ejs', { directoryId: 'live-directory' }) %>
                 </div>
                 <div class="bop-grid-scroll command-map-scroll"><div id="bop-map" class="bop-map" aria-label="Operations map"></div></div>
@@ -55,7 +62,7 @@
                     <span><i class="terrain-chip <%= terrain %>" aria-hidden="true"></i><%= terrain %></span>
                     <% } %>
                     <span id="live-wood-icon">Wood mill</span><span id="live-metal-icon">Metal factory</span>
-                    <span>◇ Detected fort · ▣ Loot · Dashed gold: collection radius · Underline: owned · Slash: disabled · Bright outline: available to collect</span>
+                    <span>◇ Detected fort · ▣ Loot · Dashed gold: collection radius · Underline: owned · Slash: disabled · Bright outline: factory available · Crate and gold border: supply drop coverage</span>
                 </p>
             </section>
             <aside id="live-orders-anchor">
@@ -64,13 +71,17 @@
                     <button type="button" data-live-tab="industry" aria-pressed="false">Industry</button>
                     <button type="button" data-live-tab="details" aria-pressed="false">Details</button>
                     <% if (game.controller) { %><button type="button" data-live-tab="controls" aria-pressed="false">Test controls</button><% } %>
-                    <% if (game.council) { %><button type="button" data-live-tab="council" aria-pressed="false">Council</button><% } %>
+                    <button type="button" data-live-tab="council" aria-pressed="false">Council</button>
+                    <button type="button" data-live-tab="victory" aria-pressed="false">Victory</button>
                     <button type="button" data-live-tab="history"  aria-pressed="false">History</button>
                 </nav>
                 <p id="action-status" role="status"></p>
-                <% if (game.council) { %><section class="bop-panel council-panel" data-live-pane="council" hidden>
+                <section class="bop-panel council-panel" data-live-pane="council" hidden>
                     <p data-council-status role="status"></p><div data-council-content></div>
-                </section><% } %>
+                </section>
+                <section class="bop-panel council-panel" data-live-pane="victory" hidden>
+                    <p data-council-status role="status"></p><div data-council-content></div>
+                </section>
                 <section class="bop-panel" data-live-pane="orders">
                     <p id="tile-details"></p><p id="opponent-stats"></p>
                     <% if (game.controller) { %><button type="button" id="live-act-selected" hidden></button><% } %>
@@ -142,14 +153,14 @@
             </div>
         </nav>
     </section>
-    <% if (!game.controller) { %><%- include('../../partials/game/planning.ejs', { readonlyPlan:false }) %><% } %>
+    <%- include('../../partials/game/planning.ejs', { readonlyPlan:false }) %>
 </main>
 <script type="application/json" id="bop-data"><%- JSON.stringify(game).replace(/</g, '\\u003c') %></script>
 <script src="/js/game-engine/range-rules.js"></script>
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
-<% if (!game.controller) { %><%- include('../../partials/game/planning-scripts.html') %><% } else { %>
-<script src="/js/game-engine/bop-path.js"></script><script src="/js/game/bop-plan-arrows.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
+<%- include('../../partials/game/planning-scripts.html') %>
+<% if (game.controller) { %><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
 <% } %>
 <script src="/js/game/bop-notifications.js"></script>
 <script src="/js/game/bop-council.js"></script>

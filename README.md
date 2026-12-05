@@ -64,7 +64,7 @@ New lobbies use the BOP ruleset and the 17 × 17 Riverlands C template. The map 
 | Movement | Orthogonal. Plains, forest and bridge cost 1 AP per entry. Mountain and river cost 2 AP. |
 | Combat | 1 AP per damage. For new games, permanent range starts at 2 and caps at 5. Upgrade prices are 2, 4 and 6 AP. Standing on a mountain adds 1 temporary range. |
 | Transfers | Euclidean radius 2, regardless of attack range. AP, wood or metal transfer has no extra fee. |
-| Industry | Start with zero wood and metal. An owned operational factory produces 1 material per round and stores up to 2. Collection is free within radius 2 for new games. Older maps use their saved collection radius, or 1 if absent. |
+| Industry | Start with zero wood and metal. In new Standard games, each living participant can manually collect one material per round per neutral operational site within Euclidean radius 3, starting at round 0. Owned sites pay their living owner 2 material per credited round at any location. Captures are not immediate payouts. Older factory-stock campaigns retain their own collection and storage rules. |
 | Fortifications | Build on land for 5 wood, absorb 1 damage, demolish from the occupied tile for 1 AP. |
 | Bridges | Build during river entry for 2 wood and 1 AP. Demolish an unoccupied adjacent bridge or your own tile for 1 AP. |
 | Factory work | Demolish on site for 2 AP. Rebuild for 3 wood and 1 metal. |
@@ -72,7 +72,7 @@ New lobbies use the BOP ruleset and the 17 × 17 Riverlands C template. The map 
 | Elimination | The unit leaves a wood and metal cache. Its AP is removed. The last survivor wins and production stops. |
 | Jury | An admin observer can record a manual AP award. |
 
-Admins can create a lobby as an observer or enter another BOP lobby through the admin games list. Observing and participating are mutually exclusive within a game. Rate changes are scheduled for the next boundary. Editable prices take effect when saved. Observer corrections require a reason and confirmation. Moving a unit through an administrative correction does not capture a factory because it does not execute a movement action.
+Administrators can open a separate, audited Game Administration workspace from the admin list or the live game. Their ordinary participant view retains the same visibility as other players. Ballots remain private in administration. Rate changes are scheduled for the next boundary. Editable prices take effect when saved. Observer corrections require a reason and confirmation. Moving a unit through an administrative correction does not capture a factory because it does not execute a movement action.
 
 Existing games continue using their persisted legacy rules. The invitation code and MongoDB ID remain valid. Player views redact enemy reserves, HP, live range and votes for both rulesets.
 
