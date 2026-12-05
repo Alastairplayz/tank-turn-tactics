@@ -122,11 +122,9 @@ function enact(state) {
     const qualified = proposals.flatMap(proposal => {
         const bill = billFor(c,proposal.bill);
         const support = votes.filter(([juror, id]) => electorate.includes(juror) && id === proposal.id).length;
-        const policy = config(c);
-        const minimum = bills[proposal.bill].min===6 ? policy.majorJurors : policy.minorJurors;
-        const enough = bills[proposal.bill].min===6
-            ? policy.majorPercent ? support*100>=electorate.length*policy.majorPercent : support*3>=electorate.length*2
-            : support*100>electorate.length*policy.minorPercent;
+        const { minimum, numerator, denominator, inclusive } = voteRule(c,proposal.bill);
+        const difference = support * denominator - electorate.length * numerator;
+        const enough = inclusive ? difference >= 0 : difference > 0;
         const targetValid = !proposal.target || state.players.some(p => p.id === proposal.target && p.hp > 0);
         return c.policy.legislation !== false && !c.active && electorate.length >= minimum && enough && targetValid
             && !c.disabled[proposal.bill] && (c.cooldowns[bill.group || proposal.bill] || 0) <= state.roundNumber
@@ -203,6 +201,25 @@ function boundary(state) {
     open(state);
 }
 
+function victoryProgress(state) {
+    const survivors = state.players.filter(player => player.hp > 0).length;
+    return {
+        survivors,
+        eliminated: state.players.length - survivors,
+        requiredEliminations: Math.ceil(state.players.length / 2),
+        minimumSurvivors: 2
+    };
+}
+
+function voteRule(c, id) {
+    const settings = config(c);
+    return bills[id].min === 6
+        ? { minimum:settings.majorJurors, ...(settings.majorPercent
+            ? { numerator:settings.majorPercent,denominator:100,inclusive:true }
+            : { numerator:2,denominator:3,inclusive:true }) }
+        : { minimum:settings.minorJurors,numerator:settings.minorPercent,denominator:100,inclusive:false };
+}
+
 function operate(state, actor, input) {
     const c = state.council;
     check(c?.policy.enabled && !(c.activateAt > state.roundNumber) && state.status === 'active', 'Council is closed.', 409);
@@ -211,15 +228,17 @@ function operate(state, actor, input) {
     const { action } = input;
     if (action === 'collectivePropose') {
         const eligible = state.players.filter(p => p.hp > 0).map(p => p.id);
+        const { minimumSurvivors, requiredEliminations } = victoryProgress(state);
         check(alive && c.policy.collective && !c.collective && (c.collectiveAfter || 0) <= state.roundNumber
-            && eligible.length > 1 && eligible.length * 2 <= state.players.length, 'Collective victory is unavailable.', 409);
+            && eligible.length >= minimumSurvivors && state.players.length - eligible.length >= requiredEliminations,
+        'Collective victory is unavailable.', 409);
         c.collective = { electorate:eligible, closes: state.roundNumber + 1 };
         return { details:{council:[{type:'collectiveProposed',closes:c.collective.closes,round:state.roundNumber}]},public:{} };
     }
     if (action === 'proposal') {
         const session = c.session;
         const bill = Object.hasOwn(bills,input.bill) && billFor(c,input.bill);
-        check(!alive && session?.electorate.includes(actor.id) && bill && session.electorate.length >= (bills[input.bill].min===6 ? config(c).majorJurors : config(c).minorJurors)
+        check(!alive && session?.electorate.includes(actor.id) && bill && session.electorate.length >= voteRule(c,input.bill).minimum
             && !c.disabled[input.bill] && (c.cooldowns[bill.group || input.bill] || 0) <= session.closes
             && !session.proposals.some(item => item.proposer === actor.id), 'This bill is not available to this juror.', 409);
         const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -444,6 +463,8 @@ function view(state, actor) {
     const { jury, session, collective } = c;
     return { policy:c.policy, rules:config(c), activateAt:c.activateAt, active:c.active, drop:c.drop, upcoming:c.upcoming, cooldowns:c.cooldowns, disabled:c.disabled,
         results:c.results, collectiveAfter:c.collectiveAfter,
+        victory: victoryProgress(state),
+        legislationRequirements:Object.fromEntries(Object.keys(bills).map(id=>[id,voteRule(c,id)])),
         jury:jury && { closes:jury.closes, pool:jury.pool, size:jury.electorate.length, eligible:jury.electorate.includes(id), own:c.secret.jury?.[id] },
         session:session && { closes:session.closes, size:session.electorate.length, proposals:session.proposals,
             eligible:session.electorate.includes(id), own:c.secret.legislation?.[id] },

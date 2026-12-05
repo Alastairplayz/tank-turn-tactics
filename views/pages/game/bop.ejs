@@ -16,6 +16,10 @@
         <% } %>
         <% if (game.demonstration) { %><span class="participant-count"><%= game.players.length %> participants</span><% } else { %>
         <%- include('../../partials/game/invitation.ejs', { game }) %><% } %>
+        <div class="game-synchronization">
+            <span id="game-connection-status" role="status">Connecting…</span>
+            <span>Last successful sync <time id="game-last-sync">—</time></span>
+        </div>
         <details id="game-notifications" class="notification-menu"><summary>🔔 Activity <span id="unread-count"></span></summary>
             <button type="button" id="notifications-read-all">Mark all read</button>
             <p id="notifications-status" role="status"></p><ol id="notification-list"></ol>
@@ -127,6 +131,7 @@
                     <p id="industry-income"></p><a href="/rules/<%= game._id %>#industry">Industry rules</a>
                     <p id="industry-empty"><%= game.economyVersion ? 'No owned or nearby neutral factories.' : 'No owned factories.' %></p>
                     <ul id="industry-sites"></ul><button type="button" id="industry-all"><%= game.economyVersion ? 'Collect all available neutral materials' : 'Collect all available' %></button>
+                    <h3>Supply drops</h3><p id="industry-drops-empty">No announced or active supply drops.</p><ul id="industry-drops"></ul>
                 </section>
                 <section class="bop-panel" data-live-pane="details" hidden>
                     <h2>Selected tile</h2><div id="live-inspector"></div>
