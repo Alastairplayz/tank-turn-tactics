@@ -636,6 +636,9 @@
         updateDirectory(view.players.map(player => ({ ...player, portrait: live?.players.find(item => item._id === player._id)?.portrait })));
         const active = actor();
         const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
+        text('plan-law-status', view.law
+            ? 'Projected law: ' + bopRules.councilBills[view.law.bill].name + ' · Expires R' + view.law.expires
+            : 'No temporary law at this checkpoint.');
         text('plan-round', 'Live R' + (live?.roundNumber ?? '—') + ' · Baseline R' + plan.baseline.round
             + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
         text('plan-meta', plan.name + ' · ' + (dirty ? 'Unsaved changes' : 'Saved')

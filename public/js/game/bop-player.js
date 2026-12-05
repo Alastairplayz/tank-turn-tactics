@@ -44,6 +44,7 @@
         else {
             showTab(pane);
             if (politicalSection) politics.openSection(politicalSection);
+            if (pane === 'victory') section.querySelector('[data-live-pane="victory"]').scrollIntoView({block:'start'});
         }
     },politics);
     let dismissedOutcome;
@@ -171,8 +172,10 @@
     const updateDirectory = participantDirectory(e('live-directory'), (player, inspect) => locatePosition(player.position, inspect));
 
     function showTab(value) {
-        if (juror && value !== 'controls') value = 'council';
-        section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
+        if (juror || value === 'victory') value = 'council';
+        section.querySelectorAll('[data-live-pane]').forEach(pane => {
+            pane.hidden = pane.dataset.livePane !== value && !(value === 'council' && !juror && pane.dataset.livePane === 'victory');
+        });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
         if (value === 'council' || value === 'victory') syncPolitics();
     }
@@ -202,7 +205,7 @@
 
     function selectActor(id) {
         if (!controller || busy || id === actorId) return false;
-        const actor = game.players.find(player => player._id === id && (player.alive || game.council?.policy.enabled && player.fictional));
+        const actor = game.players.find(player => player._id === id && (player.alive || player.fictional));
         if (!actor || !confirmActorSwitch(hasDraft())) return false;
         actorId = id;
         clearOrder();
@@ -506,6 +509,8 @@
         const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - now) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
         const session = game.session;
+        e('live-campaign-clock').hidden = !game.daily;
+        if (e('host-timing-open')) e('host-timing-open').hidden = !game.daily || !['active','paused'].includes(game.status);
         if (game.daily) showCampaignClock(e('live-campaign-clock'),game.daily,now);
         const sessionLabel = session && game.status === 'active' ? (session.open ? 'Session open · Closes ' + new Date(session.closesAt).toLocaleString()
             : 'Session closed' + (session.opensAt ? ' · Opens ' + new Date(session.opensAt).toLocaleString() : ''))
@@ -525,7 +530,7 @@
         for (const tab of section.querySelectorAll('[data-live-tab],#live-map-tools [aria-label="Highlight industry on map"]')) {
             tab.hidden = juror && !['controls','council'].includes(tab.dataset.liveTab);
         }
-        e('juror-map-title').hidden = !juror;
+        e('juror-map-title').hidden = e('juror-jump').hidden = !juror;
         e('juror-tile').hidden = !juror;
         if (juror) {
             const unit = occupant();
@@ -718,38 +723,59 @@
     e('planning-toggle')?.addEventListener('click', () => queueMicrotask(() => {
         if (!section.hidden) { draw(); refresh(); }
     }));
+    for (const dialog of document.querySelectorAll('.command-drawer')) {
+        dialog.querySelector('[data-close-drawer]').onclick = () => dialog.close();
+    }
+    e('juror-jump').onclick = () => politics.openSection('Jury');
+    if (e('host-timing-open')) e('host-timing-open').onclick = () => {
+        const dialog = e('host-timing');
+        const panel = dialog.querySelector('[data-timing-endpoint]');
+        if (panel.open) panel.dispatchEvent(new Event('toggle'));
+        else panel.open = true;
+        dialog.showModal();
+    };
+    if (e('host-timing')) e('host-timing').addEventListener('close', () => {
+        e('host-timing').querySelector('[data-timing-endpoint]').open = false;
+    });
     if (controller) {
         updateSandbox = sandboxControls({
             getGame:()=>game, getActor:self, getTile:()=>selected,
             isBusy: () => busy,
             choose: selectActor,
             changed:draw,
+            describeBill:politics.describeBill,
             request:async (payload,kind)=>{
                 if(busy)return;
+                const feedback = message => {
+                    write('action-status',message);
+                    write('sandbox-command-status',message);
+                };
+                feedback('Applying test intervention…');
                 busy = true;
                 updateSandbox(false);
                 try {
                     const response=await sessionRequest(endpoint+'/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
                     if (!response.ok) {
                         const conflict = response.status === 409;
-                        write('action-status', (await response.text()) + (conflict ? ' Review the current state and apply again.' : ''));
+                        feedback((await response.text()) + (conflict ? ' Review the current state and apply again.' : ''));
                         if (conflict) await refresh(true);
                         return conflict ? 'conflict' : 'error';
                     }
                     game = await response.json();
                     syncClock(game);
-                    if (kind === 'reset' || kind === 'position') {
+                    if (['reset','testFirstOpening','testRoster','position'].includes(kind)) {
                         clearOrder();
                         selected = self().position || selected;
                     }
-                    if (['reset', 'settings', 'clock'].includes(kind)) updateSandbox(true);
+                    if (['reset','testFirstOpening','settings','clock'].includes(kind)) updateSandbox(true);
                     const subject = game.players.find(player => player._id === payload.target);
-                    write('action-status', kind === 'reset' ? 'Opening restored · test epoch ' + game.epoch
+                    feedback(kind === 'testFirstOpening' ? 'Round zero is ready. Use Host timing to open the first session.'
+                        : kind === 'reset' ? 'Opening restored · test epoch ' + game.epoch
                         : kind === 'grantAp' ? 'Granted ' + payload.amount + ' AP to ' + subject?.name + '.' : 'Test intervention recorded.');
                     publish();
                     return 'ok';
                 } catch (error) {
-                    write('action-status', error.message);
+                    feedback(error.message);
                     await refresh(true);
                     return 'error';
                 } finally { busy = false; draw(); }
@@ -773,10 +799,9 @@
     }
     const recording = e('demo-recording');
     if (recording) recording.onclick = () => {
-        const hidden = section.classList.toggle('recording-demo');
+        const hidden = e('sandbox-console-open').hidden = !e('sandbox-console-open').hidden;
         recording.textContent = hidden ? 'Show test controls' : 'Hide test controls';
         recording.setAttribute('aria-pressed', String(hidden));
-        if (hidden && !section.querySelector('[data-live-pane="controls"]').hidden) showTab('orders');
     };
     boardControls(board, e('live-map-tools'), () => game.size, () => self().position);
     window.addEventListener('bop-portrait-change', () => refresh());

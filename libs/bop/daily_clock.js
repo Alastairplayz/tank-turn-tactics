@@ -148,6 +148,25 @@ function settle(state, now, accrue, record) {
     return true;
 }
 
+function advanceTest(state, count, now, accrue) {
+    const clock = state.dailyClock;
+    requireClock(state.mode === 'sandbox' && state.players.every(actor=>actor.fictional && actor.user===null)
+        && state.status === 'active' && clock?.next && Number.isSafeInteger(count) && count>=1 && count<=12,
+    'Use an opened fictional daily sandbox and advance 1 to 12 boundaries.',409);
+    const from = state.roundNumber + 1;
+    const rounds = [];
+    for (let index=0; index<count && state.status==='active'; index++) {
+        const {at,date} = clock.next;
+        const details = accrue(state,1);
+        rounds.push(details);
+        clock.lastDate = date;
+        clock.next = state.status==='active' ? nextCredit(clock,at,date) : undefined;
+    }
+    if (state.status==='active') reschedule(state,now);
+    else state.nextRoundAt = state.sessionCheckAt = null;
+    return {from,to:state.roundNumber,processedDates:rounds.length,council:rounds.flatMap(round=>round.council || [])};
+}
+
 function command(state, input, now, accrue, record) {
     requireClock(state.clockMode === 'daily' && ['lobby','active','paused'].includes(state.status),
         'This campaign does not use daily timing or is already complete.',409);
@@ -201,4 +220,4 @@ function resume(state, now) {
     reschedule(state,now);
 }
 
-module.exports = { VERSION, configuration, validateLedger, status, initialize, settle, resume, command };
+module.exports = { VERSION, configuration, validateLedger, advanceTest, status, initialize, settle, resume, command };

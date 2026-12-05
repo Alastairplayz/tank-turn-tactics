@@ -106,7 +106,7 @@ function roster(state,input) {
     return { actorId: actor.id, old, new: actor.spawn || null };
 }
 
-function reset(state, now) {
+function reset(state, now, skipStaging = false) {
     const allowed = state.sandboxOpening?.players;
     const matches = allowed?.length === state.players.length && allowed.every(actor =>
         state.players.some(player => player.id === actor.id && player.user === actor.user));
@@ -147,7 +147,7 @@ function reset(state, now) {
     if (state.clockMode === 'daily') daily.initialize(state,now);
     else if (state.clockMode === 'session') startSessionClock(state, now);
     else state.nextRoundAt = state.clockMode === 'timed' ? now + intervalMs(state) : null;
-    const staging = stageDemonstration(state, now);
+    const staging = skipStaging ? undefined : stageDemonstration(state, now);
     return { old, new: { epoch: state.epoch, round: state.roundNumber, status: 'active' }, staging };
 }
 
@@ -171,6 +171,39 @@ function setReserves(state,input) {
     return { actorId: actor.id, old, new: { ...values } };
 }
 
+function isolatedSandbox(state) {
+    requireRule(state.mode === 'sandbox' && state.players.every(actor=>actor.fictional && actor.user===null),
+        'Use a controller-only sandbox with fictional actors for these tests.',409);
+}
+
+function testRoster(state,input,now) {
+    requireRule(state.status === 'active','Start the sandbox before staging its roster.',409);
+    const jurors = state.players.filter(actor=>actor.hp===0);
+    const living = state.players.filter(actor=>actor.hp>0);
+    function restore(actor) {
+        const available = spawnCandidates(state.map).filter(tile=>state.players.every(player=>player.hp===0 || key(player.position)!==key(tile)));
+        const tile = available.find(candidate=>actor.position && key(candidate)===key(actor.position)) || available[0];
+        requireRule(tile,'No unoccupied spawn tile is available.');
+        return adminCommand(state,{action:'restoreActor',target:actor.id,tile,reason:input.reason,values:{
+            hp:state.settings.startingHp,ap:state.clockMode==='daily' ? 0 : state.settings.startingAp,
+            wood:state.settings.startingWood ?? 0,metal:state.settings.startingMetal ?? 0,range:state.settings.baseRange
+        }},now,true);
+    }
+    if (input.operation === 'toggle') {
+        const actor = findPlayer(state,input.target);
+        requireRule(actor && (!actor.hp || living.length>2),'Choose a fictional actor and keep two survivors.');
+        if (actor.hp) eliminate(state,actor);
+        else restore(actor);
+        return {operation:input.operation,actorId:actor.id};
+    }
+    requireRule(input.operation === 'stage' && Number.isSafeInteger(input.count) && input.count>=0 && input.count<=state.players.length-2,
+        'Choose an eliminated count that leaves at least two survivors.');
+    const delta = input.count - jurors.length;
+    if (delta>0) for (const actor of living.slice(-delta)) eliminate(state,actor);
+    if (delta<0) for (const actor of jurors.slice(0,-delta)) restore(actor);
+    return {operation:input.operation,eliminated:input.count};
+}
+
 function sandboxControl(state,input,now) {
     requireRule(state.mode === 'sandbox', 'Sandbox only.',404);
     requireRule(state.status !== 'terminated' || input.action === 'reset', 'Only restoring the sandbox opening is allowed after termination.', 409);
@@ -189,6 +222,40 @@ function sandboxControl(state,input,now) {
             break;
         }
         case 'reset': details = reset(state,now); break;
+        case 'testRoster':
+            isolatedSandbox(state);
+            details = testRoster(state,input,now);
+            break;
+        case 'testPolitics':
+            isolatedSandbox(state);
+            requireRule(state.status==='active','Start the sandbox before testing politics.',409);
+            details = council.sandboxPolitics(state,input);
+            break;
+        case 'testBoundary': {
+            isolatedSandbox(state);
+            requireRule(['next','ballot'].includes(input.operation),'Choose a test deadline.');
+            const count = input.operation==='next' ? 1 : (state.council?.session?.closes ?? 0)-state.roundNumber;
+            requireRule(Number.isSafeInteger(count) && count>0 && count<=12,'No future legislative deadline is available.',409);
+            requireRule(['daily','manual'].includes(state.clockMode),'Use manual rounds or an opened daily clock for boundary tests.',409);
+            details = state.clockMode==='daily' ? daily.advanceTest(state,count,now,accrueRounds) : accrueRounds(state,count);
+            break;
+        }
+        case 'testFirstOpening': {
+            isolatedSandbox(state);
+            const existing = state.dailyClock;
+            const config = existing ? {
+                mode:'manual',apTime:existing.apTime,schedule:{
+                    zone:existing.schedule.zone,duration:existing.schedule.duration,weekly:[],once:[]
+                }
+            } : {mode:'manual',apTime:'19:00',schedule:{zone:'UTC',duration:120,weekly:[],once:[]}};
+            details = reset(state,now,true);
+            state.clockMode = 'daily';
+            state.dailyClock = daily.configuration(config,now);
+            if (state.opening) state.opening.clockMode = 'daily';
+            for (const actor of state.players) actor.ap = 0;
+            daily.initialize(state,now);
+            break;
+        }
         case 'advance': {
             requireRule(state.clockMode === 'manual' && Number.isSafeInteger(input.count) && input.count >= 1 && input.count <= 500,
                 'Advance 1 to 500 rounds on a manual clock.');

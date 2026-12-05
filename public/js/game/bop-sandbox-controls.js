@@ -1,9 +1,28 @@
-function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, changed }) {
+function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, changed, describeBill }) {
     const e = id => document.getElementById(id);
     const fields = ['hp', 'ap', 'wood', 'metal', 'range'];
     const number = id => e(id).valueAsNumber;
     const actorMenu = e('sandbox-actor');
     const schedule = sessionForm('sandbox-session');
+    const console = e('sandbox-console');
+    const bill = e('sandbox-test-bill');
+    const recipient = e('sandbox-test-recipient');
+    e('sandbox-console-open').onclick = () => console.showModal();
+    for (const tab of console.querySelectorAll('[data-test-tab]')) tab.onclick = () => {
+        for (const item of console.querySelectorAll('[data-test-tab]')) item.setAttribute('aria-pressed',String(item===tab));
+        for (const pane of console.querySelectorAll('[data-test-pane]')) pane.hidden = pane.dataset.testPane!==tab.dataset.testTab;
+    };
+    function previewBill() {
+        if (!bill) return;
+        e('sandbox-test-parameters').hidden = bill.value !== 'appropriation';
+        const preview = e('sandbox-test-bill-effect');
+        preview.replaceChildren();
+        describeBill(preview,bill.value,{target:recipient.value,material:e('sandbox-test-material').value});
+    }
+    if (bill) {
+        bill.replaceChildren(...Object.entries(bopRules.councilBills).map(([id,item])=>new Option(item.name,id)));
+        bill.onchange = recipient.onchange = e('sandbox-test-material').onchange = previewBill;
+    }
     e('sandbox-clock').onchange = () => schedule.show(e('sandbox-clock').value === 'session');
     const controls = [...document.querySelectorAll('[data-sandbox-action]')];
     const grants = [...document.querySelectorAll('[data-sandbox-grant]')];
@@ -63,11 +82,11 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
         const game = getGame();
         const actor = getActor();
         if (!actor) return;
-        const signature = JSON.stringify([game.council?.policy.enabled,game.players.map(player => [player._id, player.name, player.alive])]);
+        const signature = JSON.stringify(game.players.map(player => [player._id, player.name, player.alive]));
         if (actorMenu.dataset.players !== signature) {
             actorMenu.replaceChildren(...game.players.map(player => {
                 const option = new Option(player.name + (player.alive ? '' : ' · eliminated'), player._id);
-                option.disabled = !player.alive && !(game.council?.policy.enabled && player.fictional);
+                option.disabled = !player.alive && !player.fictional;
                 return option;
             }));
             actorMenu.dataset.players = signature;
@@ -75,12 +94,29 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
             const previous = owner.value;
             owner.replaceChildren(new Option('Neutral',''), ...game.players.filter(player => player.alive).map(player => new Option(player.name, player._id)));
             owner.value = previous;
+            if (recipient) {
+                const selected = recipient.value;
+                recipient.replaceChildren(...game.players.filter(player=>player.alive).map(player=>new Option(player.name,player._id)));
+                if ([...recipient.options].some(option=>option.value===selected)) recipient.value=selected;
+            }
+            if (e('sandbox-test-roster') && (!e('sandbox-test-roster').value || !console.open)) {
+                e('sandbox-test-roster').value = game.players.filter(player=>!player.alive).length;
+            }
         }
         actorMenu.value = actor._id;
         actorMenu.disabled = isBusy();
         if (actorMenu.dataset.actor !== actor._id) e('sandbox-eliminate').checked = false;
         actorMenu.dataset.actor = actor._id;
         e('sandbox-subject').textContent = actor.name + ' · ' + fields.map(field => field.toUpperCase() + ' ' + actor[field]).join(' · ');
+        if (e('sandbox-test-role')) e('sandbox-test-role').textContent = (actor.alive ? 'Eliminate ' : 'Restore ') + actor.name;
+        const effectKey = JSON.stringify([game.revision,bill?.value,recipient?.value]);
+        if (bill && bill.dataset.effect !== effectKey) { bill.dataset.effect = effectKey; previewBill(); }
+        const clockNote = game.clockMode==='manual' ? 'Advance all round effects on demand.'
+            : game.clockMode==='daily' ? (game.daily.openedAt
+                ? 'An early boundary moves the test AP ledger forward. Military availability still follows the configured schedule.'
+                : 'Open the first session in Host timing. The sandbox starts at round zero with no starting AP.')
+                : 'Switch to a manual clock below to advance a boundary on demand.';
+        e('sandbox-test-clock-note').textContent = clockNote;
         e('sandbox-tile').textContent = 'Selected tile ' + coordinateLabel(getTile());
         if (initialize) {
             e('sandbox-clock').value = game.clockMode;
@@ -107,18 +143,34 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
             openSession: game.clockMode !== 'session' || game.status !== 'active' || game.session?.open,
             grantAp: !actor.alive || !['active', 'paused'].includes(game.status)
         };
-        for (const button of controls) button.disabled = isBusy() || Boolean(unavailable[button.dataset.sandboxAction]);
+        for (const button of controls) {
+            const action = button.dataset.sandboxAction;
+            button.disabled = isBusy() || Boolean(unavailable[action]);
+            if (action === 'testBoundary') button.disabled ||= game.status!=='active' || !['manual','daily'].includes(game.clockMode)
+                || game.clockMode==='daily' && !game.daily?.openedAt || button.dataset.operation==='ballot' && !game.council?.session;
+            if (action === 'testPolitics' || action === 'testRoster') button.disabled ||= game.status!=='active';
+            if (action === 'clock') button.disabled ||= game.clockMode==='daily';
+        }
         for (const button of grants) button.disabled = isBusy() || unavailable.grantAp;
         syncReserves(actor);
     }
 
-    async function control(kind, grant) {
+    async function control(kind, grant, operation) {
         if (isBusy()) return;
         const game = getGame();
         const actor = getActor();
         const draft = draftFor(actor);
         const action = ['position','fort','bridge','factory'].includes(kind) ? 'correction' : kind;
         const payload = { action, kind, target: actor._id, tile: getTile(), revision: game.revision, confirm: true, reason: e('sandbox-reason').value };
+        if (operation) payload.operation = operation;
+        if (kind === 'testRoster' && operation === 'stage') payload.count = number('sandbox-test-roster');
+        if (kind === 'testPolitics' && ['stage','stageVotes','apply'].includes(operation)) {
+            payload.bill = bill.value;
+            if (bill.value === 'appropriation') Object.assign(payload,{target:recipient.value,material:e('sandbox-test-material').value});
+            if (operation === 'stageVotes') Object.assign(payload,{
+                support:number('sandbox-test-support'),opposition:number('sandbox-test-opposition'),abstain:number('sandbox-test-abstain')
+            });
+        }
         if (kind === 'grantAp') payload.amount = grant ?? number('sandbox-grant-amount');
         if (kind === 'advance') payload.count = number('sandbox-round-count');
         if (kind === 'clock') Object.assign(payload, { clockMode: e('sandbox-clock').value, duration: { value: number('sandbox-minutes'), unit: 'minutes' },
@@ -158,7 +210,7 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
     }
 
     actorMenu.onchange = event => { choose(event.target.value); changed(); };
-    for (const button of controls) button.onclick = () => control(button.dataset.sandboxAction);
+    for (const button of controls) button.onclick = () => control(button.dataset.sandboxAction,undefined,button.dataset.operation);
     for (const button of grants) button.onclick = () => control('grantAp', Number(button.dataset.sandboxGrant));
     return sync;
 }

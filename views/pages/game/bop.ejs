@@ -8,11 +8,21 @@
         <%- include('../../partials/game/profile.ejs') %>
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
         <button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button>
+        <div class="command-workspace-actions">
+            <button type="button" id="game-activity-open" aria-haspopup="dialog">Activity <span id="unread-count"></span></button>
+            <% if (timingHost && (game.daily || game.controller)) { %>
+                <button type="button" id="host-timing-open" aria-haspopup="dialog" <%= game.daily ? '' : 'hidden' %>>Host timing</button>
+            <% } %>
+            <button type="button" id="law-library-open" aria-haspopup="dialog">Bill library</button>
+        </div>
         <% if (game.controller) { %>
-        <strong class="sandbox-label"><%= game.demonstration ? 'SANDBOX / STAGED DEMONSTRATION · ' + game.demonstration.title : 'SANDBOX · actual test state' %></strong>
-        <% if (game.demonstration) { %><button id="demo-recording" type="button" aria-pressed="false">Hide test controls</button><% } %>
-        <label>Act as <select id="sandbox-actor"></select></label>
-        <% if (game.players.some(player => player.user_id === game.user_id)) { %><a href="/play?game=<%= game._id %>&amp;as=participant">Play as participant / Planning</a><% } %>
+        <div class="sandbox-role-bar">
+            <strong class="sandbox-label"><%= game.demonstration ? 'Sandbox · ' + game.demonstration.title : 'Sandbox test' %></strong>
+            <label>Act as <select id="sandbox-actor"></select></label>
+            <button type="button" id="sandbox-console-open" aria-haspopup="dialog">Test controls</button>
+            <% if (game.demonstration) { %><button id="demo-recording" type="button" aria-pressed="false">Hide test controls</button><% } %>
+            <% if (game.players.some(player => player.user_id === game.user_id)) { %><a href="/play?game=<%= game._id %>&amp;as=participant">Play as participant</a><% } %>
+        </div>
         <% } %>
         <% if (game.demonstration) { %><span class="participant-count"><%= game.players.length %> participants</span><% } else { %>
         <%- include('../../partials/game/invitation.ejs', { game }) %><% } %>
@@ -20,14 +30,21 @@
             <span id="game-connection-status" role="status">Connecting…</span>
             <span>Last successful sync <time id="game-last-sync">—</time></span>
         </div>
-        <details id="game-notifications" class="notification-menu"><summary>🔔 Activity <span id="unread-count"></span></summary>
-            <button type="button" id="notifications-read-all">Mark all read</button>
-            <p id="notifications-status" role="status"></p><ol id="notification-list"></ol>
-        </details>
-        <% if (game.controller) { %><details><summary>Sandbox backups</summary>
-            <a href="/game/<%= game._id %>/backup">Export sandbox backup</a><a href="/backup/recover">Recover backup</a>
-        </details><% } %>
     </header>
+    <dialog id="game-notifications" class="command-drawer" aria-labelledby="activity-heading">
+        <header class="drawer-heading"><h2 id="activity-heading">Activity</h2><button type="button" data-close-drawer>Close</button></header>
+        <button type="button" id="notifications-read-all">Mark all read</button>
+        <p id="notifications-status" role="status"></p><ol id="notification-list"></ol>
+    </dialog>
+    <dialog id="law-library" class="command-drawer" aria-labelledby="law-library-title">
+        <header class="drawer-heading"><h2 id="law-library-title">Bill library</h2><button type="button" data-close-drawer>Close</button></header>
+        <div class="political-choices">
+            <label>Find a bill <input type="search" id="law-search"></label>
+            <label>Bill type <select id="law-type"><option value="all">All bills</option><option value="minor">Minor</option><option value="major">Major</option></select></label>
+        </div>
+        <p data-council-status role="status"></p><div id="law-catalogue"></div><div id="law-compose"></div>
+    </dialog>
+    <% if (game.controller) { %><%- include('../../partials/game/sandbox-controls.ejs') %><% } %>
     <% if (typeof administrator !== 'undefined' && administrator) { %>
     <dialog id="game-administration-drawer" aria-label="Game Administration">
         <button id="game-administration-close" type="button">Return to player view</button>
@@ -39,8 +56,11 @@
         <button type="button" id="outcome-review">Review board</button><a href="/">Return home</a>
         <% if (game.controller) { %><button type="button" data-sandbox-action="reset">Reset to opening</button><% } %>
     </section>
-    <% if (game.daily && timingHost && ['active','paused'].includes(game.status)) { %>
-    <%- include('../../partials/game/campaign-timing.ejs', { endpoint:'/game/'+game._id+'/timing', privileged:false }) %>
+    <% if (timingHost && (game.daily || game.controller)) { %>
+    <dialog id="host-timing" class="command-drawer" aria-labelledby="host-timing-title">
+        <header class="drawer-heading"><h2 id="host-timing-title">Host · Campaign timing</h2><button type="button" data-close-drawer>Close</button></header>
+        <%- include('../../partials/game/campaign-timing.ejs', { endpoint:'/game/'+game._id+'/timing', privileged:false }) %>
+    </dialog>
     <% } %>
     <%- include('../../partials/game/quick-start.ejs', { game }) %>
     <section id="live-workspace">
@@ -51,17 +71,11 @@
             <p data-clock-schedule></p>
         </section>
         <div class="command-status"><strong><%= game.controller ? 'Sandbox' : 'Live' %></strong> <span id="round-status"></span><a href="/rules/<%= game._id %>#clock">AP &amp; rounds</a><div id="your-stats" class="acting-card"></div></div>
-        <% if (game.controller) { %>
-        <section class="sandbox-clock-strip" aria-label="Sandbox clock">
-            <strong>Sandbox clock</strong>
-            <label>Rounds <input id="sandbox-round-count" type="number" value="1" min="1" max="500"></label>
-            <button type="button" data-sandbox-action="advance">Advance round</button>
-            <button type="button" data-sandbox-action="reset">Reset to opening</button>
-        </section>
-        <% } %>
+        <section id="live-law" class="campaign-law" hidden></section>
         <div class="bop-layout">
             <section aria-label="Operations map">
                 <h2 id="juror-map-title" hidden>Battlefield · read-only</h2>
+                <button type="button" id="juror-jump" hidden>Go to ballots</button>
                 <div class="map-toolbar" id="live-map-tools">
                     <button type="button" data-board="locate">Locate</button>
                     <button type="button" data-board="less" aria-label="Zoom out">−</button>
@@ -85,9 +99,7 @@
                     <button type="button" data-live-tab="orders" aria-pressed="true">Orders</button>
                     <button type="button" data-live-tab="industry" aria-pressed="false">Industry</button>
                     <button type="button" data-live-tab="details" aria-pressed="false">Details</button>
-                    <% if (game.controller) { %><button type="button" data-live-tab="controls" aria-pressed="false">Test controls</button><% } %>
-                    <button type="button" data-live-tab="council" aria-pressed="false">Council</button>
-                    <button type="button" data-live-tab="victory" aria-pressed="false">Victory</button>
+                    <button type="button" data-live-tab="council" aria-pressed="false">Politics</button>
                     <button type="button" data-live-tab="history"  aria-pressed="false">History</button>
                 </nav>
                 <p id="action-status" role="status"></p>
@@ -151,12 +163,6 @@
                     <h2>Game history</h2><div id="public-log"></div>
                     <h2>Personal activity</h2><div id="personal-log"></div>
                 </section>
-                <% if (game.controller) { %><%- include('../../partials/game/sandbox-controls.ejs') %>
-                    <% if (game.council) { %><%- include('../../partials/game/council-controls.ejs', {
-                        controlUrl:'/game/'+game._id+'/sandbox/control', councilRevision:game.revision, councilPolicy:game.council.policy,
-                        sandboxControl:true, councilLobby:false
-                    }) %><% } %>
-                <% } %>
             </aside>
         </div>
         <nav class="command-dock" aria-label="Mobile live controls">

@@ -1,25 +1,61 @@
-<section class="bop-panel" data-live-pane="controls" hidden>
-    <p><a href="/create-game?mode=sandbox">Create another demonstration sandbox</a></p>
-    <h2>Sandbox controls</h2>
-    <p>Test overrides are separate from ordinary orders and are recorded in history.</p>
-    <label>Reason <input id="sandbox-reason" maxlength="300" value="Playtest"></label>
+<dialog id="sandbox-console" class="command-drawer" aria-labelledby="sandbox-console-title">
+    <header class="drawer-heading"><h2 id="sandbox-console-title">Sandbox test controls</h2><button type="button" data-close-drawer>Close</button></header>
     <p id="sandbox-subject"></p>
+    <label>Test reason <input id="sandbox-reason" maxlength="300" value="Playtest"></label>
+    <nav class="workspace-tabs" aria-label="Sandbox test groups">
+        <% for (const [key,label] of [['politics','Politics'],['roster','Roster'],['clock','Clock & reset'],['advanced','Advanced']]) { %>
+        <button type="button" data-test-tab="<%= key %>" aria-pressed="<%= key === 'politics' %>"><%= label %></button>
+        <% } %>
+    </nav>
+    <p id="sandbox-command-status" role="status"></p>
+    <% const isolated = game.players.every(actor => actor.fictional); %>
+    <section data-test-pane="politics" class="test-pane">
+        <% if (isolated && game.council) { %>
+        <h3>Test legislation</h3>
+        <label>Bill <select id="sandbox-test-bill"></select></label>
+        <div id="sandbox-test-parameters" hidden>
+            <label>Recipient <select id="sandbox-test-recipient"></select></label>
+            <label>Material <select id="sandbox-test-material"><option value="wood">Wood</option><option value="metal">Metal</option></select></label>
+        </div>
+        <details class="test-effect"><summary>Bill effect and requirements</summary><div id="sandbox-test-bill-effect"></div></details>
+        <div class="test-grid">
+            <label>Support <input id="sandbox-test-support" type="number" min="0" value="3"></label>
+            <label>Competing bill <input id="sandbox-test-opposition" type="number" min="0" value="0"></label>
+            <label>Abstain <input id="sandbox-test-abstain" type="number" min="0" value="0"></label>
+        </div>
+        <div class="political-choices">
+            <button type="button" data-sandbox-action="testPolitics" data-operation="stage">Stage proposal</button>
+            <button type="button" data-sandbox-action="testPolitics" data-operation="stageVotes">Stage votes</button>
+            <button type="button" data-sandbox-action="testBoundary" data-operation="ballot">Resolve at deadline</button>
+        </div>
+        <p>Staging replaces the current test legislative ballot. Resolution runs every intervening round. Switch actors to inspect individual private responses.</p>
+        <details>
+            <summary>Test the effect directly</summary>
+            <p>Bypass the ballot to test a mechanic. A temporary effect replaces the active law. A one-time effect runs once per confirmed test.</p>
+            <div class="political-choices">
+                <button type="button" data-sandbox-action="testPolitics" data-operation="apply">Apply effect</button>
+                <button type="button" data-sandbox-action="testPolitics" data-operation="expire">Expire law</button>
+                <button type="button" data-sandbox-action="testPolitics" data-operation="clear">Clear test politics</button>
+            </div>
+        </details>
+        <% } else { %>
+        <p>Political fixtures are available in a controller-only sandbox with fictional actors and Council enabled.</p>
+        <% } %>
+    </section>
+    <section data-test-pane="roster" class="test-pane" hidden>
+        <h3>Acting unit</h3>
+        <% if (isolated) { %>
+        <div class="political-choices">
+            <label>Eliminated actors <input id="sandbox-test-roster" type="number" min="0" max="<%= Math.max(0,game.players.length-2) %>"></label>
+            <button type="button" data-sandbox-action="testRoster" data-operation="stage">Stage roster</button>
+            <button type="button" id="sandbox-test-role" data-sandbox-action="testRoster" data-operation="toggle">Change actor role</button>
+        </div>
+        <% } %>
     <div class="mode-buttons" aria-label="Grant AP to acting unit">
         <% for (const amount of [1, 5, 10]) { %><button type="button" data-sandbox-grant="<%= amount %>">Grant +<%= amount %> AP</button><% } %>
     </div>
     <label>Custom AP grant <input id="sandbox-grant-amount" type="number" min="1" step="1"></label>
     <button type="button" data-sandbox-action="grantAp">Grant AP</button>
-    <details>
-        <summary>Clock settings</summary>
-        <button type="button" data-sandbox-action="pause">Pause</button>
-        <button type="button" data-sandbox-action="resume">Resume</button>
-        <label>Clock <select id="sandbox-clock"><option value="manual">Manual</option><option value="timed">Timed</option><option value="session">Scheduled sessions</option></select></label>
-        <label>Duration in minutes <input id="sandbox-minutes" type="number" min="1" max="43200" value="<%= game.settings.roundInterval %>"></label>
-        <%- include('session-fields.ejs', { prefix: 'sandbox-session', editable: true }) %>
-        <button type="button" data-sandbox-action="clock">Apply clock and deadline</button>
-        <button type="button" data-sandbox-action="openSession">Open a manual sandbox session</button>
-
-    </details>
     <details>
         <summary>Edit absolute reserves and location</summary>
         <p id="sandbox-reserve-feedback" role="status"></p>
@@ -34,6 +70,32 @@
         <p><button type="button" data-sandbox-action="reserves">Apply absolute reserves</button></p>
         <p><button type="button" data-sandbox-action="position">Relocate to selected tile</button></p>
     </details>
+    </section>
+    <section data-test-pane="clock" class="test-pane" hidden>
+        <h3>Advance or reset</h3>
+        <div class="political-choices">
+            <label>Rounds <input id="sandbox-round-count" type="number" value="1" min="1" max="500"></label>
+            <button type="button" data-sandbox-action="advance">Advance round</button>
+            <% if (isolated) { %>
+            <button type="button" data-sandbox-action="testBoundary" data-operation="next">Run next boundary</button>
+            <button type="button" data-sandbox-action="testFirstOpening">Reset before first opening</button>
+            <% } %>
+            <button type="button" data-sandbox-action="reset">Reset scenario</button>
+        </div>
+        <p id="sandbox-test-clock-note"></p>
+    <details>
+        <summary>Clock settings</summary>
+        <button type="button" data-sandbox-action="pause">Pause</button>
+        <button type="button" data-sandbox-action="resume">Resume</button>
+        <label>Clock <select id="sandbox-clock"><option value="manual">Manual</option><option value="timed">Timed</option><option value="session">Scheduled sessions</option></select></label>
+        <label>Duration in minutes <input id="sandbox-minutes" type="number" min="1" max="43200" value="<%= game.settings.roundInterval %>"></label>
+        <%- include('session-fields.ejs', { prefix: 'sandbox-session', editable: true }) %>
+        <button type="button" data-sandbox-action="clock">Apply clock and deadline</button>
+        <button type="button" data-sandbox-action="openSession">Open a manual sandbox session</button>
+
+    </details>
+    </section>
+    <section data-test-pane="advanced" class="test-pane" hidden>
     <details>
         <summary>Selected tile structures</summary>
         <p id="sandbox-tile"></p>
@@ -52,4 +114,12 @@
         <button type="button" data-sandbox-action="settings">Save sandbox rules</button>
     </details>
     <details><summary>Recent test interventions</summary><div id="sandbox-history"></div></details>
-</section>
+    <% if (game.council) { %>
+        <%- include('council-controls.ejs', {
+            controlUrl:'/game/'+game._id+'/sandbox/control', councilRevision:game.revision, councilPolicy:game.council.policy,
+            sandboxControl:true, councilLobby:false
+        }) %>
+    <% } %>
+    <p><a href="/game/<%= game._id %>/backup">Export backup</a> · <a href="/backup/recover">Recover backup</a> · <a href="/create-game?mode=sandbox">Create sandbox</a></p>
+    </section>
+</dialog>

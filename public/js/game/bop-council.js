@@ -1,8 +1,15 @@
 function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, endpoint, controller, refresh }) {
     const { councilBills, effectiveSettings, effectiveAttackRange } = bopRules;
-    const sections = ['Overview','Jury','Legislation','History'];
     const drafts = new Map();
-    let section = 'Overview';
+    const library = document.getElementById('law-library');
+    const catalog = document.getElementById('law-catalogue');
+    const compose = document.getElementById('law-compose');
+    const filter = document.getElementById('law-search');
+    const tier = document.getElementById('law-type');
+    const liveLaw = document.getElementById('live-law');
+    let proposing = false;
+    let libraryActor;
+    let lawSignature;
     let sandbox;
     let pendingRequest;
     let submitting = false;
@@ -164,7 +171,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         return '';
     }
 
-    function proposalForm(parent, { council, actor, living, open }) {
+    function proposalForm(parent, { council, actor, living, open }, selectedBill) {
         const session = council.session;
         if (!open || actor.alive || !session.eligible) return;
         if (session.proposals.some(item => item.proposer === actor._id)) {
@@ -172,18 +179,13 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             return;
         }
         const key = actorKey();
-        const draft = drafts.get(key) || { bill:'',argument:'',target:'',material:'wood',browse:false };
+        const draft = drafts.get(key) || { bill:'',argument:'',target:'',material:'wood' };
+        if (selectedBill) draft.bill = selectedBill;
         drafts.set(key,draft);
         const form = add(parent,'form');
         form.className = 'bill-proposal';
-        const catalog = add(form,'details');
-        catalog.className = 'bill-catalog';
-        catalog.open = draft.browse;
-        add(catalog,'summary','Propose a bill · browse all ' + Object.keys(councilBills).length + ' effects');
-        catalog.ontoggle = () => { draft.browse = catalog.open; };
-        const cards = add(catalog,'div');
-        cards.className = 'bill-grid';
-        add(form,'p','Your chosen bill name and optional argument will be public.');
+        heading(form,'Compose proposal');
+        add(form,'p','The bill name and your optional argument will be public.');
         function field(type, label, id) {
             const wrapper = add(form,'label',label);
             const input = add(wrapper,type);
@@ -223,20 +225,6 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             if (locked) add(preview,'p',locked);
             billEffect(preview,id,council,{proposal:{target:target.value,material:material.value}});
         }
-        for (const [id,bill] of Object.entries(councilBills)) {
-            const card = add(cards,'article');
-            card.className = 'bill-card';
-            heading(card,bill.name);
-            billEffect(card,id,council);
-            add(card,'p',requirements(council,id));
-            const lock = billLock(council,id);
-            const pick = button(card,lock || 'Choose ' + bill.name,() => {
-                draft.bill = choice.value = id;
-                update();
-                choice.focus();
-            });
-            pick.disabled = Boolean(lock);
-        }
         for (const select of [choice,target,material]) select.onchange = () => {
             draft[select.name] = select.value;
             update();
@@ -244,11 +232,94 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         form.onsubmit = event => {
             event.preventDefault();
             if (publish.disabled) return;
-            submit(councilPanel,{action:'proposal',bill:choice.value,title:councilBills[choice.value].name,argument:argument.value,
-                ...(choice.value === 'appropriation' ? {target:target.value,material:material.value} : {})},() => drafts.delete(key));
+            submit(library,{action:'proposal',bill:choice.value,title:councilBills[choice.value].name,argument:argument.value,
+                ...(choice.value === 'appropriation' ? {target:target.value,material:material.value} : {})},() => { drafts.delete(key); library.close(); });
         };
-        catalog.append(...[...form.children].filter(element => element !== catalog));
         update();
+    }
+
+    function describeBill(parent, id, proposal) {
+        if (!councilBills[id]) return;
+        const { council } = context();
+        billEffect(parent,id,council || {rules:{}},{proposal});
+        if (council) add(parent,'p',requirements(council,id));
+    }
+
+    function canPropose({council,actor,open}) {
+        return open && !actor.alive && council.session?.eligible
+            && !council.session.proposals.some(proposal=>proposal.proposer===actor._id);
+    }
+
+    function renderLibrary(data, revalidate = false) {
+        if (!library.open) return;
+        const fragment = document.createDocumentFragment();
+        const query = filter.value.trim().toLocaleLowerCase();
+        const eligible = proposing && canPropose(data);
+        const { council } = data;
+        if (proposing && !eligible) add(fragment,'p','Proposal entry is closed for the current actor.');
+        const cards = add(fragment,'div');
+        cards.className = 'bill-grid';
+        for (const [id,bill] of Object.entries(councilBills)) {
+            const category = bill.min===6 ? 'major' : 'minor';
+            if (tier.value!=='all' && category!==tier.value || !bill.name.toLocaleLowerCase().includes(query)) continue;
+            const card = add(cards,'article');
+            card.className = 'bill-card';
+            heading(card,bill.name);
+            add(card,'p',category==='major' ? 'Major bill' : 'Minor bill');
+            describeBill(card,id);
+            if (eligible) {
+                const lock = billLock(council,id);
+                const pick = button(card,lock || 'Choose ' + bill.name,() => {
+                    compose.replaceChildren();
+                    proposalForm(compose,data,id);
+                    compose.querySelector('select')?.focus();
+                });
+                pick.disabled = Boolean(lock);
+            }
+        }
+        if (!cards.childElementCount) add(fragment,'p','No bills match your search.');
+        catalog.replaceChildren(fragment);
+        const focused = compose.contains(document.activeElement) ? document.activeElement : null;
+        const caret = focused && [focused.name,focused.selectionStart,focused.selectionEnd];
+        if (revalidate || libraryActor!==actorKey() || !eligible) compose.replaceChildren();
+        libraryActor=actorKey();
+        if (eligible && !compose.childElementCount && drafts.get(actorKey())?.bill) proposalForm(compose,data);
+        if (revalidate && caret?.[0]) {
+            const replacement = compose.querySelector('form')?.elements.namedItem(caret[0]);
+            replacement?.focus({preventScroll:true});
+            if (Number.isInteger(caret[1])) replacement?.setSelectionRange(caret[1],caret[2]);
+        }
+    }
+
+    function openLibrary(asProposer) {
+        proposing=asProposer;
+        compose.replaceChildren();
+        filter.value='';
+        tier.value='all';
+        library.querySelector('[data-council-status]').textContent='';
+        library.querySelector('h2').textContent=proposing ? 'Propose a bill' : 'Bill library';
+        library.showModal();
+        renderLibrary(context());
+        filter.focus();
+    }
+
+    document.getElementById('law-library-open').onclick=()=>openLibrary(false);
+    filter.oninput=tier.onchange=()=>renderLibrary(context());
+
+    function renderLaw(council) {
+        const active = council?.active;
+        const game = getGame();
+        const signature = JSON.stringify([active,game.settings,game.roundNumber,game.nextRoundAt,council?.cooldowns]);
+        if (signature===lawSignature) return;
+        lawSignature=signature;
+        const expanded = liveLaw.querySelector('details')?.open ?? false;
+        liveLaw.replaceChildren();
+        liveLaw.hidden=!active;
+        if (!active) return;
+        const detail = add(liveLaw,'details');
+        detail.open=expanded;
+        add(detail,'summary','Active law · ' + councilBills[active.bill].name + ' · Expires R' + active.expires);
+        billEffect(detail,active.bill,council,{active});
     }
 
     function jury(parent, data) {
@@ -278,14 +349,18 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
     function legislation(parent, data) {
         const { council, actor, living, open } = data;
         const window = council.session;
-        heading(parent,actor.alive ? 'Legislation' : '2. Legislation');
+        heading(parent,'Proposed laws');
         if (!window || council.policy.legislation === false) {
             add(parent,'p','No legislative session is open.');
             return;
         }
         add(parent,'p',window.size + ' eligible jurors · Closes ' + deadline(window.closes));
-        add(parent,'p','Minor bills: ' + requirements(council,'medical') + ' Major bills: ' + requirements(council,'embargo'));
-        add(parent,'p','You can support one proposal. At the deadline, the sole qualifying proposal with the most support takes effect.'
+        const rules = add(parent,'details');
+        rules.open = councilPanel.querySelector('[data-voting-rules]')?.open ?? false;
+        rules.dataset.votingRules = '';
+        add(rules,'summary','Voting rules');
+        add(rules,'p','Minor bills: ' + requirements(council,'medical') + ' Major bills: ' + requirements(council,'embargo'));
+        add(rules,'p','The sole qualifying proposal with the most support takes effect.'
             + (window.castVotes ? ' Abstentions and non-votes are excluded.' : ' This open session follows its original voting rules.'));
         const choices = window.proposals.map(item => [item.id,item.title]);
         const canVote = open && !actor.alive && window.eligible && choices.length > 0;
@@ -307,17 +382,20 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             if (canVote) voteChoice(card,councilPanel,window,'billVote',proposal.id,'Support ' + proposal.title);
         }
         if (canVote) voteChoice(parent,councilPanel,window,'billVote',null,'Abstain / withdraw support');
-        proposalForm(parent,{council,actor,living,open});
+        if (canPropose({council,actor,open})) button(parent,'Propose a bill',()=>openLibrary(true));
+        else if (!actor.alive && window.proposals.some(item=>item.proposer===actor._id)) {
+            add(parent,'p','You have already published a proposal for this session.');
+        }
     }
 
     const outcomes = {
         enacted:'Law enacted',expired:'Law expired',legislationClosed:'No bill enacted',collectivePassed:'Collective victory approved',
-        collectiveFailed:'Collective victory did not pass',collectiveCancelled:'Collective proposal cancelled',
+        collectiveFailed:'Collective victory did not pass',collectiveCancelled:'Collective proposal cancelled',testPoliticsCleared:'Test politics cleared',
         juryOpened:'Jury ballot opened',legislationOpened:'Legislative session opened',councilActivated:'Council activated',manualAward:'Manual Council award'
     };
 
     function history(parent, { council }) {
-        heading(parent,'3. Outcomes');
+        heading(parent,'Recent outcomes');
         const list = add(parent,'ol');
         const events = council.results.filter(event => event.type === 'jury' || Object.hasOwn(outcomes,event.type));
         if (!events.length) add(list,'li','No political outcomes yet.');
@@ -332,21 +410,11 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             + Object.entries(stats).map(([field,value]) => field.replace(/[A-Z]/g,letter => ' ' + letter.toLowerCase()) + ' ' + value).join(' · '));
     }
 
-    function overview(parent, data, inline = false) {
+    function overview(parent, data) {
         const { council } = data;
-        if (!inline) {
-            heading(parent,'Decisions awaiting you');
-            const outstanding = decisions(data);
-            if (!Object.values(outstanding).some(Boolean)) add(parent,'p','No ballots await your response.');
-            if (outstanding.victory) button(parent,'Review Victory vote · R' + council.collective.closes,() =>
-                document.querySelector('[data-live-tab="victory"]').click());
-        }
         heading(parent,'Current law');
         if (!council.active) add(parent,'p','No temporary law is in effect.');
-        else {
-            add(parent,'p',councilBills[council.active.bill].name);
-            billEffect(parent,council.active.bill,council,{active:council.active});
-        }
+        else add(parent,'p',councilBills[council.active.bill].name + ' · Expires R' + council.active.expires);
     }
 
     function drawCouncil(parent, data) {
@@ -355,18 +423,19 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             const label = add(parent,'p','Eliminated: ' + actor.name);
             label.className = 'juror-identity';
         }
-        add(parent,'h2',actor.alive ? 'Council' : 'Juror panel');
-        add(parent,'p','Round ' + game.roundNumber + ' · ' + data.living.length + ' survivors'
-            + (controller ? ' · ' + actor.name + ' (sandbox perspective)' : ''));
-        const links = add(parent,'nav');
-        links.className = 'political-choices';
-        links.setAttribute('aria-label','Political workspace links');
-        const map = add(links,'a','Battlefield');
-        map.href = '#bop-map';
-        button(links,'Planning',() => document.getElementById('planning-toggle').click());
-        const notices = add(links,'a','Notifications');
-        notices.href = '#game-notifications';
-        notices.onclick = () => { document.getElementById('game-notifications').open = true; };
+        add(parent,'h2',actor.alive ? 'Politics' : 'Juror panel');
+        add(parent,'p','Round ' + game.roundNumber + ' · ' + data.living.length + ' survivors');
+        if (!actor.alive) {
+            const links = add(parent,'nav');
+            links.className = 'political-choices';
+            links.setAttribute('aria-label','Political workspace links');
+            const map = add(links,'a','Battlefield');
+            map.href = '#bop-map';
+            button(links,'Planning',() => document.getElementById('planning-toggle').click());
+            const notices = add(links,'a','Notifications');
+            notices.href = '#game-notifications';
+            notices.onclick = event => { event.preventDefault(); document.getElementById('game-activity-open').click(); };
+        }
         if (!actor.alive) {
             add(parent,'p','Inspect the public battlefield and vote even when military orders are closed.');
             if (!council) {
@@ -375,9 +444,13 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             }
             if (!council.policy.enabled) add(parent,'p','Council is suspended by game policy.');
             if (council.activateAt) add(parent,'p','Council activates ' + deadline(council.activateAt) + '.');
-            overview(parent,data,true);
+            overview(parent,data);
             for (const [id, draw] of [['Jury',jury],['Legislation',legislation],['History',history]]) {
-                const block = add(parent,'section');
+                const block = add(parent,id==='History' ? 'details' : 'section');
+                if (id==='History') {
+                    block.open = document.getElementById('juror-history')?.open ?? false;
+                    add(block,'summary','Recent outcomes');
+                }
                 block.tabIndex = -1;
                 block.className = 'juror-section';
                 block.id = 'juror-' + id.toLowerCase();
@@ -385,17 +458,22 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             }
             return;
         }
-        const nav = add(parent,'nav');
-        nav.className = 'workspace-tabs political-tabs';
-        nav.setAttribute('aria-label','Council sections');
-        for (const item of sections) button(nav,item,() => openSection(item)).setAttribute('aria-pressed',String(section === item));
         if (!council) {
             add(parent,'p','An administrator can activate Council for this older campaign.');
             return;
         }
         if (!council.policy.enabled) add(parent,'p','Council is suspended by game policy.');
         if (council.activateAt) add(parent,'p','Council activates ' + deadline(council.activateAt) + '.');
-        ({ Overview:overview,Jury:jury,Legislation:legislation,History:history })[section](parent,data);
+        button(parent,decisions(data).victory ? 'Review outstanding Victory vote' : 'View Victory',() =>
+            document.querySelector('[data-live-pane="victory"]').scrollIntoView({block:'start'}));
+        const legislationBlock = add(parent,'section');
+        legislationBlock.id = 'juror-legislation';
+        legislation(legislationBlock,data);
+        const outcomes = add(parent,'details');
+        outcomes.id = 'politics-outcomes';
+        outcomes.open = document.getElementById('politics-outcomes')?.open ?? false;
+        add(outcomes,'summary','Recent outcomes');
+        history(outcomes,data);
     }
 
     function drawVictory(parent, { council, actor, game, open }) {
@@ -441,11 +519,16 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
 
     function render() {
         const data = context();
+        renderLaw(data.council);
         const common = JSON.stringify([data.game.roundNumber,data.game.status,data.game.settingsVersion,data.game.settings,data.game.pending,data.game.nextRoundAt,
             actorKey(),data.actor.alive,data.council,data.living.map(player => [player._id,player.name]),data.game.winner,data.game.winners]);
+        if (library.open && library.dataset.signature!==common) {
+            library.dataset.signature=common;
+            renderLibrary(data,true);
+        }
         const windows = [data.council?.jury?.closes,data.council?.session?.closes,data.council?.collective?.closes];
         for (const [panel, draw, signature, statusScope] of [
-            [councilPanel,drawCouncil,common + section,[actorKey(),...windows.slice(0,2)].join(':')],
+            [councilPanel,drawCouncil,common,[actorKey(),...windows.slice(0,2)].join(':')],
             [victoryPanel,drawVictory,common,[actorKey(),windows[2]].join(':')]
         ]) {
             if (signatures.get(panel) === signature) continue;
@@ -473,15 +556,9 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
     }
 
     function openSection(value) {
-        if (!getActor().alive) {
-            const target = document.getElementById('juror-' + value.toLowerCase());
-            target?.focus({preventScroll:true});
-            target?.scrollIntoView({block:'start'});
-            return;
-        }
-        section = value;
-        render();
-        councilPanel.querySelector('.political-tabs [aria-pressed="true"]')?.focus({preventScroll:true});
+        const target = document.getElementById('juror-' + value.toLowerCase());
+        target?.focus({preventScroll:true});
+        target?.scrollIntoView({block:'start'});
     }
 
     async function sync(force = false) {
@@ -504,5 +581,5 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         finally { if (pendingRequest === request) pendingRequest = undefined; }
     }
 
-    return { decisions, context, render, sync, openSection };
+    return { decisions, context, render, sync, openSection, describeBill };
 }
