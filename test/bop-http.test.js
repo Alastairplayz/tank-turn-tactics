@@ -707,3 +707,76 @@ test('sandbox controller and ordinary invitees receive different combat scope; c
         else process.env.BOP_BACKUP_KEY = prev;
     }
 });
+
+
+test('flagship presets start and reset deterministic controller-only states through auditable actions', async () => {
+    const [owner, stranger] = await Promise.all(['owner','outsider'].map(role =>
+        createUser('flagship-' + role + '@example.test','integration-test-password')));
+    const control = client(), ordinary = client();
+    await Promise.all([signIn(control, owner.email), signIn(ordinary, stranger.email)]);
+    const invalid = { name:'Invalid demo', mode:'sandbox', confirmSandbox:true, demonstration:'political' };
+    expect((await control('/game','POST',invalid)).status).toBe(400);
+    expect((await control('/game','POST',{ ...invalid, mode:'standard', demonstration:'opening' })).status).toBe(400);
+    for (const demonstration of ['opening','industrial','offensive']) {
+        const created = await control('/game','POST', { name:'Flagship ' + demonstration, mode:'sandbox', confirmSandbox:true, demonstration });
+        expect(created.status).toBe(302);
+        const id = created.location.split('=').at(-1);
+        const path = '/game/' + id;
+        const sandbox = path + '/sandbox';
+        const lobby = (await control(sandbox)).json();
+        await ordinary('/game/player','POST',{ gameId:lobby.inviteCode, sandboxAcknowledged:true });
+        expect((await ordinary(path)).status).toBe(404);
+        expect((await ordinary(sandbox)).status).toBe(404);
+        expect((await ordinary('/rules/'+id)).status).toBe(404);
+        expect((await control(path + '/setup','PATCH',{revision:0,settings:{ production:9 }})).status).toBe(409);
+        expect((await control(path + '/start','PATCH',{revision:0})).status).toBe(204);
+        const initial = (await control(sandbox)).json();
+        expect(initial.demonstration).toMatchObject({ name:demonstration,version:1 });
+        expect(initial.players).toHaveLength(20);
+        expect(initial.players.every(player=>player.fictional)).toBe(true);
+        expect(new Set(initial.players.map(player => JSON.stringify(player.position))).size).toBe(20);
+        expect((await control('/rules/'+id)).text).toContain('Settings revision');
+        if (demonstration === 'industrial') {
+            expect(initial.factories.filter(site=>site.owner)).toHaveLength(2);
+            expect(initial.factories.some(site=>!site.operational)).toBe(true);
+            expect(initial.forts).toHaveLength(1);
+            expect(initial.terrainRows[0][9]).toBe('B');
+            expect(initial.roundNumber).toBe(1);
+        }
+        const state = view => ({ board:view.terrainRows,factories:view.factories,forts:view.forts,round:view.roundNumber,players:view.players,industry:view.industry });
+        let current = initial;
+        for (let attempt=0;attempt<2;attempt++) {
+            if (demonstration === 'offensive') {
+                const [lead, ally, rival, second] = current.players;
+                const orders = [
+                    { actor:ally._id,action:'transferBundle',target:lead._id,amounts:{ap:1} },
+                    { actor:second._id,action:'transferBundle',target:lead._id,amounts:{ap:1} },
+                    { actor:lead._id,action:'attack',target:rival._id,amount:2 }
+                ];
+                for (const order of orders) {
+                    const result = await control(sandbox+'/action','POST',{...order,revision:current.revision});
+                    expect(result.status).toBe(200);
+                    current=result.json();
+                }
+                expect(current.players[2].hp).toBe(1);
+            }
+            const reset = await control(sandbox+'/control','POST',{ action:'reset',confirm:true,reason:'Repeat drill',revision:current.revision });
+            expect(reset.status).toBe(200);
+            current = reset.json();
+            expect(state(current)).toEqual(state(initial));
+            expect(current.epoch).toBe(attempt+2);
+        }
+    }
+});
+
+test('public onboarding preserves the original video and distinguishes defaults from game rules', async () => {
+    const visitor = client();
+    const page = await visitor('/how-to-play');
+    expect(page.text).toContain('Just watch this vid lmao');
+    expect(page.text).toContain('aOYbR-Q_4Hs');
+    expect(page.text).toContain('href="/rules"');
+    const rules = await visitor('/rules');
+    expect(rules.status).toBe(200);
+    expect(rules.text).toContain('Standard rules reference');
+    expect(rules.text).toContain('within 3 tiles');
+});

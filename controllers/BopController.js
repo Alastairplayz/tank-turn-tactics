@@ -11,6 +11,7 @@ const { perform, performAs, requireRule } = require('../libs/bop/actions');
 const { adminCommand } = require('../libs/bop/admin');
 const { VERSION, transition } = require('../libs/bop/store');
 const { LOCKED_ACTIVE, INDUSTRY_VERSION, defaultsFor, MODES, boundsFor, unitsToSettings } = require('../libs/bop/settings');
+const { scenario, demoRoster, stageDemonstration } = require('../libs/bop/demo');
 const { lobbySettings, addFictional, sandboxControl } = require('../libs/bop/setup');
 const { bopGame, sandboxGame } = require('../libs/game_dto');
 
@@ -72,13 +73,26 @@ async function create(req, res) {
     const name = playerName(req.body.name);
     const settings = unitsToSettings({ timingVersion: 2 }, req.body.settings ?? {}, req.body.duration);
     const map = parseMap(req.body.map);
+    const demo = req.body.demonstration === undefined ? null : scenario(req.body.demonstration);
+    if (demo) requireRule(sandbox && controllerOnly && !observer && clockMode === 'manual' && !map && !Object.keys(settings).length,
+        'Use the fixed controller-only Riverlands demonstration preset.');
     requireRule(mode !== 'standard' || (!Object.keys(settings).length && !map), 'Choose Custom to change the standard rules or map.');
     const state = newState({ creator: user, name: controllerOnly || observer ? 'Controller' : playerName(req.body.displayName, 'Participant'),
         mode, map, settings, observer, clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
     if (sandbox) {
-        const names = req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
+        const names = demo ? demoRoster : req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
         requireRule(Array.isArray(names) && names.length <= spawnCandidates(state.map).length, 'Enter a valid fictional roster for this map.');
         names.forEach(name => addFictional(state, name));
+        if (demo) {
+            state.demonstration = demo;
+            const reserved = new Set(demo.spawns.map(tile => tile.x + ',' + tile.y));
+            if (demo.name === 'offensive') reserved.add('1,0');
+            const candidates = spawnCandidates(state.map);
+            const rest = candidates.filter(tile => !reserved.has(tile.x + ',' + tile.y));
+            for (const [index, player] of state.players.entries()) {
+                player.spawn = demo.spawns[index] || rest[Math.floor((index - demo.spawns.length) * rest.length / (demoRoster.length - demo.spawns.length))];
+            }
+        }
     }
     const game = await Game.createWithInviteCode({
         name, creator_id: user, size: { width: state.map.width, height: state.map.height },
@@ -172,6 +186,7 @@ async function joinBop(game, req) {
         actor: user, action: 'join',
         authorize: state => {
             if (participant(state, user)) return;
+            requireRule(!state.demonstration, 'Staged demonstrations do not accept participants.', 409);
             requireRule(!state.recovery, 'This private recovery game does not accept new participants.', 409);
             requireRule(!state.observers.includes(user), 'An observer cannot join as a participant.', 403);
             requireRule(state.status === 'lobby', 'This game has already started.', 409);
@@ -186,7 +201,9 @@ async function startBop(req, id) {
         authorize: (state, game) => requireRule(canEditLobby(req,state,game), 'Only the host or an enrolled observer can start this lobby.',403),
         apply: (state, now) => {
             revisionRequired(state,req.body || {});
-            return { details: { old:'lobby', new:'active', positions:start(state,now) } };
+            const positions = start(state, now);
+            const staging = stageDemonstration(state, now);
+            return { details: { old:'lobby', new:'active', positions, staging } };
         } });
 }
 

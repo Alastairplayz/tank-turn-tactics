@@ -3,6 +3,9 @@ const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const Bop = require('../controllers/BopController');
+const { defaultsFor, TIMING_VERSION, INDUSTRY_VERSION } = require('../libs/bop/settings');
+const { upgradePrice } = require('../public/js/game-engine/bop-rules');
+const standardRules = defaultsFor(TIMING_VERSION, INDUSTRY_VERSION);
 const Backups = require('../controllers/BackupController');
 const defaultMap = require('../config/maps/riverlands-c.json');
 const { VERSION } = require('../libs/bop/store');
@@ -84,6 +87,17 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
 })
 
 // Footer
+
+router.get('/rules', (req, res) => {
+    res.render('pages/game/rules', { game: null, standard: standardRules, upgradePrice });
+});
+
+router.get('/rules/:gameId', isLoggedIn, Bop.guarded(async (req, res) => {
+    const id = Bop.gameId(req);
+    const game = await Bop.playPage(req, id) || await getGame(id, req.user.id);
+    if (!game || game.ruleset !== VERSION) return res.sendStatus(404);
+    res.render('pages/game/rules', { game, standard: standardRules, upgradePrice });
+}));
 
 router.get('/how-to-play', (req, res) => {
     res.render("pages/how-to-play")

@@ -29,6 +29,7 @@
     </header>
     <div class="bop-layout">
         <section aria-label="Planning map">
+            <%- include('directory.ejs', { directoryId: 'plan-directory' }) %>
             <div class="map-toolbar" id="plan-map-tools">
                 <button type="button" data-board="locate">Locate</button>
                 <button type="button" data-board="less" aria-label="Zoom out">−</button>

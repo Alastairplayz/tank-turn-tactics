@@ -585,8 +585,25 @@
         root.querySelectorAll('[data-plan-pane]').forEach(panel => { panel.hidden = panel.dataset.planPane !== tab; });
     }
 
+    const updateDirectory = participantDirectory(e('plan-directory'), (player, inspect) => {
+        if ((steps.length || pending || armed) && !window.confirm('Discard the pending order to locate this participant?')) return;
+        mode = 'inspect';
+        steps = [];
+        pending = null;
+        armed = false;
+        destination = null;
+        selected = player.position;
+        if (inspect) {
+            intelId = player._id;
+            switchTab('intel');
+        }
+        render(true);
+        centerBoardTile(board, selected);
+    });
+
     function render(updateIntel) {
         if (!view) return;
+        updateDirectory(view.players.map(player => ({ ...player, portrait: live?.players.find(item => item._id === player._id)?.portrait })));
         const active = actor();
         const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
         text('plan-round', 'Live R' + (live?.roundNumber ?? '—') + ' · Baseline R' + plan.baseline.round

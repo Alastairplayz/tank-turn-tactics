@@ -110,6 +110,7 @@ function bopGame(game, viewer, portraits = new Set()) {
 
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
         economyVersion: state.economyVersion,
+        demonstration: state.demonstration && { name: state.demonstration.name, title: state.demonstration.title, version: state.demonstration.version },
         industry: state.economyVersion === INDUSTRY_VERSION && self ? {
             round: state.roundNumber, claims: { [self.id]: state.industry?.claims?.[self.id] || {} },
             paid: Object.fromEntries(Object.entries(state.industry?.paid || {}).filter(([, actor]) => actor === self.id))
@@ -117,7 +118,7 @@ function bopGame(game, viewer, portraits = new Set()) {
         activity, notifications: self ? notificationView(state, game.bopReads, self.id) : undefined, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
-        revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt,
+        revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt, serverNow: Date.now(),
         session: sessionView(state), sessionSchedule: state.sessionSchedule && {
             zone: state.sessionSchedule.zone, duration: state.sessionSchedule.duration,
             once: state.sessionSchedule.once, weekly: state.sessionSchedule.weekly

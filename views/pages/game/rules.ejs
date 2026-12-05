@@ -1,0 +1,48 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary"><main class="bop-page game-shell">
+    <a href="<%= game ? '/play?game=' + game._id : '/how-to-play' %>"><%= game ? 'Return to game' : 'Return to How to play' %></a>
+    <h1><%= game ? game.name + ' rules' : 'Standard rules reference' %></h1>
+    <% const rules = game?.settings || standard; const modern = !game || Boolean(game.economyVersion); %>
+    <p><%= game ? (game.mode + ' · ' + game.status + ' · Settings revision ' + game.settingsVersion + ' · ' + (modern ? 'Revised industry' : 'Original factory stock')) : 'Defaults for new Standard games.' %></p>
+    <% if (game) { %>
+    <p><a href="/rules">Compare with new Standard defaults</a></p>
+    <% if (Object.keys(game.pending || {}).length) { %>
+    <section class="bop-panel"><h2>Pending changes</h2><ul>
+        <% for (const [key, value] of Object.entries(game.pending)) { %><li><%= key.replace(/([A-Z])/g,' $1') %> · <%= value %></li><% } %>
+    </ul></section>
+    <% } %><% } %>
+    <section class="bop-panel" id="clock"><h2>Clock, sessions and AP</h2>
+        <p>Starting AP <%= rules.startingAp %> · +<%= rules.apIncome %> AP each credited round.
+            <%= game?.clockMode === 'manual' ? 'Manual rounds.' : rules.roundInterval + (game && !game.timingVersion && !game.minuteMode ? ' hours per round.' : ' minutes per round.') %>
+        </p>
+        <% if (game?.sessionSchedule) { %><p><%= game.sessionSchedule.zone %> · <%= game.session?.open ? 'Session open' : 'Session closed' %>
+            <% if (game.session?.closesAt) { %> · Closes <%= new Date(game.session.closesAt).toISOString() %><% } %>
+            <% if (game.session?.opensAt) { %> · Next opens <%= new Date(game.session.opensAt).toISOString() %><% } %>
+            · Planning is available between sessions.</p><% } %>
+    </section>
+    <section class="bop-panel" id="movement"><h2>Movement and construction</h2>
+        <p>Spend AP for each orthogonal step. Plains <%= rules.plainsCost %>, forest <%= rules.forestCost %>, mountain <%= rules.mountainCost %>, river <%= rules.riverCost %>, bridge <%= rules.bridgeCost %>.</p>
+        <p>Build and enter a bridge for <%= rules.buildBridgeAp %> AP and <%= rules.buildBridgeWood %> wood. Demolish a bridge for <%= rules.demolishBridgeAp %> AP.</p>
+        <p>Build a fortification on eligible land for <%= rules.fortAp %> AP and <%= rules.fortWood %> wood. Demolish it for <%= rules.fortDemolishAp %> AP.
+        Heal 1 HP for <%= rules.healAp %> AP and <%= rules.healMetal %> metal.</p>
+    </section>
+    <section class="bop-panel"><h2>Attack and protection</h2>
+        <p><%= rules.attackCost %> AP buys <%= rules.attackDamage %> damage per attack unit. Living units can block the line of fire. Range uses straight-line tile distance. Base range <%= rules.baseRange %>, cap <%= rules.maxRange %>, mountain bonus +<%= rules.mountainBonus %>.
+            <% if (rules.baseRange < rules.maxRange) { %>The first range upgrade costs <%= upgradePrice(rules, rules.baseRange) %> AP.<% } %></p>
+        <p>Starting HP <%= rules.startingHp %> / maximum <%= rules.maxHp %>. A fortification on your tile absorbs one point of damage before HP.</p>
+    </section>
+    <section class="bop-panel" id="transfer"><h2>Private transfers</h2>
+        <p>Give AP, wood or metal to a living participant within <%= rules.transferRange %> tiles. For example, if an ally is one AP short of a legal attack, give them one AP in range. They choose and confirm their own attack.</p>
+    </section>
+    <section class="bop-panel" id="industry"><h2>Industry</h2>
+        <p>Starting wood <%= rules.startingWood ?? 0 %> · Starting metal <%= rules.startingMetal ?? 0 %>. Moving onto an operational factory captures it.</p>
+        <% if (modern) { %><p>Collect one unit at a time for free from neutral sites within <%= rules.factoryCollectionRange %> tiles. Each actor has <%= rules.neutralAllowance %> per site per round, starting in round 0. Allowances expire. Owned operational sites deliver <%= rules.production %> per round to the owner. That payout uses the owner's neutral eligibility at the site for that round.</p>
+        <% } else { %><p>Owned sites store <%= rules.production %> per round up to <%= rules.storageCap %>. Collect from owned sites within <%= rules.factoryCollectionRange ?? 1 %> tiles.</p><% } %>
+        <p>Demolish a factory for <%= rules.demolishFactoryAp %> AP. Rebuild for <%= rules.rebuildFactoryAp %> AP, <%= rules.rebuildFactoryWood %> wood and <%= rules.rebuildFactoryMetal %> metal.</p>
+    </section>
+    <section class="bop-panel"><h2>Planning, elimination and victory</h2>
+        <p>Plans are hypothetical. Confirm an order in Live to execute it. Defeated units cannot act or block movement. The last surviving participant wins. An enrolled, nonparticipating administrator can record a jury AP award in an ongoing game.</p>
+    </section>
+</main><%- include('../../partials/footer.html') %></body>

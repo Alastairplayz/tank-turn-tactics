@@ -1,4 +1,5 @@
 const bopTerrain = { '.': 'plains', F: 'forest', M: 'mountain', R: 'river', B: 'bridge' };
+const factoryName = resource => resource === 'wood' ? 'Wood mill' : 'Metal factory';
 const tileKey = tile => tile.x + ',' + tile.y;
 const sameBopTile = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y);
 const columnLabel = index => index < 26 ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] : columnLabel(Math.floor(index / 26) - 1) + columnLabel(index % 26);
@@ -87,7 +88,7 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
             const casualties = eliminated.get(key) || [];
             const stock = factory && actor && factory.owner === actor ? factory.stored : undefined;
             const features = [
-                factory && (factory.operational ? factory.resource + ' factory' : 'disabled ' + factory.resource + ' factory'),
+                factory && factoryName(factory.resource),
                 forts.has(key) && 'fortification',
                 loot.has(key) && 'loot',
                 ...(casualties.length ? ['Eliminated: ' + casualties.map(unit => unit.name).join(', ')] : []),
@@ -145,21 +146,23 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
                 marker.setAttribute('aria-hidden', 'true');
                 tile.append(marker);
             }
-            if (features.length) {
+            if (factory) {
+                tile.classList.add('industrial-tile');
+                const building = document.createElement('span');
+                building.className = 'tile-building';
+                building.classList.toggle('inactive-factory', !factory.operational);
+                building.classList.toggle('owned-factory', Boolean(factory.owner));
+                building.classList.toggle('self-owned-factory', Boolean(actor && factory.owner === actor));
+                building.setAttribute('aria-hidden', 'true');
+                building.append(factorySymbol(factory.resource));
+                tile.append(building);
+            }
+            const markers = [forts.has(key) && '◇', loot.has(key) && '▣', stock > 0 && (stock >= state.settings?.storageCap ? '■' : '•')].filter(Boolean);
+            if (markers.length) {
                 const mark = document.createElement('small');
-                if (factory) {
-                    mark.classList.toggle('inactive-factory', !factory.operational);
-                    mark.classList.toggle('owned-factory', Boolean(factory.owner));
-                    mark.classList.toggle('self-owned-factory', Boolean(actor && factory.owner === actor));
-                    if (stock > 0) {
-                        const badge = document.createElement('span');
-                        badge.className = 'stock-marker';
-                        badge.textContent = stock >= state.settings?.storageCap ? '■' : '•';
-                        mark.append(badge);
-                    }
-                    mark.append(factorySymbol(factory.resource));
-                }
-                mark.append((forts.has(key) ? '◇' : '') + (loot.has(key) ? '▣' : ''));
+                mark.className = 'tile-features';
+                mark.setAttribute('aria-hidden', 'true');
+                mark.textContent = markers.length > 1 ? '+' + markers.length : markers[0];
                 tile.append(mark);
             }
             tile.setAttribute('aria-label', tile.title);
@@ -186,15 +189,93 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
 
 function factorySymbol(resource) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 20');
+    svg.setAttribute('viewBox', '0 0 24 24');
     svg.classList.add('factory-mark', resource);
     svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', resource === 'wood'
-        ? 'M3 8h15a3 3 0 0 1 0 6H3a3 3 0 0 1 0-6zm9-6h7a3 3 0 0 1 0 6H8a3 3 0 0 1 0-6zm-8 12h14a3 3 0 1 1 0 6H4a3 3 0 0 1 0-6z'
-        : 'M2 15l5-8 10-4 5 6-4 8-12 2z M7 7l5 7 10-5 M12 14l-6 5');
-    svg.append(path);
+    const shapes = resource === 'wood' ? [
+        ['wall', 'M3 10 11 4 19 10V21H3Z'], ['roof', 'M1.5 10 11 2.5 20.5 10 19 11 11 5 3 11Z'],
+        ['door', 'M6 13H15V21H6Z'], ['roof', 'M16 18a2 2 0 1 1 4 0 2 2 0 1 1-4 0 M19 20a2 2 0 1 1 4 0 2 2 0 1 1-4 0 M15 21a2 2 0 1 1 4 0 2 2 0 1 1-4 0']
+    ] : [
+        ['wall', 'M2 11 7 6V11l6-5v5h5v10H2Z'], ['roof', 'M2 11 7 6V11l6-5v5h5v2H2Z'],
+        ['wall', 'M18 3H22V21H18Z'], ['roof', 'M17.5 3H22.5V5H17.5Z'], ['door', 'M8 15H13V21H8Z'],
+        ['roof', 'M4 15H6V17H4Z M15 15H17V17H15Z']
+    ];
+    for (const [part, geometry] of shapes) {
+        const path = document.createElementNS(svg.namespaceURI, 'path');
+        path.setAttribute('class', 'building-' + part);
+        path.setAttribute('d', geometry);
+        svg.append(path);
+    }
     return svg;
+}
+
+function centerBoardTile(board, point) {
+    const square = board.querySelector('[data-key="' + tileKey(point) + '"]');
+    if (!square) return;
+    const viewport = board.parentElement;
+    const bounds = square.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    viewport.scrollLeft += bounds.left + bounds.width / 2 - frame.left - frame.width / 2;
+    viewport.scrollTop += bounds.top + bounds.height / 2 - frame.top - frame.height / 2;
+    board.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+    square.tabIndex = 0;
+    square.focus({ preventScroll: true });
+}
+
+function participantDirectory(root, navigate) {
+    const search = root.querySelector('input');
+    const filter = root.querySelector('select');
+    const list = root.querySelector('ul');
+    let roster = [];
+    let signature;
+    function render() {
+        const query = search.value.trim().toLocaleLowerCase();
+        const entries = roster.filter(player => player.name.toLocaleLowerCase().includes(query)
+            && (filter.value === 'all' || player.alive === (filter.value === 'alive')));
+        const focused = list.contains(document.activeElement) ? document.activeElement.dataset.directory : null;
+        const rows = entries.map(player => {
+            const row = document.createElement('li');
+            const portrait = document.createElement('span');
+            portrait.className = 'directory-portrait';
+            portrait.setAttribute('aria-hidden','true');
+            portrait.textContent = player.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+            if (player.portrait) {
+                const image = document.createElement('img');
+                image.alt = '';
+                image.src = player.portrait;
+                image.onerror = () => image.remove();
+                portrait.append(image);
+            }
+            const details = document.createElement('span');
+            details.textContent = player.name + ' · ' + (player.alive ? 'Surviving' : 'Eliminated')
+                + ' · ' + (player.position ? coordinateLabel(player.position) : 'Location unavailable');
+            row.append(portrait, details);
+            for (const verb of ['Locate', 'Inspect']) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = verb;
+                button.setAttribute('aria-label', verb + ' ' + player.name);
+                button.dataset.directory = player._id + verb;
+                button.disabled = !player.position;
+                button.onclick = () => navigate(player, verb === 'Inspect');
+                row.append(button);
+            }
+            return row;
+        });
+        list.replaceChildren(...rows);
+        root.querySelector('.directory-empty').hidden = Boolean(rows.length);
+        if (focused) [...list.querySelectorAll('button')].find(button => button.dataset.directory === focused)?.focus();
+    }
+    search.addEventListener('input', render);
+    filter.addEventListener('change', render);
+    return players => {
+        const visible = players.map(({ _id, name, alive, position, portrait }) => ({ _id, name, alive, position, portrait }));
+        const next = JSON.stringify(visible);
+        if (next === signature) return;
+        signature = next;
+        roster = visible;
+        render();
+    };
 }
 
 function boardControls(board, toolbar, size, locate) {
@@ -208,14 +289,22 @@ function boardControls(board, toolbar, size, locate) {
     function fit() {
         if (!viewport.clientWidth) return;
         const top = viewport.getBoundingClientRect().top;
-        const chrome = Math.max(0, top) + 36;
-        const height = Math.max(180, (window.visualViewport?.height || innerHeight) - chrome);
+        const screen = window.visualViewport?.height || innerHeight;
+        const height = matchMedia('(max-width: 700px)').matches ? Math.floor(screen * .53)
+            : Math.max(180, screen - Math.max(0, top) - 9);
         viewport.style.maxHeight = height + 'px';
         tile = Math.max(24, Math.min(52, Math.floor(Math.min(
             viewport.clientWidth / (size().width + 1), height / (size().height + 1)
         ))));
         apply();
     }
+    const industry = document.createElement('button');
+    industry.type = 'button';
+    industry.textContent = 'Industry';
+    industry.setAttribute('aria-label', 'Highlight industry on map');
+    industry.setAttribute('aria-pressed', 'false');
+    industry.onclick = () => industry.setAttribute('aria-pressed', String(board.classList.toggle('industry-highlight')));
+    toolbar.append(industry);
     toolbar.addEventListener('click', event => {
         const operation = event.target.dataset.board;
         if (operation === 'fit') { fitted = true; fit(); }

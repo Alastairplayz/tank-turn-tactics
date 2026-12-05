@@ -6,16 +6,20 @@
     <header class="command-header">
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
         <% if (!game.controller) { %><button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button><% } else { %>
-        <strong class="sandbox-label">SANDBOX · actual test state</strong>
+        <strong class="sandbox-label"><%= game.demonstration ? 'SANDBOX / STAGED DEMONSTRATION · ' + game.demonstration.title : 'SANDBOX · actual test state' %></strong>
+        <% if (game.demonstration) { %><button id="demo-recording" type="button" aria-pressed="false">Hide test controls</button><% } %>
         <label>Act as <select id="sandbox-actor"></select></label>
         <% if (game.players.some(player => player.user_id === game.user_id)) { %><a href="/play?game=<%= game._id %>&amp;as=participant">Play as participant / Planning</a><% } %>
         <% } %>
-        <%- include('../../partials/game/invitation.ejs', { game }) %>
+        <% if (game.demonstration) { %><span class="participant-count"><%= game.players.length %> participants</span><% } else { %>
+        <%- include('../../partials/game/invitation.ejs', { game }) %><% } %>
         <details id="game-notifications" class="notification-menu"><summary>🔔 Activity <span id="unread-count"></span></summary>
             <button type="button" id="notifications-read-all">Mark all read</button>
             <p id="notifications-status" role="status"></p><ol id="notification-list"></ol>
         </details>
-        <% if (game.controller) { %><a href="/game/<%= game._id %>/backup">Export sandbox backup</a> <a href="/backup/recover">Recover backup</a><% } %>
+        <% if (game.controller) { %><details><summary>Sandbox backups</summary>
+            <a href="/game/<%= game._id %>/backup">Export sandbox backup</a><a href="/backup/recover">Recover backup</a>
+        </details><% } %>
     </header>
     <% if (game.mode === 'sandbox' && !game.controller) { %><p class="sandbox-label">Sandbox participant · controllers may intervene in this test game.</p><% } %>
     <section id="game-outcome" class="bop-panel game-outcome" aria-labelledby="outcome-title" hidden>
@@ -23,8 +27,9 @@
         <button type="button" id="outcome-review">Review board</button><a href="/">Return home</a>
         <% if (game.controller) { %><button type="button" data-sandbox-action="reset">Reset to opening</button><% } %>
     </section>
+    <%- include('../../partials/game/quick-start.ejs', { game }) %>
     <section id="live-workspace">
-        <div class="command-status"><strong><%= game.controller ? 'Sandbox' : 'Live' %></strong> <span id="round-status"></span><div id="your-stats" class="acting-card"></div></div>
+        <div class="command-status"><strong><%= game.controller ? 'Sandbox' : 'Live' %></strong> <span id="round-status"></span><a href="/rules/<%= game._id %>#clock">AP &amp; rounds</a><div id="your-stats" class="acting-card"></div></div>
         <% if (game.controller) { %>
         <section class="sandbox-clock-strip" aria-label="Sandbox clock">
             <strong>Sandbox clock</strong>
@@ -41,14 +46,15 @@
                     <button type="button" data-board="more" aria-label="Zoom in">+</button>
                     <button type="button" data-board="fit">Fit map</button>
                     <details><summary>Layers &amp; display</summary><label><input type="checkbox" id="live-factories"> All collection radii</label></details>
+                    <%- include('../../partials/game/directory.ejs', { directoryId: 'live-directory' }) %>
                 </div>
                 <div class="bop-grid-scroll command-map-scroll"><div id="bop-map" class="bop-map" aria-label="Operations map"></div></div>
                 <p class="bop-legend" aria-label="Terrain legend">
                     <% for (const terrain of ['plains', 'forest', 'mountain', 'river', 'bridge']) { %>
                     <span><i class="terrain-chip <%= terrain %>" aria-hidden="true"></i><%= terrain %></span>
                     <% } %>
-                    <span id="live-wood-icon">Wood factory</span><span id="live-metal-icon">Metal factory</span>
-                    <span>◇ Detected fort · ▣ Loot · Dashed gold: collection</span>
+                    <span id="live-wood-icon">Wood mill</span><span id="live-metal-icon">Metal factory</span>
+                    <span>◇ Detected fort · ▣ Loot · Dashed gold: collection radius · Underline: owned · Slash: disabled · Bright outline: available to collect</span>
                 </p>
             </section>
             <aside id="live-orders-anchor">
@@ -68,7 +74,7 @@
                         <button type="button" data-live-mode="<%= mode %>"><%= ({ move:'↗ Move', attack:'◎ Attack', transferBundle:'⇄ Give', upgrade:'↑ Upgrade' })[mode] %></button>
                         <% } %>
                     </nav>
-                    <p id="mode-hint"></p><p id="live-mode-label"></p>
+                    <p id="mode-hint"></p><p class="context-links"><a href="/rules/<%= game._id %>#movement">Movement &amp; construction</a> · <a href="/rules/<%= game._id %>#transfer">Transfer rules</a></p><p id="live-mode-label"></p>
                     <div id="action-options">
                         <div id="bridge-option">
                             <label><input type="checkbox" id="build-cross"> Build on newly selected river steps</label>
@@ -102,7 +108,7 @@
                 <section class="bop-panel" data-live-pane="industry" hidden>
                     <h2><%= game.economyVersion ? 'Factory access and income' : 'Owned factory stock' %></h2>
                     <p><%= game.economyVersion ? 'Each eligible player can collect their own allowance from a neutral factory. Owned factories deliver directly to reserves at each round boundary.' : 'Stock accumulates at factories. It enters your reserves when you collect it.' %></p>
-                    <p id="industry-income"></p>
+                    <p id="industry-income"></p><a href="/rules/<%= game._id %>#industry">Industry rules</a>
                     <p id="industry-empty"><%= game.economyVersion ? 'No owned or nearby neutral factories.' : 'No owned factories.' %></p>
                     <ul id="industry-sites"></ul><button type="button" id="industry-all"><%= game.economyVersion ? 'Collect all available neutral materials' : 'Collect all available' %></button>
                 </section>

@@ -3,6 +3,13 @@
     const section = e('live-workspace');
     const board = e('bop-map');
     let game = JSON.parse(e('bop-data').textContent);
+    let clockAnchor = performance.now();
+    let authoritativeTime = game.serverNow ?? Date.now();
+    function syncClock(data) {
+        if (data.serverNow === undefined) return;
+        clockAnchor = performance.now();
+        authoritativeTime = data.serverNow;
+    }
     const controller = game.controller === true;
     let actorId = game.players.find(player => player.user_id === game.user_id && player.alive)?._id
         || game.players.find(player => player.alive)?._id;
@@ -25,7 +32,7 @@
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
     const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
     const targetModes = ['attack', 'transferBundle'];
-    const inbox = commandInbox(() => game, self, controller);
+    const inbox = commandInbox(() => game, self, controller, position => locatePosition(position, true));
     let dismissedOutcome;
     const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
     const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
@@ -38,7 +45,7 @@
     function stateReason() {
         if (busy) return 'Waiting for the server.';
         if (game.status !== 'active') return 'Game is ' + game.status + '.';
-        if (game.clockMode === 'session' && !game.session?.open) return 'Play is closed until the next session.';
+        if (game.clockMode === 'session' && !game.session?.open) return 'Play is closed until the next session. Planning remains available.';
         if (!self().alive) return 'Defeated participants can inspect and plan.';
         return '';
     }
@@ -106,6 +113,19 @@
         return results.map(([action, title, cost, reason]) => ({ action, title, cost, reason,
             target: ['demolishBridge', 'collectFactory', 'demolishFactory', 'rebuildFactory'].includes(action) ? selected : undefined }));
     }
+
+    function locatePosition(position, inspect) {
+        if (section.hidden) { write('notifications-status', 'Return to Live to locate this tile.'); return; }
+        if (busy || (hasDraft() && !window.confirm('Discard the pending order to locate this tile?'))) return;
+        clearOrder();
+        selected = position;
+        showTab(inspect ? 'details' : 'orders');
+        if (inspect && matchMedia('(max-width: 850px)').matches) e('live-orders-anchor').classList.add('live-mobile-review');
+        draw();
+        centerBoardTile(board, selected);
+    }
+
+    const updateDirectory = participantDirectory(e('live-directory'), (player, inspect) => locatePosition(player.position, inspect));
 
     function showTab(value) {
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
@@ -208,13 +228,13 @@
         if (!site) return '';
         const owner = game.players.find(p => p._id === site.owner)?.name || 'Neutral';
         if (revisedIndustry()) {
-            const type = site.resource + ' factory';
+            const type = factoryName(site.resource);
             if (!site.operational) return type + ' · Disabled';
             if (!site.owner) return type + ' · Neutral · Radius ' + bopRules.collectionRange(game.settings)
                 + ' · Personal allowance ' + allowance(site) + ' remaining · ' + (collectionReason(site) || stateReason() || 'Available now');
             return type + ' · ' + owner + (site.owner === self()._id ? ' · Automatic +' + nextOwnedRate() + ' per round · ' + nextProduction() : '');
         }
-        return site.resource + ' factory · ' + (site.operational ? owner : 'Disabled')
+        return factoryName(site.resource) + ' · ' + (site.operational ? owner : 'Disabled')
             + (site.operational && site.owner ? ' · Production ' + game.settings.production + ' per round' : '')
             + (site.stored === undefined ? '' : ' · Factory stock ' + site.stored + '/' + game.settings.storageCap)
             + (site.owner === self()._id ? ' · ' + (collectionReason(site) || 'Collect for free') : '')
@@ -417,7 +437,8 @@
     }
 
     function clock() {
-        const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - Date.now()) / 1000)) : null;
+        const now = authoritativeTime + performance.now() - clockAnchor;
+        const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - now) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
         const session = game.session;
         const sessionLabel = session && game.status === 'active' ? (session.open ? 'Session open · Closes ' + new Date(session.closesAt).toLocaleString()
@@ -465,6 +486,7 @@
         orders();
         displayHistory();
         inbox.draw();
+        updateDirectory(game.players);
         outcome();
         updateSandbox?.(false);
     }
@@ -477,15 +499,17 @@
             const response = await fetch(endpoint);
             if (!response.ok) return;
             const latest = await response.json();
+            if (latest.revision < game.revision) return;
+            syncClock(latest);
             if (!force && latest.revision === game.revision) {
                 if (latest.session) game.session = latest.session;
                 if (JSON.stringify(game.notifications) !== JSON.stringify(latest.notifications)) {
                     game.notifications = latest.notifications;
                     inbox.draw();
+        updateDirectory(game.players);
                 }
                 return;
             }
-            if (latest.revision < game.revision) return;
             game = latest;
             updateSandbox?.(false);
             publish();
@@ -512,6 +536,7 @@
                 return;
             }
             game = await response.json();
+            syncClock(game);
             selected = self().position || selected;
             e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
             write('live-mobile-result', current.title + ' completed.');
@@ -594,6 +619,7 @@
                         return conflict ? 'conflict' : 'error';
                     }
                     game = await response.json();
+                    syncClock(game);
                     if (kind === 'reset' || kind === 'position') {
                         clearOrder();
                         selected = self().position || selected;
@@ -629,6 +655,13 @@
     }
     e('live-upload').onclick = () => portrait('PUT');
     e('live-remove-portrait').onclick = () => portrait('DELETE');
+    const recording = e('demo-recording');
+    if (recording) recording.onclick = () => {
+        const hidden = section.classList.toggle('recording-demo');
+        recording.textContent = hidden ? 'Show test controls' : 'Hide test controls';
+        recording.setAttribute('aria-pressed', String(hidden));
+        if (hidden && !section.querySelector('[data-live-pane="controls"]').hidden) showTab('orders');
+    };
     boardControls(board, e('live-map-tools'), () => game.size, () => self().position);
     draw();
     publish();
