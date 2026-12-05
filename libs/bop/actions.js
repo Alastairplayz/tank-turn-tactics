@@ -3,6 +3,7 @@ const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts, eff
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
 const council = require('./council');
+const daily = require('./daily_clock');
 const sessionClock = require('./session_clock');
 
 const occupiedByOther = (state, player, tile) => state.players.some(other =>
@@ -268,6 +269,8 @@ function performAs(state, actor, input, now = Date.now()) {
     requireRule(state.status === 'active', 'The game is not accepting player actions.', 409);
     requireRule(state.clockMode !== 'session' || sessionClock.view(state, now)?.open,
         'Play is closed until the next session.', 409);
+    requireRule(state.clockMode !== 'daily' || daily.status(state,now).open,
+        'Military and economic orders are closed. Planning and politics remain available.',409);
     requireRule(actor?.hp > 0, 'Only living participants can perform this action.', 403);
 
     switch (input.action) {

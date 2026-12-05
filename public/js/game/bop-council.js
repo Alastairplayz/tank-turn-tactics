@@ -44,7 +44,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
     function deadline(round) {
         const game = getGame();
         const time = round === game.roundNumber + 1 && game.nextRoundAt;
-        return 'Opening of R' + round + (time ? ' · ' + new Date(time).toLocaleString() : '');
+        return 'Opening of R' + round + (time ? ' · ' + new Date(time).toLocaleString(undefined,game.daily ? {timeZone:game.daily.zone,timeZoneName:'short'} : undefined) : '');
     }
 
     function decisions(data = context()) {
@@ -151,7 +151,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         const { minimum, numerator, denominator, inclusive } = council.legislationRequirements[id];
         const fraction = denominator === 100 ? numerator + '%' : numerator + '/' + denominator;
         return 'At least ' + minimum + ' eligible jurors. Needs ' + (inclusive ? 'at least ' : 'more than ') + fraction
-            + ' of all eligible jurors to support it.';
+            + ' of ' + (council.session?.castVotes ? 'valid votes cast' : 'all eligible jurors') + ' to support it.';
     }
 
     function billLock(council, id) {
@@ -172,12 +172,18 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             return;
         }
         const key = actorKey();
-        const draft = drafts.get(key) || { bill:'',title:'',argument:'',target:'',material:'wood' };
+        const draft = drafts.get(key) || { bill:'',argument:'',target:'',material:'wood',browse:false };
         drafts.set(key,draft);
         const form = add(parent,'form');
         form.className = 'bill-proposal';
-        heading(form,'New legislative proposal');
-        add(form,'p','Select a bill to see the exact effect before publishing. Your title and argument are public.');
+        const catalog = add(form,'details');
+        catalog.className = 'bill-catalog';
+        catalog.open = draft.browse;
+        add(catalog,'summary','Propose a bill · browse all ' + Object.keys(councilBills).length + ' effects');
+        catalog.ontoggle = () => { draft.browse = catalog.open; };
+        const cards = add(catalog,'div');
+        cards.className = 'bill-grid';
+        add(form,'p','Your chosen bill name and optional argument will be public.');
         function field(type, label, id) {
             const wrapper = add(form,'label',label);
             const input = add(wrapper,type);
@@ -194,10 +200,6 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         choice.value = draft.bill;
         const preview = add(form,'div');
         preview.className = 'bill-preview';
-        const title = field('input','Public title','title');
-        title.required = true;
-        title.maxLength = 80;
-        title.value = draft.title;
         const argument = field('textarea','Public argument','argument');
         argument.maxLength = 600;
         argument.value = draft.argument;
@@ -221,6 +223,20 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             if (locked) add(preview,'p',locked);
             billEffect(preview,id,council,{proposal:{target:target.value,material:material.value}});
         }
+        for (const [id,bill] of Object.entries(councilBills)) {
+            const card = add(cards,'article');
+            card.className = 'bill-card';
+            heading(card,bill.name);
+            billEffect(card,id,council);
+            add(card,'p',requirements(council,id));
+            const lock = billLock(council,id);
+            const pick = button(card,lock || 'Choose ' + bill.name,() => {
+                draft.bill = choice.value = id;
+                update();
+                choice.focus();
+            });
+            pick.disabled = Boolean(lock);
+        }
         for (const select of [choice,target,material]) select.onchange = () => {
             draft[select.name] = select.value;
             update();
@@ -228,9 +244,10 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         form.onsubmit = event => {
             event.preventDefault();
             if (publish.disabled) return;
-            submit(councilPanel,{action:'proposal',bill:choice.value,title:title.value,argument:argument.value,
+            submit(councilPanel,{action:'proposal',bill:choice.value,title:councilBills[choice.value].name,argument:argument.value,
                 ...(choice.value === 'appropriation' ? {target:target.value,material:material.value} : {})},() => drafts.delete(key));
         };
+        catalog.append(...[...form.children].filter(element => element !== catalog));
         update();
     }
 
@@ -238,7 +255,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         const { council, actor, living, open } = data;
         const window = council.jury;
         const policy = council.rules;
-        heading(parent,'Jury AP ballot');
+        heading(parent,actor.alive ? 'Jury AP ballot' : '1. Award AP');
         add(parent,'p','One AP per ' + policy.awardRatio + ' eligible jurors, capped at ' + policy.awardCap + ' AP.');
         if (!window || council.policy.jury === false) {
             add(parent,'p','No jury ballot is open.');
@@ -253,22 +270,23 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             return;
         }
         const group = add(parent,'div');
-        group.className = 'political-choices';
+        group.className = 'juror-candidates';
         for (const [id,label] of choices) voteChoice(group,councilPanel,window,'juryVote',id,'Award AP to ' + label);
-        voteChoice(group,councilPanel,window,'juryVote',null,'Abstain');
+        voteChoice(parent,councilPanel,window,'juryVote',null,'Abstain');
     }
 
     function legislation(parent, data) {
         const { council, actor, living, open } = data;
         const window = council.session;
-        heading(parent,'Legislation');
+        heading(parent,actor.alive ? 'Legislation' : '2. Legislation');
         if (!window || council.policy.legislation === false) {
             add(parent,'p','No legislative session is open.');
             return;
         }
         add(parent,'p',window.size + ' eligible jurors · Closes ' + deadline(window.closes));
         add(parent,'p','Minor bills: ' + requirements(council,'medical') + ' Major bills: ' + requirements(council,'embargo'));
-        add(parent,'p','You can support one proposal. At the deadline, the sole qualifying proposal with the most support takes effect.');
+        add(parent,'p','You can support one proposal. At the deadline, the sole qualifying proposal with the most support takes effect.'
+            + (window.castVotes ? ' Abstentions and non-votes are excluded.' : ' This open session follows its original voting rules.'));
         const choices = window.proposals.map(item => [item.id,item.title]);
         const canVote = open && !actor.alive && window.eligible && choices.length > 0;
         if (!choices.length) add(parent,'p','No proposals have been published.');
@@ -288,7 +306,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             if (council.active?.expires > window.closes) add(card,'p','The current law must expire before another bill can take effect.');
             if (canVote) voteChoice(card,councilPanel,window,'billVote',proposal.id,'Support ' + proposal.title);
         }
-        if (canVote) voteChoice(parent,councilPanel,window,'billVote',null,'Abstain');
+        if (canVote) voteChoice(parent,councilPanel,window,'billVote',null,'Abstain / withdraw support');
         proposalForm(parent,{council,actor,living,open});
     }
 
@@ -299,7 +317,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
     };
 
     function history(parent, { council }) {
-        heading(parent,'Political history');
+        heading(parent,'3. Outcomes');
         const list = add(parent,'ol');
         const events = council.results.filter(event => event.type === 'jury' || Object.hasOwn(outcomes,event.type));
         if (!events.length) add(list,'li','No political outcomes yet.');
@@ -314,15 +332,15 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             + Object.entries(stats).map(([field,value]) => field.replace(/[A-Z]/g,letter => ' ' + letter.toLowerCase()) + ' ' + value).join(' · '));
     }
 
-    function overview(parent, data) {
+    function overview(parent, data, inline = false) {
         const { council } = data;
-        heading(parent,'Decisions awaiting you');
-        const outstanding = decisions(data);
-        if (!Object.values(outstanding).some(Boolean)) add(parent,'p','No ballots await your response.');
-        if (outstanding.jury) button(parent,'Review jury ballot · R' + council.jury.closes,() => openSection('Jury'));
-        if (outstanding.legislation) button(parent,'Review proposals · R' + council.session.closes,() => openSection('Legislation'));
-        if (outstanding.victory) button(parent,'Review Victory vote · R' + council.collective.closes,() =>
-            document.querySelector('[data-live-tab="victory"]').click());
+        if (!inline) {
+            heading(parent,'Decisions awaiting you');
+            const outstanding = decisions(data);
+            if (!Object.values(outstanding).some(Boolean)) add(parent,'p','No ballots await your response.');
+            if (outstanding.victory) button(parent,'Review Victory vote · R' + council.collective.closes,() =>
+                document.querySelector('[data-live-tab="victory"]').click());
+        }
         heading(parent,'Current law');
         if (!council.active) add(parent,'p','No temporary law is in effect.');
         else {
@@ -333,7 +351,11 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
 
     function drawCouncil(parent, data) {
         const { council, actor, game } = data;
-        add(parent,'h2',actor.alive ? 'Council' : 'Council chamber');
+        if (!actor.alive) {
+            const label = add(parent,'p','Eliminated: ' + actor.name);
+            label.className = 'juror-identity';
+        }
+        add(parent,'h2',actor.alive ? 'Council' : 'Juror panel');
         add(parent,'p','Round ' + game.roundNumber + ' · ' + data.living.length + ' survivors'
             + (controller ? ' · ' + actor.name + ' (sandbox perspective)' : ''));
         const links = add(parent,'nav');
@@ -345,6 +367,24 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         const notices = add(links,'a','Notifications');
         notices.href = '#game-notifications';
         notices.onclick = () => { document.getElementById('game-notifications').open = true; };
+        if (!actor.alive) {
+            add(parent,'p','Inspect the public battlefield and vote even when military orders are closed.');
+            if (!council) {
+                add(parent,'p','Council is unavailable in this campaign.');
+                return;
+            }
+            if (!council.policy.enabled) add(parent,'p','Council is suspended by game policy.');
+            if (council.activateAt) add(parent,'p','Council activates ' + deadline(council.activateAt) + '.');
+            overview(parent,data,true);
+            for (const [id, draw] of [['Jury',jury],['Legislation',legislation],['History',history]]) {
+                const block = add(parent,'section');
+                block.tabIndex = -1;
+                block.className = 'juror-section';
+                block.id = 'juror-' + id.toLowerCase();
+                draw(block,data);
+            }
+            return;
+        }
         const nav = add(parent,'nav');
         nav.className = 'workspace-tabs political-tabs';
         nav.setAttribute('aria-label','Council sections');
@@ -433,6 +473,12 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
     }
 
     function openSection(value) {
+        if (!getActor().alive) {
+            const target = document.getElementById('juror-' + value.toLowerCase());
+            target?.focus({preventScroll:true});
+            target?.scrollIntoView({block:'start'});
+            return;
+        }
         section = value;
         render();
         councilPanel.querySelector('.political-tabs [aria-pressed="true"]')?.focus({preventScroll:true});

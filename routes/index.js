@@ -75,7 +75,7 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
             return res.render('pages/game/terminated-lobby', { game, observer: false });
         }
         if (game.hasStarted) {
-            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game), administrator:req.user.admin === true });
+            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game), administrator:req.user.admin === true, timingHost:String(header.creator_id) === String(req.user.id) });
         } else {
             const isCreator = String(header.creator_id) === String(req.user.id) || Boolean(game.controller);
             if (game.ruleset === VERSION) res.render('pages/game/bop-lobby', { game, isCreator, setupConfig:Bop.formConfig(game), observer:false });
@@ -122,6 +122,8 @@ router.get('/admin/games/:gameId/lobby-data', isAdmin, Bop.observerLobbyData);
 router.get('/admin/games/:gameId/history', isAdmin, Bop.history);
 router.get('/admin/games/:gameId/admission',isAdmin,Bop.admissionEndpoint(true));
 router.post('/admin/games/:gameId/admission',isAdmin,Bop.admissionEndpoint(true));
+router.get('/admin/games/:gameId/timing', isAdmin, Bop.timingEndpoint(true));
+router.post('/admin/games/:gameId/timing', isAdmin, Bop.timingEndpoint(true));
 router.post('/admin/games/:gameId/control', isAdmin, Bop.edit);
 
 module.exports = (app) => {

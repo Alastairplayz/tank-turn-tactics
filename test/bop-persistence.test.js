@@ -140,3 +140,29 @@ test('victory preserves final state, blocks actions and production, and leaves l
     expect(await Game.findById(legacy.id).lean()).toMatchObject({ size: { width: 10, height: 10 }, name: 'Legacy' });
     expect((await Game.findById(legacy.id).lean()).bop).toBeUndefined();
 });
+
+test('daily boundary catch-up reloads the persisted ledger and wins concurrent Mongo writes once', async () => {
+    const daily = require('../libs/bop/daily_clock');
+    const council = require('../libs/bop/council');
+    const started = Date.UTC(2035,4,10,12);
+    const state = newState({mode:'custom',clockMode:'daily',creator:String(mongoose.Types.ObjectId()),name:'Clock host',economyVersion:2,
+        dailyClock:daily.configuration({mode:'always',apTime:'19:00',schedule:{zone:'UTC',duration:60,once:[],weekly:[]}},started)});
+    join(state,String(mongoose.Types.ObjectId()),'Peer');
+    council.initialize(state,council.policy({},true),'persistence-daily');
+    start(state,started);
+    const actor=state.players[0];
+    const factory=state.map.factories[0];
+    factory.owner=actor.id;
+    const game=await Game.createWithInviteCode({name:'Persisted daily clock',creator_id:actor.user,ruleset:VERSION,hasStarted:true,
+        size:{width:state.map.width,height:state.map.height},bop:state});
+    const next = Date.UTC(2035,4,13,19);
+    const results=await Promise.all(Array.from({length:4},()=>transition(game.id,{clock:()=>next})));
+    expect(results.map(result=>result.bop.roundNumber)).toEqual([4,4,4,4]);
+    const fresh=(await Game.findById(game.id).lean()).bop;
+    expect(fresh).toMatchObject({revision:1,roundNumber:4,dailyClock:{lastDate:'2035-05-13'}});
+    expect(fresh.players[0][factory.resource]).toBe(actor[factory.resource]+state.settings.production*3);
+    expect(fresh.audit.filter(event=>event.action==='rounds')).toHaveLength(4);
+    expect(fresh.industry.round).toBe(4);
+    expect(fresh.council.drop.arrival).toBe(3);
+    expect((await transition(game.id,{clock:()=>next})).bop.revision).toBe(1);
+});

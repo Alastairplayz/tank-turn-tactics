@@ -201,15 +201,61 @@ test('political view reports the actual voting rules and odd-roster victory thre
     expect(view.victory).toEqual({survivors:4,eliminated:5,requiredEliminations:5,minimumSurvivors:2});
     const { closes, proposals } = state.council.session;
     council.operate(state,jurors[0],{action:'proposal',bill:'medical',title:'Discount'});
-    for (const juror of jurors.slice(0,3)) council.operate(state,juror,{action:'billVote',choice:proposals[0].id,closes});
+    council.operate(state,jurors[1],{action:'proposal',bill:'infrastructure'});
+    for (const juror of jurors) council.operate(state,juror,{action:'billVote',choice:jurors.indexOf(juror) < 3 ? proposals[0].id : proposals[1].id,closes});
     expect(council.view(state,jurors[0]).session.own).toBe(proposals[0].id);
     expect(council.view(state,living[0]).session.own).toBeUndefined();
     accrueRounds(state,2);
     expect(state.council.active).toBeUndefined();
     const next = state.council.session;
     council.operate(state,jurors[0],{action:'proposal',bill:'embargo',title:'Embargo'});
-    for (const juror of jurors.slice(0,3)) council.operate(state,juror,{action:'billVote',choice:next.proposals[0].id,closes:next.closes});
+    council.operate(state,jurors[1],{action:'proposal',bill:'medical'});
+    for (const [index,juror] of jurors.entries()) council.operate(state,juror,{action:'billVote',choice:next.proposals[index < 3 ? 0 : 1].id,closes:next.closes});
     accrueRounds(state,2);
     expect(state.council.active.bill).toBe('embargo');
     expect(() => council.operate(state,living[0],{action:'collectivePropose'})).not.toThrow();
+});
+
+test('five substantive votes among ten jurors decide a bill while abstentions and restored actors do not count', () => {
+    const {state,jurors,living} = game({count:13,dead:9});
+    eliminate(state,living[2]);
+    expect(council.view(state,living[2]).session.eligible).toBe(true);
+    council.operate(state,living[2],{action:'proposal',bill:'medical',title:'Ignored'});
+    council.operate(state,jurors[0],{action:'proposal',bill:'industry'});
+    const {proposals,closes} = state.council.session;
+    expect(proposals[0].title).toBe('Medical Subsidy');
+    const vote = (actor,choice) => council.operate(state,actor,{action:'billVote',choice,closes});
+    for (const juror of jurors.slice(0,3)) vote(juror,proposals[0].id);
+    for (const juror of jurors.slice(3,5)) vote(juror,proposals[1].id);
+    for (const juror of jurors.slice(5,8)) vote(juror,null);
+    expect(()=>vote(living[0],proposals[0].id)).toThrow('closed');
+    accrueRounds(state,2);
+    expect(state.council.active.bill).toBe('medical');
+});
+
+test.each([false,true])('legislation with no valid majority remains inactive (tie: %s)', tie => {
+    const {state,living,jurors}=game();
+    council.operate(state,jurors[0],{action:'proposal',bill:'medical'});
+    const {proposals,closes}=state.council.session;
+    if (tie) council.operate(state,jurors[1],{action:'proposal',bill:'industry'});
+    council.operate(state,jurors[0],{action:'billVote',closes,choice:tie ? proposals[0].id : null});
+    council.operate(state,jurors[1],{action:'billVote',closes,choice:tie ? proposals[1].id : null});
+    accrueRounds(state,2);
+    expect(state.council.active).toBeUndefined();
+    expect(state.council.results).toContainEqual({type:'legislationClosed',round:2});
+    expect(living.every(actor=>actor.hp>0)).toBe(true);
+});
+
+test('an existing ballot retains its original electorate and denominator until the next window', () => {
+    const {state,jurors,living}=game({count:8,dead:4});
+    accrueRounds(state,2);
+    delete state.council.session.version;
+    const closes=state.council.session.closes;
+    eliminate(state,living.at(-1));
+    expect(council.view(state,living.at(-1)).session.eligible).toBe(false);
+    council.operate(state,jurors[0],{action:'proposal',bill:'medical',title:'Original title'});
+    council.operate(state,jurors[0],{action:'billVote',closes,choice:state.council.session.proposals[0].id});
+    accrueRounds(state,2);
+    expect(state.council.active).toBeUndefined();
+    expect(council.view(state,living.at(-1)).session.eligible).toBe(true);
 });

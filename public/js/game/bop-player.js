@@ -58,6 +58,7 @@
     function stateReason() {
         if (busy) return 'Waiting for the server.';
         if (game.status !== 'active') return 'Game is ' + game.status + '.';
+        if (game.daily && !game.daily.open) return 'Military orders are closed. Planning and politics remain available.';
         if (game.clockMode === 'session' && !game.session?.open) return 'Play is closed until the next session. Planning remains available.';
         if (!self().alive) return 'Defeated participants can inspect and plan.';
         return '';
@@ -157,6 +158,7 @@
 
     function locatePosition(position, inspect) {
         if (section.hidden) { write('notifications-status', 'Return to Live to locate this tile.'); return; }
+        if (juror) { selected = position; draw(); centerBoardTile(board,selected); return; }
         if (busy || (hasDraft() && !window.confirm('Discard the pending order to locate this tile?'))) return;
         clearOrder();
         selected = position;
@@ -169,6 +171,7 @@
     const updateDirectory = participantDirectory(e('live-directory'), (player, inspect) => locatePosition(player.position, inspect));
 
     function showTab(value) {
+        if (juror && value !== 'controls') value = 'council';
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
         if (value === 'council' || value === 'victory') syncPolitics();
@@ -210,6 +213,7 @@
 
     function select(tile) {
         if (busy) return;
+        if (juror) { selected = tile; draw(); return; }
         const player = occupant(tile);
         if (controller && player && canSelectMapActor(mode, hasDraft()) && selectActor(player._id)) {
             draw();
@@ -235,7 +239,7 @@
     }
 
     function setMode(value) {
-        if (busy || (value === mode && value !== 'inspect')) return;
+        if (busy || juror || (value === mode && value !== 'inspect')) return;
         clearOrder();
         write('live-mobile-result', '');
         mode = value === 'upgrade' ? 'inspect' : value;
@@ -502,6 +506,7 @@
         const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - now) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
         const session = game.session;
+        if (game.daily) showCampaignClock(e('live-campaign-clock'),game.daily,now);
         const sessionLabel = session && game.status === 'active' ? (session.open ? 'Session open · Closes ' + new Date(session.closesAt).toLocaleString()
             : 'Session closed' + (session.opensAt ? ' · Opens ' + new Date(session.opensAt).toLocaleString() : ''))
             + ' · ' + Math.ceil(session.remainingMs / 60000) + ' active min to round' : '';
@@ -513,11 +518,24 @@
     function draw() {
         const player = self();
         window.dispatchEvent(new CustomEvent('bop-council-revision',{detail:game.revision}));
-        const nextJuror = Boolean(game.council?.policy.enabled && !player.alive);
+        const nextJuror = !player.alive;
         const before = juror;
         juror = nextJuror;
         section.classList.toggle('council-juror', juror);
-        for (const tab of section.querySelectorAll('[data-live-tab="orders"]')) tab.hidden = juror;
+        for (const tab of section.querySelectorAll('[data-live-tab],#live-map-tools [aria-label="Highlight industry on map"]')) {
+            tab.hidden = juror && !['controls','council'].includes(tab.dataset.liveTab);
+        }
+        e('juror-map-title').hidden = !juror;
+        e('juror-tile').hidden = !juror;
+        if (juror) {
+            const unit = occupant();
+            const factory = siteAt(selected);
+            const descriptions = [coordinateLabel(selected), {'.':'Plains',F:'Forest',M:'Mountain',R:'River',B:'Bridge'}[terrain(selected)]];
+            if (unit) descriptions.push(unit.name + ' · surviving participant');
+            if (factory) descriptions.push(factoryName(factory.resource));
+            for (const drop of selectedDrops()) descriptions.push('Supply drop · ' + price(drop.reward) + ' · Arrives R' + drop.arrival);
+            write('juror-tile',descriptions.filter(Boolean).join(' · '));
+        }
         if (juror !== before) {
             clearOrder();
             showTab(juror ? 'council' : 'orders');
@@ -530,8 +548,8 @@
         const pending = plan?.steps && player.position ? {
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : null;
-        drawBopMap(board, game, {
-            selected: lockedTarget()?.position || selected, actor: player._id, onSelect: select, supplyRadius:e('live-supply-radius').checked, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
+        drawBopMap(board, juror ? { ...game, forts:[] } : game, {
+            selected: lockedTarget()?.position || selected, actor: juror ? undefined : player._id, onSelect: select, supplyRadius:e('live-supply-radius').checked, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
             highlight: tile => {
                 const classes = [];
                 if (lights.some(site => inRange(site, tile, bopRules.collectionRange(rules())))) classes.push('collection');
@@ -594,6 +612,7 @@
             syncClock(latest);
             if (!force && latest.revision === game.revision) {
                 if (latest.session) game.session = latest.session;
+                if (latest.daily) { game.daily = latest.daily; game.nextRoundAt = latest.nextRoundAt; }
                 game.notifications = latest.notifications;
                 game.actorNotifications = latest.actorNotifications;
                 game.council = latest.council;
@@ -691,7 +710,7 @@
         if (event.key === 'Escape') { e('clear-path').onclick(); return; }
         if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
         const hotkey = { i: 'inspect', m: 'move', a: 'attack', t: 'transferBundle' }[event.key.toLowerCase()];
-        if (hotkey) setMode(hotkey);
+        if (!juror && hotkey) setMode(hotkey);
 
     });
     e('live-wood-icon').prepend(factorySymbol('wood'));

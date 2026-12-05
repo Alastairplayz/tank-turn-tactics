@@ -28,6 +28,8 @@ router.get('/:gameId/sandbox', Bop.sandboxRead);
 router.get('/:gameId/backup', Backups.sandboxExport);
 router.post('/:gameId/sandbox/action', Bop.sandboxAction);
 router.post('/:gameId/sandbox/control', Bop.sandboxEdit);
+router.get('/:gameId/timing', Bop.timingEndpoint(false));
+router.post('/:gameId/timing', Bop.timingEndpoint(false));
 router.get('/:gameId/admission',Bop.admissionEndpoint(false));
 router.post('/:gameId/admission',Bop.admissionEndpoint(false));
 router.patch('/:gameId/setup', Bop.setup);

@@ -62,7 +62,7 @@ function validateBaseline(value, game, owner, controller) {
     const settings = validateSettings(value.settings, {}, false, value.timingVersion, value.economyVersion);
     check(Object.keys(DEFAULTS).every(k => Object.hasOwn(settings, k) || ['upgradeCostStep', 'factoryCollectionRange', 'startingWood', 'startingMetal'].includes(k)),
         'Incomplete public baseline settings.');
-    check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed','session'].includes(value.clockMode)
+    check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed','session','daily'].includes(value.clockMode)
         && (value.epoch === undefined || integer(value.epoch,1)), 'Invalid baseline timing or epoch.');
     if (value.law !== undefined) {
         object(value.law, ['bill','expires','modifier'], 'temporary law');

@@ -35,7 +35,12 @@ Birch
 Cedar
 Dune</textarea></label></div>
         </div>
-        <label>Clock <select id="setup-clock"><option value="timed">Continuous</option><option value="manual" <%= sandbox ? 'selected' : '' %>>Manual rounds</option><option value="session">Scheduled sessions</option></select></label>
+        <label>Clock <select id="setup-clock"><option value="daily">Daily campaign</option><option value="timed">Continuous (legacy timing)</option><option value="manual" <%= sandbox ? 'selected' : '' %>>Manual rounds</option><option value="session">Scheduled sessions</option></select></label>
+        <fieldset id="setup-daily" hidden><legend>Daily campaign clock</legend>
+            <label>Gameplay mode <select id="setup-daily-mode"><option value="always">Always open</option><option value="manual">Manual host control</option><option value="scheduled">Scheduled sessions</option></select></label>
+            <label>Daily AP time <input type="time" id="setup-daily-time" value="19:00"></label>
+            <p>Initial AP is credited at first opening. Later distributions continue while military orders are closed.</p>
+        </fieldset>
         <%- include('../../partials/game/session-fields.ejs', { prefix: 'setup-session', editable: true }) %>
         <p id="setup-review"></p>
         <p id="setup-feedback" role="status"></p>

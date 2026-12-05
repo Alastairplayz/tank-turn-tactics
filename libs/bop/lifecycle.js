@@ -7,6 +7,7 @@ const { deliver } = require('./notifications');
 const { startSessionClock, settleSession } = require('./session_clock');
 
 const council = require('./council');
+const daily = require('./daily_clock');
 
 const AUDIT_LIMIT = 200;
 const AUDIT_BYTES = 1024 * 1024;
@@ -22,13 +23,14 @@ function newPlayer(user, name) {
     return { id: randomBytes(12).toString('hex'), user, name, color: '#90b9ac', position: null, hp: 0, ap: 0, range: 0, wood: 0, metal: 0 };
 }
 
-function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', sessionSchedule, economyVersion, controllerOnly = false }) {
+function newState({ map, settings = {}, creator, name, observer, minuteMode, mode, clockMode = 'timed', sessionSchedule, dailyClock, economyVersion, controllerOnly = false }) {
     const timing = mode ? TIMING_VERSION : undefined;
     const state = {
         ...(economyVersion === INDUSTRY_VERSION ? { economyVersion } : {}),
         revision: 0, captureOpening: true, status: 'lobby', startedAt: null, nextRoundAt: null, remainingMs: null,
         roundNumber: 0, settingsVersion: 1, pending: {}, settings: validateSettings(settings, defaultsFor(timing, economyVersion), false, timing, economyVersion),
         ...(mode ? { mode, timingVersion: TIMING_VERSION, clockMode, ...(sessionSchedule ? { sessionSchedule } : {}) } : {}),
+        ...(dailyClock ? { dailyClock } : {}),
         minuteMode: Boolean(minuteMode), map: makeMap(map), players: [], observers: observer ? [creator] : [],
         forts: [], loot: [], winner: null, audit: []
     };
@@ -65,7 +67,7 @@ function start(state, now) {
     const positions = state.mode === 'sandbox' ? sandboxPositions(state) : sampleSpawns(state.map, state.players.length);
     state.players.forEach((player, i) => {
         Object.assign(player, {
-            position: positions[i], hp: state.settings.startingHp, ap: state.settings.startingAp,
+            position: positions[i], hp: state.settings.startingHp, ap: state.clockMode === 'daily' ? 0 : state.settings.startingAp,
             range: state.settings.baseRange, wood: state.settings.startingWood ?? 0, metal: state.settings.startingMetal ?? 0
         });
     });
@@ -84,14 +86,16 @@ function start(state, now) {
     state.status = 'active';
     state.startedAt = now;
     council.open(state);
-    if (state.clockMode === 'session') startSessionClock(state, now);
+    if (state.clockMode === 'daily') daily.initialize(state,now);
+    else if (state.clockMode === 'session') startSessionClock(state, now);
     else state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
     if (state.mode === 'sandbox') {
         state.epoch = 1;
         state.sandboxOpening = JSON.parse(JSON.stringify({
-            map: state.map, players: state.players, settings: state.settings, economyVersion: state.economyVersion, industry: state.industry, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening, councilPolicy: state.council?.policy, councilSeed: state.council?.seed
+            map: state.map, players: state.players, settings: state.settings, economyVersion: state.economyVersion, industry: state.industry, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, dailyClock:state.dailyClock, opening: state.opening, councilPolicy: state.council?.policy, councilSeed: state.council?.seed
         }));
     }
+    if (state.clockMode === 'daily') daily.settle(state,now,accrueRounds,record);
     return state.players.map(({ id, position }) => ({ id, position }));
 }
 
@@ -193,6 +197,7 @@ function accrueBase(state, count, law) {
 }
 
 function settleRounds(state, now) {
+    if (state.clockMode === 'daily') return daily.settle(state,now,accrueRounds,record);
     if (state.clockMode === 'session') return settleSession(state, now, accrueRounds, record);
     if (state.status !== 'active' || state.clockMode === 'manual' || !Number.isSafeInteger(state.nextRoundAt) || state.nextRoundAt > now) return false;
     const firstBoundary = state.nextRoundAt;
