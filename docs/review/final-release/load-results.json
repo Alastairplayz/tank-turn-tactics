@@ -1,0 +1,76 @@
+{
+  "node": "v24.22.3",
+  "players": 25,
+  "intervalSeconds": 3,
+  "metrics": {
+    "login": {
+      "count": 26,
+      "p50": 583,
+      "p95": 1253,
+      "p99": 1401,
+      "statuses": {
+        "302": 26
+      }
+    },
+    "poll": {
+      "count": 100,
+      "p50": 225,
+      "p95": 272,
+      "p99": 278,
+      "statuses": {
+        "200": 100
+      }
+    },
+    "simultaneous write": {
+      "count": 25,
+      "p50": 150,
+      "p95": 184,
+      "p99": 184,
+      "statuses": {
+        "200": 1,
+        "409": 24
+      }
+    },
+    "receipt replay": {
+      "count": 1,
+      "p50": 15,
+      "p95": 15,
+      "p99": 15,
+      "statuses": {
+        "200": 1
+      }
+    },
+    "plan save": {
+      "count": 25,
+      "p50": 634,
+      "p95": 647,
+      "p99": 648,
+      "statuses": {
+        "201": 25
+      }
+    },
+    "export": {
+      "count": 1,
+      "p50": 113,
+      "p95": 113,
+      "p99": 113,
+      "statuses": {
+        "200": 1
+      }
+    },
+    "recover": {
+      "count": 1,
+      "p50": 279,
+      "p95": 279,
+      "p99": 279,
+      "statuses": {
+        "201": 1
+      }
+    }
+  },
+  "appCpuSeconds": 7.375,
+  "appPeakBytes": 138637312,
+  "appWorkingSetBytes": 131035136,
+  "disposableDbDataBytes": 909202,
+  "backupBytes": 407397
+}

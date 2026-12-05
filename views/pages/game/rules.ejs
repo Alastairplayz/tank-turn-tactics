@@ -56,8 +56,8 @@
     </section>
     <% if (!game || game.council?.policy.enabled) { %><section class="bop-panel" id="council">
         <h2>Council and supply drops</h2>
-        <p>Eliminated participants may cast private ballots. Each round makes one AP available for every three eligible jurors, up to three AP. Jury eligibility is fixed when the ballot opens.</p>
-        <p>Minor bills require three eligible jurors and a strict majority. Major bills require six eligible jurors and at least two-thirds support. At most one temporary law is active. AP transfers remain available under the materials embargo.</p>
+        <p>Eliminated participants may cast private ballots. Each round makes one AP available for every three eligible jurors, up to three AP. Current elimination status applies to new ballots. Older open ballots retain their original eligibility until their boundary.</p>
+        <p>By default, minor bills require at least three eligible jurors and more than half of valid votes cast. Major bills require at least six eligible jurors and at least two-thirds of valid votes cast. Abstentions and absent ballots are excluded in new windows. Check the in-game voting rules for campaign overrides. At most one temporary law is active. AP transfers remain available under the materials embargo.</p>
         <p>When enabled, supply drops are announced two rounds ahead and can be collected once by a living participant within one tile. Collective victory requires at least half the original roster to be eliminated and explicit consent from every remaining participant.</p>
         <% if (game?.council?.active) { %><p>A temporary law applies until the opening of R<%= game.council.active.expires %>. Live order previews show the effective prices.</p><% } %>
     </section><% } %>

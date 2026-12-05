@@ -31,8 +31,11 @@
     let highlighted = null;
     let returnSelection = null;
     let previewPath;
-    let draftSequence = 0;
-    const drafts = new Map();
+    let branchSequence = 0;
+    let branchId;
+    const branches = new Map();
+    const orderFields = ['plan-amount','plan-send-ap','plan-send-wood','plan-send-metal'];
+    let savedPlans = [];
     const intelDrafts = new Map();
     const intelErrors = new Map();
     const text = (id, value) => { e(id).textContent = value; };
@@ -72,6 +75,69 @@
         return intelDrafts.get(id);
     };
     const hasIntelDrafts = () => [...intelDrafts.values()].some(entries => entries.size);
+    function drawBranches() {
+        if (readonly) return;
+        const toolbar = e('plan-branches');
+        toolbar.replaceChildren(...[...branches].map(([id,snapshot])=>{
+            const current = id===branchId;
+            const name = current ? plan.name : snapshot.plan?.name;
+            const label = 'Plan ' + (id<26 ? String.fromCharCode(65+id) : id+1);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label + ((current ? dirty : snapshot.dirty) ? ' *' : '');
+            button.title = name;
+            button.setAttribute('aria-label',label + ' · ' + (name || 'Untitled'));
+            button.setAttribute('aria-pressed',String(current));
+            button.disabled = working;
+            button.onclick = ()=>openBranch(id);
+            return button;
+        }));
+        const add = document.createElement('button');
+        add.type='button';
+        add.textContent='+ Plan';
+        add.disabled=working || branches.size>=20 || live.status==='terminated';
+        add.onclick=()=>fork(plan.name.slice(0,68)+' · branch',checkpoint());
+        toolbar.append(add);
+    }
+
+    function keepBranch() {
+        if (branchId===undefined) return;
+        branches.set(branchId,{plan,latest,view,commands,redo,dirty,review,actorId,intelId,selected,mode,tab,intelTab,steps,
+            destination,pending,armed,highlighted,returnSelection,previewPath,edits:new Map(intelDrafts),errors:new Map(intelErrors),
+            order:orderFields.map(id=>e(id).value),bridge:e('plan-bridge').checked,status:e('plan-status').textContent});
+    }
+
+    function openBranch(id) {
+        if (working || branchId===id) return;
+        keepBranch();
+        branchId=id;
+        const snapshot=branches.get(id);
+        ({plan,latest,view,commands,redo,dirty,review,actorId,intelId,selected,mode,tab,intelTab,steps,
+            destination,pending,armed,highlighted,returnSelection,previewPath}=snapshot);
+        intelDrafts.clear();
+        intelErrors.clear();
+        for (const [key,entry] of snapshot.edits) intelDrafts.set(key,entry);
+        for (const [key,entry] of snapshot.errors) intelErrors.set(key,entry);
+        orderFields.forEach((field,index)=>{ e(field).value=snapshot.order[index]; });
+        e('plan-bridge').checked=snapshot.bridge;
+        e('plan-name').value=plan.name;
+        e('plan-notes').value=plan.notes;
+        message(snapshot.status);
+        switchTab(tab);
+        render(true);
+        drawSavedMenu();
+    }
+
+    function addBranch(input,changed) {
+        keepBranch();
+        branchId=branchSequence++;
+        branches.set(branchId,{});
+        for (const id of orderFields) e(id).value=0;
+        e('plan-bridge').checked=false;
+        setPlan(input,changed);
+        drawSavedMenu();
+    }
+
     function setPlan(input, changed = false) {
         intelDrafts.clear();
         intelErrors.clear();
@@ -102,12 +168,12 @@
         const baseline = engine.baseline(live,stage,live.controller ? (
             live.players.find(player=>player.fictional && player._id===e('sandbox-actor')?.value)
             || live.players.find(player=>player.fictional && player.alive) || live.players.find(player=>player.fictional))?._id : undefined);
-        setPlan({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
+        addBranch({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
             notes: '', commands: [], baseline, parent: null }, true);
     }
 
     function newPlan(stage) {
-        if (!canEdit() || (dirty || hasIntelDrafts()) && !confirm('Discard unsaved work and create a new scenario?')) return;
+        if (!canEdit() || branches.size>=20) return;
         create(stage);
     }
 
@@ -401,12 +467,18 @@
         e('plan-tile-actions').replaceChildren(...drops.map(drop => {
             const order = { type:'collectDrop',actor:actorId,drop:drop.id };
             const reason = engine.run(view,order,true).error;
-            return actionButton(reason ? 'Drop #' + drop.id + ' · ' + reason : 'Preview projected collection #' + drop.id,
-                () => { pending = order; drawOrders(true); }, !canEdit() || Boolean(reason));
-        }), ...options.map(([type, name]) => actionButton(name, () => {
-            pending = { type, actor: actorId, tile: selected };
-            drawOrders(true);
-        }, !canEdit())));
+            return actionButton(reason ? 'Drop #' + drop.id + ' · ' + reason : 'Collect projected drop #' + drop.id,
+                () => apply(order), !canEdit() || Boolean(reason));
+        }), ...options.map(([type,name])=>{
+            const order={type,actor:actorId,tile:selected};
+            const direct=['collectFactory','collectAllFactories'].includes(type);
+            const reason=direct ? engine.run(view,order,true).error : '';
+            return actionButton(name+(reason ? ' · '+reason : ''),()=>{
+                if (direct) return apply(order);
+                pending=order;
+                drawOrders(true);
+            },!canEdit() || Boolean(reason));
+        }));
     }
 
     function describeSelectedDrops(drops, actor) {
@@ -636,6 +708,7 @@
         updateDirectory(view.players.map(player => ({ ...player, portrait: live?.players.find(item => item._id === player._id)?.portrait })));
         const active = actor();
         const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
+        drawBranches();
         text('plan-law-status', view.law
             ? 'Projected law: ' + bopRules.councilBills[view.law.bill].name + ' · Expires R' + view.law.expires
             : 'No temporary law at this checkpoint.');
@@ -713,11 +786,14 @@
         return response.status === 204 ? null : response.json();
     }
 
-    async function list() {
-        const saved = await request(endpoint);
+    function drawSavedMenu() {
         options(e('plan-select'), [['', 'Choose a saved plan'],
-            ...saved.map(item => [item.id, item.name + ' · R' + item.round + (live.epoch && item.epoch !== live.epoch ? ' · Earlier test epoch' : '')]),
-            ...[...drafts].map(([id, item]) => [id, item.name + ' · local draft'])], plan?.id || '');
+            ...savedPlans.map(item => [item.id,item.name + ' · R' + item.round
+                + (live.epoch && item.epoch!==live.epoch ? ' · Earlier test epoch' : '')])],plan?.id || '');
+    }
+    async function list() {
+        savedPlans=await request(endpoint);
+        drawSavedMenu();
     }
     async function save() {
         if (!canEdit()) return;
@@ -737,15 +813,10 @@
     }
 
     function fork(name, index) {
-        if (readonly || working) return;
-        if (hasIntelDrafts() && !confirm('Unapplied intelligence drafts are excluded from branches. Discard those drafts?')) return;
-        if (dirty) {
-            draftSequence++;
-            drafts.set('draft-' + draftSequence, { ...plan, commands: [...commands] });
-        }
+        if (readonly || working || branches.size>=20 || live.status==='terminated') return;
         const history = commands.slice(0, index);
         const source = engine.replay(plan.baseline, history);
-        setPlan({ baseline: plan.baseline, name, notes: plan.notes, commands: history,
+        addBranch({ baseline: plan.baseline, name, notes: plan.notes, commands: history,
             parent: { id: plan.id || null, name: plan.name, round: source.round, checkpoint: index } }, true);
         list().catch(error => message(error.message));
     }
@@ -792,8 +863,8 @@
     e('plan-edit-actor').onclick = () => { intelId = actorId; switchTab('intel'); render(true); };
     e('plan-edit-target').onclick = () => { if (target()) { intelId = target()._id; switchTab('intel'); render(true); } };
     e('plan-act-selected').onclick = () => { if (target() && canEdit()) { chooseActor(target()._id); render(true); } };
-    e('plan-name').oninput = () => { if (canEdit()) { plan.name = e('plan-name').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
-    e('plan-notes').oninput = () => { if (canEdit()) { plan.notes = e('plan-notes').value; dirty = true; text('plan-meta', 'Unsaved changes'); } };
+    e('plan-name').oninput = () => { if (canEdit()) { plan.name = e('plan-name').value; dirty = true; text('plan-meta', 'Unsaved changes'); drawBranches(); } };
+    e('plan-notes').oninput = () => { if (canEdit()) { plan.notes = e('plan-notes').value; dirty = true; text('plan-meta', 'Unsaved changes'); drawBranches(); } };
     root.addEventListener('keydown', event => {
         if (!canEdit()) return;
         if (event.key === 'Escape') { setMode('inspect'); return; }
@@ -839,27 +910,27 @@
     e('plan-duplicate').onclick = () => fork(plan.name.slice(0, 68) + ' · copy', commands.length);
     e('plan-select').onchange = async event => {
         const id = event.target.value;
-        if (!id || working || ((dirty || hasIntelDrafts()) && !confirm('Discard unsaved changes and open another plan?'))) {
-            e('plan-select').value = plan?.id || '';
-            return;
-        }
-        try {
-            if (drafts.has(id)) {
-                setPlan(drafts.get(id), true);
-                drafts.delete(id);
-                await list();
-            } else setPlan(await request(endpoint + '/' + id));
-        }
+        if (!id || working) return drawSavedMenu();
+        const existing = [...branches].find(([key,entry])=>(key===branchId ? plan.id : entry.plan?.id)===id);
+        if (existing) return openBranch(existing[0]);
+        if (branches.size>=20) return message('At most 20 branch tabs can be open in this session.');
+        working=true;
+        try { addBranch(await request(endpoint + '/' + id),false); }
         catch (error) { message(error.message); }
+        finally { working=false; render(true); }
     };
     e('plan-delete').onclick = async () => {
         if (!canEdit() || !plan.id || !confirm('Delete this saved plan? Its saved branches will remain.')) return;
         try {
             await request(endpoint + '/' + plan.id, 'DELETE', { revision: plan.revision });
-            create('snapshot');
+            branches.delete(branchId);
+            branchId=undefined;
+            if (branches.size) openBranch(branches.keys().next().value);
+            else create('snapshot');
             await list();
             message('Saved plan deleted.');
         } catch (error) { message(error.message); }
     };
-    window.addEventListener('beforeunload', event => { if (dirty || hasIntelDrafts()) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('beforeunload', event => { if (dirty || hasIntelDrafts() || pending || steps.length || [...branches.values()].some(entry=>entry.dirty || entry.pending
+        || entry.steps?.length || [...(entry.edits?.values() || [])].some(group=>group.size))) { event.preventDefault(); event.returnValue = ''; } });
 })();

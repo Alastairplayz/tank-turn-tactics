@@ -12,7 +12,7 @@
                 <option value="standard">Standard</option><option value="custom">Custom</option>
                 <option value="sandbox" <%= sandbox ? 'selected' : '' %>>Sandbox · experimental</option>
             </select></label>
-            <label>Preset <select id="setup-preset"><option value="">Choose preset</option><option value="standard">Standard · 24 hours</option><option value="quick">Quick test · 1 minute</option><option value="sandbox">Quick sandbox · manual clock</option><option value="demonstration">Flagship Demonstration</option></select></label>
+            <label>Preset <select id="setup-preset"><option value="">Choose preset</option><option value="standard">Standard daily campaign</option><option value="quick">Quick test · 1 minute</option><option value="sandbox">Quick sandbox · manual clock</option><option value="demonstration">Flagship Demonstration</option></select></label>
             <label>Role <select id="setup-role"><option value="player">Participant</option><option value="controller" hidden>Sandbox controller only</option>
                 <% if (isAdmin) { %><option value="observer">Administrator observer</option><% } %>
             </select></label>

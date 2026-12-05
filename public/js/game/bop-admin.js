@@ -52,8 +52,9 @@
             button.type = 'button';
             button.textContent = player.name;
             button.onclick = () => choose(player);
-            const range = player.range + (player.position && state.map.terrainRows[player.position.y][player.position.x] === 'M'
+            const terrainRange = player.range + (player.position && state.map.terrainRows[player.position.y][player.position.x] === 'M'
                 ? state.settings.mountainBonus : 0);
+            const range = bopRules.effectiveAttackRange(terrainRange,state.council?.active);
             const shield = player.hp > 0 ? bopRules.shieldAt(state.forts, player.position) : 0;
             return [button, player.hp > 0 ? 'Alive' : player.position ? 'Eliminated' : 'Lobby',
                 player.position ? coordinateLabel(player.position) : '—', player.hp + '/' + state.settings.maxHp,
@@ -106,7 +107,7 @@
 
     function buildRequest(action) {
         const reason = reasonInput.value.trim();
-        if (!reason && action !== 'start') throw new Error('Enter a reason.');
+        if (!reason && !['start','pause','resume'].includes(action)) throw new Error('Enter a reason.');
         const input = { action, reason, revision: state.revision };
         if (action === 'settings') {
             input.settings = {};
@@ -137,6 +138,12 @@
             });
         }
         if (action === 'map') input.map = JSON.parse(element('replacement-map').value);
+        if (action==='restoreActor') {
+            input.target=element('restore-target').value;
+            input.tile=selected;
+            input.values=Object.fromEntries(['hp','ap','wood','metal','range'].map(field=>[field,element('restore-'+field).valueAsNumber]));
+            if (Object.values(input.values).some(value=>!Number.isSafeInteger(value) || value<0)) throw new Error('Enter whole reserves.');
+        }
         return input;
     }
 
@@ -145,8 +152,8 @@
         const status = element('admin-status');
         try {
             const input = buildRequest(action);
-            const prompt = action === 'terminate' ? 'Terminate “' + publicView.name + '”? Its board and history will remain available.' : action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
-            if (!window.confirm(prompt)) return;
+            const prompt = action==='restoreActor' ? 'Restore the selected participant at '+coordinateLabel(selected)+' with the displayed reserves?' : action === 'terminate' ? 'Terminate “' + publicView.name + '”? Its board and history will remain available.' : action === 'forceRound' ? 'Advance exactly one additional round and start a fresh timed deadline now?' : 'Confirm ' + action + ' for this game?';
+            if (!['start','pause','resume'].includes(action) && !window.confirm(prompt)) return;
             input.confirm = true;
             if (['delete','terminate','reset'].includes(action)) {
                 input.gameName = window.prompt('Enter the exact game name to confirm.');

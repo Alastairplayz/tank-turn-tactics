@@ -18,12 +18,21 @@
             <label>Gameplay mode <select name="mode"><option value="always">Always open</option><option value="manual">Manual host control</option><option value="scheduled">Scheduled sessions</option></select></label>
             <label>Campaign timezone <input name="campaignZone" maxlength="80"></label>
             <label>Daily AP time <input type="time" name="apTime"></label>
+            <fieldset data-simple-weekly hidden>
+                <legend>Weekly opening</legend>
+                <label>Local start <input type="time" data-weekly-time value="19:00"></label>
+                <div class="political-choices">
+                    <% for (const day of ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']) { %>
+                    <label><input type="checkbox" data-weekday="<%= day %>"> <%= day %></label>
+                    <% } %>
+                </div>
+                <button type="button" data-use-weekly>Use selected weekly days</button>
+                <p data-weekly-help></p>
+            </fieldset>
             <%- include('session-fields.ejs', { prefix: 'campaign-session', editable: true }) %>
             <p>The first opening grants the initial daily allocation. AP time or timezone edits only schedule future credits and keep dates already credited.</p>
             <button type="submit" name="operation" value="configure">Save schedule</button>
         </fieldset>
-        <label>Reason <input name="reason" maxlength="300" required></label>
-        <label><input type="checkbox" name="confirm" required> Confirm session change</label>
         <p data-timing-feedback role="status"></p>
     </form>
 </details>

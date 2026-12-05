@@ -1,6 +1,7 @@
 function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, endpoint, controller, refresh }) {
     const { councilBills, effectiveSettings, effectiveAttackRange } = bopRules;
     const drafts = new Map();
+    const jurySelections = new Map();
     const library = document.getElementById('law-library');
     const catalog = document.getElementById('law-catalogue');
     const compose = document.getElementById('law-compose');
@@ -171,69 +172,39 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         return '';
     }
 
-    function proposalForm(parent, { council, actor, living, open }, selectedBill) {
-        const session = council.session;
-        if (!open || actor.alive || !session.eligible) return;
-        if (session.proposals.some(item => item.proposer === actor._id)) {
-            add(parent,'p','You have already published a proposal for this session.');
-            return;
-        }
-        const key = actorKey();
-        const draft = drafts.get(key) || { bill:'',argument:'',target:'',material:'wood' };
-        if (selectedBill) draft.bill = selectedBill;
+    function proposalForm(parent, data) {
+        if (!canPropose(data)) return;
+        const id='appropriation';
+        const key=actorKey();
+        const draft=drafts.get(key) || {target:'',material:'wood'};
         drafts.set(key,draft);
-        const form = add(parent,'form');
-        form.className = 'bill-proposal';
-        heading(form,'Compose proposal');
-        add(form,'p','The bill name and your optional argument will be public.');
-        function field(type, label, id) {
-            const wrapper = add(form,'label',label);
-            const input = add(wrapper,type);
-            input.name = id;
-            input.oninput = () => { draft[id] = input.value; };
-            return input;
-        }
-        const choice = field('select','Bill type','bill');
-        choice.add(new Option('Choose a bill',''));
-        for (const [id,bill] of Object.entries(councilBills)) {
-            const locked = billLock(council,id);
-            choice.add(new Option(bill.name + (locked ? ' · ' + locked : ''),id));
-        }
-        choice.value = draft.bill;
-        const preview = add(form,'div');
-        preview.className = 'bill-preview';
-        const argument = field('textarea','Public argument','argument');
-        argument.maxLength = 600;
-        argument.value = draft.argument;
-        const target = field('select','Recipient','target');
-        target.replaceChildren(new Option('Choose a recipient',''),...living.map(player => new Option(player.name,player._id)));
-        target.value = draft.target;
-        const material = field('select','Material','material');
+        const form=add(parent,'form');
+        form.className='bill-proposal';
+        heading(form,councilBills[id].name);
+        const recipient=add(add(form,'label','Recipient'),'select');
+        recipient.name='target';
+        recipient.required=true;
+        recipient.replaceChildren(new Option('Choose a recipient',''),...data.living.map(actor=>new Option(actor.name,actor._id)));
+        recipient.value=draft.target;
+        const material=add(add(form,'label','Material'),'select');
+        material.name='material';
         material.replaceChildren(new Option('Wood','wood'),new Option('Metal','metal'));
-        material.value = draft.material;
-        const publish = add(form,'button','Publish proposal');
-        publish.type = 'submit';
+        material.value=draft.material;
+        const preview=add(form,'div');
+        const publish=add(form,'button','Propose Material Appropriation');
+        publish.type='submit';
+        publish.disabled=Boolean(billLock(data.council,id));
         function update() {
-            const id = choice.value;
+            draft.target=recipient.value;
+            draft.material=material.value;
             preview.replaceChildren();
-            target.parentElement.hidden = material.parentElement.hidden = id !== 'appropriation';
-            target.required = id === 'appropriation';
-            publish.disabled = !id || Boolean(billLock(council,id));
-            if (!id) return;
-            add(preview,'p',requirements(council,id));
-            const locked = billLock(council,id);
-            if (locked) add(preview,'p',locked);
-            billEffect(preview,id,council,{proposal:{target:target.value,material:material.value}});
+            billEffect(preview,id,data.council,{proposal:draft});
         }
-        for (const select of [choice,target,material]) select.onchange = () => {
-            draft[select.name] = select.value;
-            update();
-        };
-        form.onsubmit = event => {
+        recipient.onchange=material.onchange=update;
+        form.onsubmit=event=>{
             event.preventDefault();
-            if (publish.disabled) return;
-            submit(library,{action:'proposal',bill:choice.value,title:councilBills[choice.value].name,argument:argument.value,
-                ...(choice.value === 'appropriation' ? {target:target.value,material:material.value} : {})},() => { drafts.delete(key); library.close(); });
+            submit(library,{action:'proposal',bill:id,target:recipient.value,material:material.value},
+                ()=>{drafts.delete(key);library.close();});
         };
         update();
     }
@@ -269,9 +240,10 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             describeBill(card,id);
             if (eligible) {
                 const lock = billLock(council,id);
-                const pick = button(card,lock || 'Choose ' + bill.name,() => {
+                const pick = button(card,lock || (id==='appropriation' ? 'Choose recipient and material' : 'Propose '+bill.name),() => {
+                    if (id!=='appropriation') return submit(library,{action:'proposal',bill:id},()=>library.close());
                     compose.replaceChildren();
-                    proposalForm(compose,data,id);
+                    proposalForm(compose,data);
                     compose.querySelector('select')?.focus();
                 });
                 pick.disabled = Boolean(lock);
@@ -283,7 +255,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         const caret = focused && [focused.name,focused.selectionStart,focused.selectionEnd];
         if (revalidate || libraryActor!==actorKey() || !eligible) compose.replaceChildren();
         libraryActor=actorKey();
-        if (eligible && !compose.childElementCount && drafts.get(actorKey())?.bill) proposalForm(compose,data);
+        if (eligible && !compose.childElementCount && drafts.has(actorKey())) proposalForm(compose,data);
         if (revalidate && caret?.[0]) {
             const replacement = compose.querySelector('form')?.elements.namedItem(caret[0]);
             replacement?.focus({preventScroll:true});
@@ -312,14 +284,11 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         const signature = JSON.stringify([active,game.settings,game.roundNumber,game.nextRoundAt,council?.cooldowns]);
         if (signature===lawSignature) return;
         lawSignature=signature;
-        const expanded = liveLaw.querySelector('details')?.open ?? false;
         liveLaw.replaceChildren();
-        liveLaw.hidden=!active;
-        if (!active) return;
-        const detail = add(liveLaw,'details');
-        detail.open=expanded;
-        add(detail,'summary','Active law · ' + councilBills[active.bill].name + ' · Expires R' + active.expires);
-        billEffect(detail,active.bill,council,{active});
+        liveLaw.hidden=false;
+        if (!active) { add(liveLaw,'p','No temporary law is in effect.'); return; }
+        heading(liveLaw,'Active law · ' + councilBills[active.bill].name);
+        billEffect(liveLaw,active.bill,council,{active});
     }
 
     function jury(parent, data) {
@@ -340,10 +309,21 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
                 : !window.eligible ? 'You were outside the electorate when this ballot opened.' : 'The current electorate earns no AP this round.');
             return;
         }
-        const group = add(parent,'div');
-        group.className = 'juror-candidates';
-        for (const [id,label] of choices) voteChoice(group,councilPanel,window,'juryVote',id,'Award AP to ' + label);
-        voteChoice(parent,councilPanel,window,'juryVote',null,'Abstain');
+        const key=actorKey()+':'+window.closes;
+        const group=add(parent,'div');
+        group.className='political-choices';
+        const picker=add(add(group,'label','AP recipient'),'select');
+        picker.name='jury-recipient';
+        picker.replaceChildren(new Option('Choose a survivor',''),...choices.map(([id,label])=>new Option(label,id)));
+        picker.value=jurySelections.get(key) || window.own || '';
+        const vote=button(group,'Vote',()=>submit(councilPanel,{action:'juryVote',choice:picker.value,closes:window.closes},
+            ()=>jurySelections.delete(key)));
+        vote.disabled=!picker.value;
+        picker.onchange=()=>{ jurySelections.set(key,picker.value);vote.disabled=!picker.value; };
+        if (window.own!==undefined && window.own!==null) {
+            button(group,'Withdraw',()=>submit(councilPanel,{action:'juryVote',choice:null,closes:window.closes},
+                ()=>jurySelections.delete(key)));
+        }
     }
 
     function legislation(parent, data) {
@@ -374,11 +354,11 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
             heading(card,proposal.title);
             add(card,'p',councilBills[proposal.bill].name + ' · Proposed by ' + name(proposal.proposer));
             if (proposal.argument) add(card,'p',proposal.argument);
-            billEffect(card,proposal.bill,council,{proposal});
             add(card,'p',requirements(council,proposal.bill));
             const lock = billLock(council,proposal.bill);
             if (lock) add(card,'p',lock);
             if (council.active?.expires > window.closes) add(card,'p','The current law must expire before another bill can take effect.');
+            billEffect(card,proposal.bill,council,{proposal});
             if (canVote) voteChoice(card,councilPanel,window,'billVote',proposal.id,'Support ' + proposal.title);
         }
         if (canVote) voteChoice(parent,councilPanel,window,'billVote',null,'Abstain / withdraw support');
@@ -464,7 +444,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         }
         if (!council.policy.enabled) add(parent,'p','Council is suspended by game policy.');
         if (council.activateAt) add(parent,'p','Council activates ' + deadline(council.activateAt) + '.');
-        button(parent,decisions(data).victory ? 'Review outstanding Victory vote' : 'View Victory',() =>
+        if (canShowVictory(data)) button(parent,decisions(data).victory ? 'Review outstanding Victory vote' : 'View Victory',() =>
             document.querySelector('[data-live-pane="victory"]').scrollIntoView({block:'start'}));
         const legislationBlock = add(parent,'section');
         legislationBlock.id = 'juror-legislation';
@@ -474,6 +454,13 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         outcomes.open = document.getElementById('politics-outcomes')?.open ?? false;
         add(outcomes,'summary','Recent outcomes');
         history(outcomes,data);
+    }
+
+    function canShowVictory({council,actor,game,open}) {
+        if (!actor.alive || !council?.policy.collective) return false;
+        const progress=council.victory;
+        return Boolean(council.collective || open && (!council.collectiveAfter || council.collectiveAfter<=game.roundNumber)
+            && progress.survivors>=progress.minimumSurvivors && progress.eliminated>=progress.requiredEliminations);
     }
 
     function drawVictory(parent, { council, actor, game, open }) {
@@ -514,7 +501,7 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         group.className = 'political-choices';
         voteChoice(group,victoryPanel,window,'collectiveVote',true,'Consent');
         voteChoice(group,victoryPanel,window,'collectiveVote',false,'Refuse');
-        voteChoice(group,victoryPanel,window,'collectiveVote',null,'Abstain');
+        if (window.own!==undefined && window.own!==null) voteChoice(group,victoryPanel,window,'collectiveVote',null,'Withdraw');
     }
 
     function render() {
@@ -581,5 +568,5 @@ function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, end
         finally { if (pendingRequest === request) pendingRequest = undefined; }
     }
 
-    return { decisions, context, render, sync, openSection, describeBill };
+    return { decisions, context, render, sync, openSection, describeBill, canShowVictory:()=>canShowVictory(context()) };
 }
