@@ -1,232 +1,462 @@
-function councilPanel(panel, getGame, getActor, endpoint, controller, locate, refresh, victoryOnly = false) {
-    const content = panel.querySelector('[data-council-content]');
-    const status = panel.querySelector('[data-council-status]');
-    const { councilBills } = bopRules;
-    let signature;
-    let requested;
+function politicalWorkspace({ councilPanel, victoryPanel, getGame, getActor, endpoint, controller, refresh }) {
+    const { councilBills, effectiveSettings, effectiveAttackRange } = bopRules;
+    const sections = ['Overview','Jury','Legislation','History'];
+    const drafts = new Map();
+    let section = 'Overview';
     let sandbox;
+    let pendingRequest;
     let submitting = false;
-
+    const signatures = new Map();
+    const nodes = panel => [panel.querySelector('[data-council-content]'), panel.querySelector('[data-council-status]')];
     const make = (tag, text) => {
-        const node = document.createElement(tag);
-        if (text !== undefined) node.textContent = text;
-        return node;
+        const element = document.createElement(tag);
+        if (text !== undefined) element.textContent = text;
+        return element;
     };
     const add = (parent, tag, text) => parent.appendChild(make(tag,text));
+    const heading = (parent,text) => add(parent,'h3',text);
+    const name = id => getGame().players.find(player => player._id === id)?.name ?? 'Unavailable participant';
+    const actorKey = () => getGame().epoch + ':' + getActor()._id;
     const button = (parent, text, action) => {
-        const node = add(parent,'button',text);
-        node.type = 'button';
-        node.onclick = action;
-        return node;
+        const element = add(parent,'button',text);
+        element.type = 'button';
+        element.onclick = action;
+        return element;
     };
-    const label = (parent, title, field) => add(parent,'label',title + ' ').appendChild(field);
-    const name = id => getGame().players.find(player => player._id === id)?.name ?? 'Participant';
 
-    async function submit(input) {
-        if (submitting) return;
-        submitting = true;
+    function context() {
+        const game = getGame();
         const actor = getActor();
+        let council = game.council;
+        if (controller && council) {
+            if (sandbox?.key === actorKey() && sandbox.revision === game.revision) council = sandbox.council;
+            else {
+                council = { ...council };
+                for (const key of ['jury','session','collective']) if (council[key]) {
+                    council[key] = { ...council[key], eligible:false, own:undefined };
+                }
+            }
+        }
+        const open = Boolean(council?.policy.enabled && !(council.activateAt > game.roundNumber) && game.status === 'active');
+        return { game, actor, council, open, living: game.players.filter(player => player.alive) };
+    }
+
+    function deadline(round) {
+        const game = getGame();
+        const time = round === game.roundNumber + 1 && game.nextRoundAt;
+        return 'Opening of R' + round + (time ? ' · ' + new Date(time).toLocaleString() : '');
+    }
+
+    function decisions(data = context()) {
+        const { council, actor, open } = data;
+        if (!open) return { jury:false, legislation:false, victory:false };
+        return {
+            jury: !actor.alive && Boolean(council.jury?.eligible && council.jury.pool && council.jury.own === undefined),
+            legislation: !actor.alive && Boolean(council.session?.eligible && council.session.proposals.length && council.session.own === undefined),
+            victory: actor.alive && Boolean(council.collective?.eligible && council.collective.own === undefined)
+        };
+    }
+
+    async function submit(panel, input, onSaved) {
+        if (submitting) return;
+        const [, status] = nodes(panel);
+        const key = actorKey();
+        const { game, actor } = context();
+        submitting = true;
         status.textContent = 'Saving…';
         try {
             const response = await sessionRequest(endpoint + '/council', {
                 method:'POST', headers:{ 'Content-Type':'application/json' },
-                body:JSON.stringify({ ...input, revision:getGame().revision, ...(controller ? { actor:actor._id } : {}) })
+                body:JSON.stringify({ ...input, revision:game.revision, ...(controller ? { actor:actor._id } : {}) })
             });
             if (!response.ok) throw new Error(await response.text());
             const result = await response.json();
-            if (getActor()._id === actor._id) {
-                if (controller) sandbox = result.council;
-                else getGame().council = result.council;
-                draw();
+            onSaved?.();
+            if (actorKey() === key && result.revision >= getGame().revision) {
+                if (controller) {
+                    pendingRequest = undefined;
+                    sandbox = {key,revision:result.revision,council:result.council};
+                }
+                else if (result.revision === getGame().revision) getGame().council = result.council;
+                status.textContent = input.action.endsWith('Vote') ? 'Your private response was saved.' : 'Council updated.';
+                render();
             }
-            status.textContent = input.action.endsWith('Vote') ? 'Your private response was saved.' : 'Council updated.';
             await refresh();
         } catch (error) {
-            status.textContent = error.message;
+            if (actorKey() === key) status.textContent = error.message;
             await refresh();
         } finally {
             submitting = false;
         }
     }
 
-    function vote(parent, title, window, choices, action, enabled) {
-        if (!window?.eligible || !enabled) return;
-        const section = add(parent,'fieldset');
-        add(section,'legend',title + ' · closes at R' + window.closes);
-        const select = label(section,'Your response',make('select'));
-        select.replaceChildren(new Option('Abstain',''), ...choices.map(([value,text]) => new Option(text,value)));
-        if (window.own !== undefined && window.own !== null) select.value = String(window.own);
-        add(section,'p',window.own === undefined ? 'No response saved' : 'Your response is saved');
-        button(section,'Save response',() => submit({ action, closes:window.closes,
-            choice:select.value === '' ? null : action === 'collectiveVote' ? select.value === 'true' : select.value }));
+    function responseText(own, choices) {
+        if (own === undefined) return 'Your ballot is unsubmitted.';
+        if (own === null) return 'Your response: Abstained (saved).';
+        return 'Your response: ' + (choices.find(([value]) => value === own)?.[1] || 'Previously selected option') + ' (saved).';
     }
 
-    function describe(bill) {
-        const changes = Object.entries(bill.changes || {}).map(([key,delta]) =>
-            key.replace(/[A-Z]/g,char => ' ' + char.toLowerCase()) + ' ' + (delta > 0 ? '+' : '') + delta);
-        return [bill.note, ...changes, ...(bill.zero || []).map(key => key + ' becomes zero'),
-            bill.range && 'effective attack range ' + (bill.range > 0 ? '+' : '') + bill.range,
-            bill.duration ? bill.duration + ' round(s)' : 'One-time effect', 'Cooldown ' + bill.cooldown].filter(Boolean).join(' · ');
+    function voteChoice(parent, panel, window, action, choice, text) {
+        const element = button(parent,text,() => submit(panel,{action,choice,closes:window.closes}));
+        element.dataset.ballotControl = action + ':' + String(choice);
+        element.setAttribute('aria-pressed',String(window.own === choice));
+        return element;
     }
 
-    function legislation(fragment, council, active, actor, living) {
-        const session = council.session;
-        if (!session) return;
-        const space = add(fragment,'section');
-        space.id = 'council-bills';
-        add(space,'h3','Legislation · closes at R' + session.closes);
-        add(space,'p','Minor bills require a majority of eligible jurors. Major bills require two thirds.');
-        for (const proposal of session.proposals) {
-            const entry = add(space,'article');
-            add(entry,'strong',proposal.title + ' · ' + name(proposal.proposer));
-            add(entry,'p',councilBills[proposal.bill].name + ' · ' + describe(councilBills[proposal.bill])
-                + (proposal.target ? ' · ' + name(proposal.target) + ' · ' + proposal.material : ''));
-            add(entry,'p',proposal.argument);
-        }
-        vote(space,'Support a bill',session,session.proposals.map(item => [item.id,item.title]),'billVote',
-            active && !actor.alive && session.proposals.length);
-        if (!active || actor.alive || !session.eligible || session.proposals.some(item => item.proposer === actor._id)) return;
-        const form = add(space,'fieldset');
-        add(form,'legend','Propose a bill');
-        const billChoice = label(form,'Bill',make('select'));
-        for (const [id,bill] of Object.entries(councilBills)) {
-            const minimum = bill.min===6 ? council.rules?.majorJurors ?? 6 : council.rules?.minorJurors ?? 3;
-            const locked = session.size < minimum || council.disabled[id]
-                || (council.cooldowns[bill.group || id] || 0) > session.closes || id === 'shipment' && !council.policy.events;
-            const option = new Option(bill.name + (locked ? ' · locked' : ''),id);
-            option.disabled = locked;
-            billChoice.add(option);
-        }
-        const effect = add(form,'p');
-        const title = label(form,'Title',make('input'));
-        title.maxLength = 80;
-        const argument = label(form,'Argument',make('textarea'));
-        argument.maxLength = 600;
-        const target = label(form,'Recipient',make('select'));
-        for (const unit of living) target.add(new Option(unit.name,unit._id));
-        const material = label(form,'Material',make('select'));
-        material.replaceChildren(new Option('Wood','wood'),new Option('Metal','metal'));
-        const publish = button(form,'Publish proposal',() => submit({ action:'proposal', bill:billChoice.value,
-            title:title.value, argument:argument.value,
-            ...(billChoice.value === 'appropriation' ? { target:target.value, material:material.value } : {}) }));
-        const preview = () => {
-            const standard = councilBills[billChoice.value];
-            const bill = standard && {...standard,...council.rules?.bills?.[billChoice.value]};
-            effect.textContent = bill ? describe(bill) + ' · Earliest effective R' + session.closes : 'No bills are currently eligible.';
-            target.parentElement.hidden = material.parentElement.hidden = billChoice.value !== 'appropriation';
-            publish.disabled = !bill;
-        };
-        billChoice.onchange = preview;
-        preview();
-    }
-
-    function draw() {
-        const game = getGame();
-        const actor = getActor();
-        const council = controller ? sandbox || game.council : game.council;
-        const living = game.players.filter(player => player.alive);
-        const next = JSON.stringify([game.roundNumber, game.status, actor?._id, actor?.alive, council, living.map(p => p._id)]);
-        if (signature === next) return;
-        signature = next;
-        if (victoryOnly) {
-            const fragment=make('div');
-            add(fragment,'h2','Victory');
-            const eliminated=game.players.length-living.length;
-            const needed=Math.ceil(game.players.length/2);
-            add(fragment,'p',living.length+' survivors · '+eliminated+' of '+needed+' required eliminations');
-            const outcome=council?.results?.filter(event=>['collectivePassed','collectiveFailed','collectiveCancelled'].includes(event.type)).at(-1);
-            if (outcome) add(fragment,'p',({collectivePassed:'Collective victory approved',collectiveFailed:'Collective victory did not pass',
-                collectiveCancelled:'Collective proposal cancelled'})[outcome.type]+' at R'+outcome.round);
-            const reason = !council?.policy.enabled || !council.policy.collective ? 'Collective victory is disabled by game policy.'
-                : game.status!=='active' ? 'Voting is closed while the game is '+game.status+'.'
-                : !actor.alive ? 'Only surviving players can vote.'
-                : living.length<2 || eliminated<needed ? 'At least two must survive and half the opening roster must be eliminated.'
-                : council.collectiveAfter>game.roundNumber ? 'Next eligible at R'+council.collectiveAfter+'.' : '';
-            if (council?.collective) {
-                add(fragment,'p','The proposal closes at R'+council.collective.closes+'.');
-                vote(fragment,'Collective victory',council.collective,[['true','Consent'],['false','Do not consent']],'collectiveVote',!reason);
-            } else if (!reason) button(fragment,'Propose collective victory',()=>submit({action:'collectivePropose'}));
-            if (reason) add(fragment,'p',reason);
-            content.replaceChildren(fragment);
-            return;
-        }
-        if (!council?.policy.enabled) {
-            content.replaceChildren(make('p',council ? 'Council is suspended by game policy.'
-                : 'Council is awaiting activation for this older game. An administrator can review its activation.'));
-            return;
-        }
-        const fragment = document.createDocumentFragment();
-        const active = game.status === 'active';
-        add(fragment,'h2',actor.alive ? 'Council and events' : 'Council chamber');
-        add(fragment,'p','Round ' + game.roundNumber + ' · ' + living.length + ' survivors · ' + (game.players.length - living.length) + ' jurors'
-            + (controller ? ' · Fictional role preview' : '') + (!active ? ' · ' + game.status : ''));
-        if (!actor.alive) {
-            const nav = add(fragment,'nav');
-            nav.className = 'workspace-tabs council-nav';
-            for (const [text,href] of [['Ballot','#council-ballot'],['Bills','#council-bills'],['Map','#bop-map']]) {
-                const link = add(nav,'a',text);
-                link.href = href;
-            }
-            if (!controller) button(nav,'Plans',() => document.getElementById('planning-toggle').click());
-        }
-        if (council.activateAt) add(fragment,'p','Council activates at the opening of R'+council.activateAt+'.');
-        if (controller) add(fragment,'p','Fictional participant view · Only the selected actor’s private responses are displayed here.');
-        add(fragment,'p','Surviving participants: ' + living.map(player => player.name).join(', '));
-        if (council.active) {
-            const bill = {...councilBills[council.active.bill],...council.active.modifier};
-            add(fragment,'p',bill.name + ' · ' + describe(bill) + ' · expires at opening of R' + council.active.expires);
-        } else add(fragment,'p','No temporary law is in effect.');
-        const jury = add(fragment,'section');
-        jury.id = 'council-ballot';
-        if (council.jury) add(jury,'p','Jury pool ' + council.jury.pool + ' AP · ' + council.jury.size
-            + ' eligible · closes at R' + council.jury.closes);
-        vote(jury,'Award AP',council.jury,living.map(unit => [unit._id,unit.name]),'juryVote',active && council.jury?.pool > 0);
-        legislation(fragment,council,active,actor,living);
-        for (const drop of [council.drop,council.upcoming].filter(item => item && !item.claimed)) {
-            const row = add(fragment,'p',(drop.shipment ? 'Emergency shipment · ' : 'Supply drop · ') + coordinateLabel(drop.tile) + ' · R' + drop.arrival + '–' + (drop.expires-1)
-                + ' · ' + Object.entries(drop.reward).map(([field,amount]) => amount + ' ' + field.toUpperCase()).join(', '));
-            button(row,'Locate drop',() => locate(drop.tile));
-        }
-        if (council.results.length) {
-            add(fragment,'h3','Recent outcomes');
-            const list = add(fragment,'ul');
-            const labels = { enacted:'Enacted', expired:'Expired', legislationClosed:'No bill enacted', collectivePassed:'Collective victory approved',
-                collectiveFailed:'Collective victory did not pass', collectiveCancelled:'Collective vote cancelled', juryOpened:'Private jury ballot opened', legislationOpened:'Legislative session opened',
-                dropAnnounced:'Supply drop announced', dropExpired:'Supply drop expired', dropCancelled:'Supply drop cancelled',dropArrived:'Supply drop arrived',councilActivated:'Council activated',manualAward:'Manual Council award' };
-            for (const event of council.results.slice(-8).reverse()) {
-                const words = event.type === 'jury' ? (event.awards.map(row => name(row.actor) + ' +' + row.amount + ' AP').join(', ') || 'No jury award')
-                    : labels[event.type] + (event.bill ? ' · ' + councilBills[event.bill].name : '');
-                add(list,'li','R' + event.round + ' · ' + words);
-            }
-        }
-        if (council.report) {
-            add(fragment,'h3','Postgame totals');
-            for (const [id,stats] of Object.entries(council.report)) {
-                add(fragment,'p',name(id) + ' · ' + Object.entries(stats).map(([key,value]) =>
-                    key.replace(/[A-Z]/g,char => ' ' + char.toLowerCase()) + ' ' + value).join(' · '));
-            }
-        }
-        content.replaceChildren(fragment);
-    }
-
-    return () => {
-        const actor = getActor();
-        if (controller && !panel.hidden && getGame().council?.policy.enabled) {
-            const key = getGame().revision + ':' + actor._id;
-            if (actor.fictional && requested !== key) {
-                requested = key;
-                sandbox = undefined;
-                fetch(endpoint + '/council?actor=' + encodeURIComponent(actor._id)).then(response => {
-                    if (!response.ok) throw new Error('Could not refresh the fictional ballot.');
-                    return response.json();
-                }).then(data => {
-                    if (requested === key) { sandbox = data.council; draw(); }
-                }).catch(error => { status.textContent = error.message; });
-            } else if (!actor.fictional) {
-                requested = undefined;
-                sandbox = undefined;
-            }
-        }
-        draw();
+    const fields = {
+        buildBridgeWood:'Bridge construction wood cost', healMetal:'Healing metal cost', production:'Owned factory output per round',
+        mountainCost:'Mountain entry AP cost', riverCost:'River entry AP cost', factoryCollectionRange:'Neutral factory collection radius',
+        rebuildFactoryWood:'Factory rebuilding wood cost', apIncome:'Regular AP income per round', upgradeCost:'Base AP price of a range upgrade',
+        fortWood:'Fortification wood cost'
     };
+
+    function billEffect(parent, id, council, { proposal, active } = {}) {
+        const game = getGame();
+        const bill = { ...councilBills[id], ...(active ? active.modifier : council.rules.bills?.[id]) };
+        const settings = active ? game.settings : { ...game.settings, ...game.pending };
+        const law = { bill:id, modifier:{ changes:bill.changes,range:bill.range } };
+        const effective = effectiveSettings(settings,law);
+        const detail = add(parent,'div');
+        detail.className = 'bill-effect';
+        heading(detail,'What changes');
+        const list = add(detail,'ul');
+        for (const field of [...Object.keys(bill.changes || {}),...(bill.zero || [])]) {
+            add(list,'li',(fields[field] || field) + ' · ' + (settings[field] ?? 1) + ' → ' + effective[field]);
+        }
+        if (bill.range !== undefined) add(list,'li','Effective attack range ' + (bill.range >= 0 ? '+' : '') + bill.range
+            + ' tiles, with a minimum of one. Base range ' + settings.baseRange + ' → ' + effectiveAttackRange(settings.baseRange,law) + ' effective tiles on ordinary terrain.');
+        if (id === 'appropriation') add(list,'li',proposal?.target && proposal.material
+            ? name(proposal.target) + ' receives 4 ' + proposal.material + '. The recipient must still be alive when the bill passes.'
+            : 'One living recipient receives 4 wood or 4 metal, as specified in the proposal.');
+        if (id === 'shipment') add(list,'li','Queues an extra supply drop in the next available slot, with two rounds of public notice.');
+        if (id === 'embargo') add(list,'li','Blocks all wood and metal transfers. AP-only transfers remain available.');
+        if (id === 'demobilize') add(list,'li','Jury awards and supply drops can still grant AP.');
+        const closes = council.session?.closes;
+        if (active) {
+            add(detail,'p','Expires ' + deadline(active.expires) + '.');
+            const until = council.cooldowns[bill.group || id];
+            if (until > game.roundNumber) add(detail,'p','On cooldown until R' + until + '.');
+        }
+        else if (closes !== undefined) {
+            add(detail,'p','If passed: effective ' + deadline(closes) + (bill.duration ? ', expires at the opening of R' + (closes + bill.duration) + '.' : '. One-time effect.'));
+        } else add(detail,'p',bill.duration ? 'Duration: ' + bill.duration + ' rounds.' : 'One-time effect.');
+        if (!active) {
+            add(detail,'p','Cooldown: ' + bill.cooldown + ' round' + (bill.cooldown === 1 ? '' : 's')
+                + (bill.cooldown && closes !== undefined ? ' · If passed, available again at R' + (closes + bill.duration + bill.cooldown) : '')
+                + (bill.group ? ' · Shared by ' + Object.entries(councilBills).filter(([,entry]) => entry.group === bill.group).map(([,entry]) => entry.name).join(', ') : '') + '.');
+        }
+    }
+
+    function requirements(council, id) {
+        const { minimum, numerator, denominator, inclusive } = council.legislationRequirements[id];
+        const fraction = denominator === 100 ? numerator + '%' : numerator + '/' + denominator;
+        return 'At least ' + minimum + ' eligible jurors. Needs ' + (inclusive ? 'at least ' : 'more than ') + fraction
+            + ' of all eligible jurors to support it.';
+    }
+
+    function billLock(council, id) {
+        const rule = councilBills[id];
+        if (council.disabled[id]) return 'Disabled by the administrator.';
+        if (id === 'shipment' && !council.policy.events) return 'Supply events are disabled.';
+        if (council.session.size < council.legislationRequirements[id].minimum) return 'Too few eligible jurors.';
+        const until = council.cooldowns[rule.group || id];
+        if (until > council.session.closes) return 'On cooldown until R' + until + '.';
+        return '';
+    }
+
+    function proposalForm(parent, { council, actor, living, open }) {
+        const session = council.session;
+        if (!open || actor.alive || !session.eligible) return;
+        if (session.proposals.some(item => item.proposer === actor._id)) {
+            add(parent,'p','You have already published a proposal for this session.');
+            return;
+        }
+        const key = actorKey();
+        const draft = drafts.get(key) || { bill:'',title:'',argument:'',target:'',material:'wood' };
+        drafts.set(key,draft);
+        const form = add(parent,'form');
+        form.className = 'bill-proposal';
+        heading(form,'New legislative proposal');
+        add(form,'p','Select a bill to see the exact effect before publishing. Your title and argument are public.');
+        function field(type, label, id) {
+            const wrapper = add(form,'label',label);
+            const input = add(wrapper,type);
+            input.name = id;
+            input.oninput = () => { draft[id] = input.value; };
+            return input;
+        }
+        const choice = field('select','Bill type','bill');
+        choice.add(new Option('Choose a bill',''));
+        for (const [id,bill] of Object.entries(councilBills)) {
+            const locked = billLock(council,id);
+            choice.add(new Option(bill.name + (locked ? ' · ' + locked : ''),id));
+        }
+        choice.value = draft.bill;
+        const preview = add(form,'div');
+        preview.className = 'bill-preview';
+        const title = field('input','Public title','title');
+        title.required = true;
+        title.maxLength = 80;
+        title.value = draft.title;
+        const argument = field('textarea','Public argument','argument');
+        argument.maxLength = 600;
+        argument.value = draft.argument;
+        const target = field('select','Recipient','target');
+        target.replaceChildren(new Option('Choose a recipient',''),...living.map(player => new Option(player.name,player._id)));
+        target.value = draft.target;
+        const material = field('select','Material','material');
+        material.replaceChildren(new Option('Wood','wood'),new Option('Metal','metal'));
+        material.value = draft.material;
+        const publish = add(form,'button','Publish proposal');
+        publish.type = 'submit';
+        function update() {
+            const id = choice.value;
+            preview.replaceChildren();
+            target.parentElement.hidden = material.parentElement.hidden = id !== 'appropriation';
+            target.required = id === 'appropriation';
+            publish.disabled = !id || Boolean(billLock(council,id));
+            if (!id) return;
+            add(preview,'p',requirements(council,id));
+            const locked = billLock(council,id);
+            if (locked) add(preview,'p',locked);
+            billEffect(preview,id,council,{proposal:{target:target.value,material:material.value}});
+        }
+        for (const select of [choice,target,material]) select.onchange = () => {
+            draft[select.name] = select.value;
+            update();
+        };
+        form.onsubmit = event => {
+            event.preventDefault();
+            if (publish.disabled) return;
+            submit(councilPanel,{action:'proposal',bill:choice.value,title:title.value,argument:argument.value,
+                ...(choice.value === 'appropriation' ? {target:target.value,material:material.value} : {})},() => drafts.delete(key));
+        };
+        update();
+    }
+
+    function jury(parent, data) {
+        const { council, actor, living, open } = data;
+        const window = council.jury;
+        const policy = council.rules;
+        heading(parent,'Jury AP ballot');
+        add(parent,'p','One AP per ' + policy.awardRatio + ' eligible jurors, capped at ' + policy.awardCap + ' AP.');
+        if (!window || council.policy.jury === false) {
+            add(parent,'p','No jury ballot is open.');
+            return;
+        }
+        add(parent,'p',window.pool + ' AP available · ' + window.size + ' eligible jurors · Closes ' + deadline(window.closes));
+        const choices = living.map(player => [player._id,player.name]);
+        if (window.eligible && !actor.alive) add(parent,'p',responseText(window.own,choices));
+        if (!open || actor.alive || !window.eligible || !window.pool) {
+            add(parent,'p',!open ? 'Voting is closed.' : actor.alive ? 'Only eliminated participants may vote on jury AP.'
+                : !window.eligible ? 'You were outside the electorate when this ballot opened.' : 'The current electorate earns no AP this round.');
+            return;
+        }
+        const group = add(parent,'div');
+        group.className = 'political-choices';
+        for (const [id,label] of choices) voteChoice(group,councilPanel,window,'juryVote',id,'Award AP to ' + label);
+        voteChoice(group,councilPanel,window,'juryVote',null,'Abstain');
+    }
+
+    function legislation(parent, data) {
+        const { council, actor, living, open } = data;
+        const window = council.session;
+        heading(parent,'Legislation');
+        if (!window || council.policy.legislation === false) {
+            add(parent,'p','No legislative session is open.');
+            return;
+        }
+        add(parent,'p',window.size + ' eligible jurors · Closes ' + deadline(window.closes));
+        add(parent,'p','Minor bills: ' + requirements(council,'medical') + ' Major bills: ' + requirements(council,'embargo'));
+        add(parent,'p','You can support one proposal. At the deadline, the sole qualifying proposal with the most support takes effect.');
+        const choices = window.proposals.map(item => [item.id,item.title]);
+        const canVote = open && !actor.alive && window.eligible && choices.length > 0;
+        if (!choices.length) add(parent,'p','No proposals have been published.');
+        if (window.eligible && !actor.alive) add(parent,'p',responseText(window.own,choices));
+        if (actor.alive || !window.eligible) add(parent,'p',actor.alive ? 'Only jurors can propose or support bills.'
+            : 'You were outside the electorate when this session opened.');
+        for (const proposal of window.proposals) {
+            const card = add(parent,'article');
+            card.className = 'bill-card';
+            heading(card,proposal.title);
+            add(card,'p',councilBills[proposal.bill].name + ' · Proposed by ' + name(proposal.proposer));
+            if (proposal.argument) add(card,'p',proposal.argument);
+            billEffect(card,proposal.bill,council,{proposal});
+            add(card,'p',requirements(council,proposal.bill));
+            const lock = billLock(council,proposal.bill);
+            if (lock) add(card,'p',lock);
+            if (council.active?.expires > window.closes) add(card,'p','The current law must expire before another bill can take effect.');
+            if (canVote) voteChoice(card,councilPanel,window,'billVote',proposal.id,'Support ' + proposal.title);
+        }
+        if (canVote) voteChoice(parent,councilPanel,window,'billVote',null,'Abstain');
+        proposalForm(parent,{council,actor,living,open});
+    }
+
+    const outcomes = {
+        enacted:'Law enacted',expired:'Law expired',legislationClosed:'No bill enacted',collectivePassed:'Collective victory approved',
+        collectiveFailed:'Collective victory did not pass',collectiveCancelled:'Collective proposal cancelled',
+        juryOpened:'Jury ballot opened',legislationOpened:'Legislative session opened',councilActivated:'Council activated',manualAward:'Manual Council award'
+    };
+
+    function history(parent, { council }) {
+        heading(parent,'Political history');
+        const list = add(parent,'ol');
+        const events = council.results.filter(event => event.type === 'jury' || Object.hasOwn(outcomes,event.type));
+        if (!events.length) add(list,'li','No political outcomes yet.');
+        for (const event of events.slice().reverse()) {
+            const result = event.type === 'jury' ? event.awards.map(row => name(row.actor) + ' +' + row.amount + ' AP').join(', ') || 'No jury award'
+                : outcomes[event.type] + (event.bill ? ' · ' + councilBills[event.bill].name : '');
+            add(list,'li','R' + event.round + ' · ' + result);
+        }
+        if (!council.report) return;
+        heading(parent,'Postgame totals');
+        for (const [id, stats] of Object.entries(council.report)) add(parent,'p',name(id) + ' · '
+            + Object.entries(stats).map(([field,value]) => field.replace(/[A-Z]/g,letter => ' ' + letter.toLowerCase()) + ' ' + value).join(' · '));
+    }
+
+    function overview(parent, data) {
+        const { council } = data;
+        heading(parent,'Decisions awaiting you');
+        const outstanding = decisions(data);
+        if (!Object.values(outstanding).some(Boolean)) add(parent,'p','No ballots await your response.');
+        if (outstanding.jury) button(parent,'Review jury ballot · R' + council.jury.closes,() => openSection('Jury'));
+        if (outstanding.legislation) button(parent,'Review proposals · R' + council.session.closes,() => openSection('Legislation'));
+        if (outstanding.victory) button(parent,'Review Victory vote · R' + council.collective.closes,() =>
+            document.querySelector('[data-live-tab="victory"]').click());
+        heading(parent,'Current law');
+        if (!council.active) add(parent,'p','No temporary law is in effect.');
+        else {
+            add(parent,'p',councilBills[council.active.bill].name);
+            billEffect(parent,council.active.bill,council,{active:council.active});
+        }
+    }
+
+    function drawCouncil(parent, data) {
+        const { council, actor, game } = data;
+        add(parent,'h2',actor.alive ? 'Council' : 'Council chamber');
+        add(parent,'p','Round ' + game.roundNumber + ' · ' + data.living.length + ' survivors'
+            + (controller ? ' · ' + actor.name + ' (sandbox perspective)' : ''));
+        const links = add(parent,'nav');
+        links.className = 'political-choices';
+        links.setAttribute('aria-label','Political workspace links');
+        const map = add(links,'a','Battlefield');
+        map.href = '#bop-map';
+        button(links,'Planning',() => document.getElementById('planning-toggle').click());
+        const notices = add(links,'a','Notifications');
+        notices.href = '#game-notifications';
+        notices.onclick = () => { document.getElementById('game-notifications').open = true; };
+        const nav = add(parent,'nav');
+        nav.className = 'workspace-tabs political-tabs';
+        nav.setAttribute('aria-label','Council sections');
+        for (const item of sections) button(nav,item,() => openSection(item)).setAttribute('aria-pressed',String(section === item));
+        if (!council) {
+            add(parent,'p','An administrator can activate Council for this older campaign.');
+            return;
+        }
+        if (!council.policy.enabled) add(parent,'p','Council is suspended by game policy.');
+        if (council.activateAt) add(parent,'p','Council activates ' + deadline(council.activateAt) + '.');
+        ({ Overview:overview,Jury:jury,Legislation:legislation,History:history })[section](parent,data);
+    }
+
+    function drawVictory(parent, { council, actor, game, open }) {
+        add(parent,'h2','Victory');
+        const progress = council?.victory;
+        const window = council?.collective;
+        const outcome = council?.results.filter(event => event.type.startsWith('collective')).at(-1);
+        const reason = !council?.policy.collective ? 'Collective victory is disabled by game policy.'
+            : !open ? 'Voting is unavailable while Council is closed.'
+            : !actor.alive ? 'Only surviving participants can vote.'
+            : progress.survivors < progress.minimumSurvivors ? 'At least ' + progress.minimumSurvivors + ' survivors are required.'
+            : progress.eliminated < progress.requiredEliminations ? 'The elimination threshold has not been met.'
+            : council.collectiveAfter > game.roundNumber ? 'A new proposal is available from R' + council.collectiveAfter + '.'
+            : '';
+        const resolved = ['finished','terminated'].includes(game.status) || outcome && council.collectiveAfter > game.roundNumber;
+        const phase = resolved ? 'Resolved' : window && open ? 'Voting' : reason ? 'Locked' : 'Eligible';
+        const badge = add(parent,'strong',phase);
+        badge.className = 'political-state';
+        if (progress) {
+            add(parent,'p',progress.eliminated + ' eliminated · ' + progress.requiredEliminations + ' required · ' + progress.survivors + ' survivors');
+            const meter = add(parent,'progress');
+            meter.max = Math.max(1,progress.requiredEliminations);
+            meter.value = Math.min(progress.eliminated,meter.max);
+            meter.setAttribute('aria-label','Elimination progress');
+        }
+        if (game.status === 'finished' && game.winners?.length) add(parent,'p','Winners: ' + game.winners.map(name).join(', '));
+        else if (game.status === 'finished' && game.winner) add(parent,'p','Winner: ' + name(game.winner));
+        if (outcome) add(parent,'p',outcomes[outcome.type] + ' at R' + outcome.round + '.');
+        if (reason && !['finished','terminated'].includes(game.status)) add(parent,'p',reason);
+        if (phase === 'Eligible') button(parent,'Propose collective victory',() => submit(victoryPanel,{action:'collectivePropose'}));
+        if (!window) return;
+        add(parent,'p','Closes ' + deadline(window.closes) + '. All survivors must consent. The result is decided at the round boundary.');
+        if (!window.eligible || !actor.alive) return;
+        const choices = [[true,'Consented'],[false,'Refused']];
+        add(parent,'p',responseText(window.own,choices));
+        if (!open) return;
+        const group = add(parent,'div');
+        group.className = 'political-choices';
+        voteChoice(group,victoryPanel,window,'collectiveVote',true,'Consent');
+        voteChoice(group,victoryPanel,window,'collectiveVote',false,'Refuse');
+        voteChoice(group,victoryPanel,window,'collectiveVote',null,'Abstain');
+    }
+
+    function render() {
+        const data = context();
+        const common = JSON.stringify([data.game.roundNumber,data.game.status,data.game.settingsVersion,data.game.settings,data.game.pending,data.game.nextRoundAt,
+            actorKey(),data.actor.alive,data.council,data.living.map(player => [player._id,player.name]),data.game.winner,data.game.winners]);
+        const windows = [data.council?.jury?.closes,data.council?.session?.closes,data.council?.collective?.closes];
+        for (const [panel, draw, signature, statusScope] of [
+            [councilPanel,drawCouncil,common + section,[actorKey(),...windows.slice(0,2)].join(':')],
+            [victoryPanel,drawVictory,common,[actorKey(),windows[2]].join(':')]
+        ]) {
+            if (signatures.get(panel) === signature) continue;
+            signatures.set(panel,signature);
+            const [content,status] = nodes(panel);
+            if (panel.dataset.politicalStatusScope !== statusScope) {
+                status.textContent = '';
+                panel.dataset.politicalStatusScope = statusScope;
+            }
+            const focus = document.activeElement;
+            const keep = content.contains(focus) && focus.name && { name:focus.name, start:focus.selectionStart, end:focus.selectionEnd };
+            const focusedBallot = content.contains(focus) && focus.dataset.ballotControl;
+            const fragment = document.createDocumentFragment();
+            draw(fragment,data);
+            content.replaceChildren(fragment);
+            if (keep) {
+                const replacement = [...content.querySelectorAll('[name]')].find(field => field.name === keep.name);
+                replacement?.focus({preventScroll:true});
+                if (Number.isInteger(keep.start)) replacement?.setSelectionRange(keep.start,keep.end);
+            } else if (focusedBallot) {
+                [...content.querySelectorAll('[data-ballot-control]')].find(control => control.dataset.ballotControl === focusedBallot)
+                    ?.focus({preventScroll:true});
+            }
+        }
+    }
+
+    function openSection(value) {
+        section = value;
+        render();
+        councilPanel.querySelector('.political-tabs [aria-pressed="true"]')?.focus({preventScroll:true});
+    }
+
+    async function sync(force = false) {
+        render();
+        const { game,actor } = context();
+        if (!controller || !actor.fictional || !game.council?.policy.enabled) return;
+        const key = actorKey();
+        if (pendingRequest?.key === key || !force && sandbox?.key === key && sandbox.revision === game.revision) return;
+        const request = { key,revision:game.revision };
+        pendingRequest = request;
+        try {
+            const response = await fetch(endpoint + '/council?actor=' + encodeURIComponent(actor._id), { signal:AbortSignal.timeout(8000) });
+            if (!response.ok) return;
+            const snapshot = await response.json();
+            if (pendingRequest === request && actorKey() === key && snapshot.revision === getGame().revision) {
+                sandbox = { ...snapshot,key };
+                render();
+            }
+        } catch (error) { /* Retry with the next state poll. */ }
+        finally { if (pendingRequest === request) pendingRequest = undefined; }
+    }
+
+    return { decisions, context, render, sync, openSection };
 }

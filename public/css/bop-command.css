@@ -69,3 +69,25 @@ body.bop-command, body.bop-observer-command {
 #game-administration-drawer { width:min(76rem,96vw); padding:.5rem; border:1px solid #ab9563; background:#1c1d1a; color:#f6ecd4; }
 #game-administration-drawer::backdrop { background:#101010ca; }
 #game-administration-drawer iframe { display:block; width:100%; height:78vh; border:0; }
+.bop-command .game-synchronization { display: flex; flex-wrap: wrap; gap: .25rem .55rem; color: #d4d0c6; font-size: .82rem; }
+.bop-command .game-synchronization [role="status"] { font-weight: 650; }
+.bop-command .political-tabs, .bop-command .political-choices { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .55rem; }
+.bop-command .political-choices a { display: inline-flex; align-items: center; padding-inline: .5rem; color: #edcb83; }
+.bop-command .council-panel :is(button, a, input, select, textarea):focus-visible { outline: 2px solid #edcb83; outline-offset: 2px; }
+.bop-command .council-panel [aria-pressed="true"] { color: #ffe7ad; font-weight: 650; }
+.bop-command .political-state { display: inline-block; background: #3c3325; border: 1px solid #ab8f57; border-radius: .25rem; padding: .3rem .65rem; }
+.bop-command .council-panel progress { width: min(100%, 18rem); accent-color: #daba70; }
+.bop-command .bill-card, .bop-command .bill-proposal { border: 1px solid #55534c; border-radius: .35rem; padding: .85rem; margin-block: .75rem; }
+.bop-command .bill-card h3, .bop-command .bill-proposal h3 { margin-block-start: 0; }
+.bop-command .bill-effect { background: #25231e; border-inline-start: 3px solid #d8b979; margin-block: .65rem; padding: .55rem .7rem; }
+.bop-command .bill-effect ul { padding-inline-start: 1.2rem; }
+.bop-command .bill-proposal label:not([hidden]) { display: grid; gap: .25rem; margin-block: .6rem; }
+.bop-command .bill-proposal :is(input, select, textarea) { min-height: 44px; width: 100%; min-width: 0; box-sizing: border-box; }
+.bop-command .bill-proposal textarea { min-height: 5rem; resize: vertical; }
+@media (max-width: 850px) {
+    .bop-command .bill-proposal :is(input, select, textarea) { font-size: 16px; }
+}
+@media (max-width: 480px) {
+    .bop-command .political-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bop-command .political-tabs button { margin: 0; width: 100%; }
+}

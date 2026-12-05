@@ -35,17 +35,17 @@
     const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
     const targetModes = ['attack', 'transferBundle'];
     const councilElement = section.querySelector('[data-live-pane="council"]');
-    const renderCouncil = councilElement && councilPanel(councilElement, () => game, self, endpoint, controller,
-        tile => locatePosition(tile,true), () => refresh(true));
-    const victoryElement = section.querySelector('[data-live-pane="victory"]');
-    const renderVictory = councilPanel(victoryElement,()=>game,self,endpoint,controller,
-        tile=>locatePosition(tile,true),()=>refresh(true),true);
+    const politics = politicalWorkspace({councilPanel:councilElement,victoryPanel:section.querySelector('[data-live-pane="victory"]'),
+        getGame:()=>game,getActor:self,endpoint,controller,refresh:()=>refresh(true)});
     let juror = false;
-    const inbox = commandInbox(() => game,self,controller,(position,pane='council') => {
+    const inbox = commandInbox(() => game,self,controller,(position,pane='council',politicalSection) => {
         if (section.hidden) e('planning-toggle')?.click();
         if (position) locatePosition(position,true);
-        else if (councilElement) showTab(pane);
-    });
+        else {
+            showTab(pane);
+            if (politicalSection) politics.openSection(politicalSection);
+        }
+    },politics);
     let dismissedOutcome;
     const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
     const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
@@ -147,6 +147,14 @@
         return stateReason();
     }
 
+    function describeDrop(drop) {
+        const origin = self().position;
+        const distance = origin ? ' · Distance ' + Number(Math.hypot(origin.x-drop.tile.x,origin.y-drop.tile.y).toFixed(2)) : '';
+        return 'Supply drop at ' + coordinateLabel(drop.tile) + ' · ' + price(drop.reward)
+            + ' · Arrives R' + drop.arrival + ', expires at opening of R' + drop.expires
+            + distance + ' · ' + (dropReason(drop) || 'Available to collect');
+    }
+
     function locatePosition(position, inspect) {
         if (section.hidden) { write('notifications-status', 'Return to Live to locate this tile.'); return; }
         if (busy || (hasDraft() && !window.confirm('Discard the pending order to locate this tile?'))) return;
@@ -163,8 +171,7 @@
     function showTab(value) {
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
-        if (value === 'council') renderCouncil?.();
-        if (value === 'victory') renderVictory();
+        if (value === 'council' || value === 'victory') syncPolitics();
     }
     function appendStep(tile) {
         if (stateReason() || !self().position) return false;
@@ -287,13 +294,7 @@
         const terrainCost = bopRules.stepCost(rules(), terrain(selected));
         const cache = game.loot.find(item => same(item,selected));
         const defeated = game.players.filter(player => !player.alive && same(selected, player.position)).map(player => player.name);
-        const drops = selectedDrops().map(drop=>{
-            const distance = player.position && Math.hypot(player.position.x-drop.tile.x,player.position.y-drop.tile.y);
-            return 'Supply drop '+coordinateLabel(drop.tile)+' · '+price(drop.reward)
-                +' · Arrives R'+drop.arrival+', expires R'+drop.expires
-                +(distance === null || distance === undefined ? '' : ' · Distance '+Number(distance.toFixed(2)))
-                +' · '+(dropReason(drop) || 'Available to collect');
-        });
+        const drops = selectedDrops().map(describeDrop);
         const info = [...drops,coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(), defeated.length && 'Eliminated: ' + defeated.join(', '),
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
             cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
@@ -376,6 +377,19 @@
         });
         list.replaceChildren(...rows);
         e('industry-empty').hidden = Boolean(rows.length);
+        const supply = e('industry-drops');
+        const drops = bopPlanner.publicDrops(game).filter(drop => !drop.claimed && game.roundNumber < drop.expires);
+        const items = drops.map(drop => {
+            const row = document.createElement('li');
+            const locate = document.createElement('button');
+            locate.type = 'button';
+            locate.textContent = 'Inspect ' + coordinateLabel(drop.tile);
+            locate.onclick = () => locatePosition(drop.tile,true);
+            row.append(describeDrop(drop) + ' ',locate);
+            return row;
+        });
+        supply.replaceChildren(...items);
+        e('industry-drops-empty').hidden = Boolean(items.length);
     }
 
     function outcome() {
@@ -503,13 +517,12 @@
         const before = juror;
         juror = nextJuror;
         section.classList.toggle('council-juror', juror);
-        for (const tab of section.querySelectorAll('[data-live-tab="orders"], [data-live-tab="industry"]')) tab.hidden = juror;
+        for (const tab of section.querySelectorAll('[data-live-tab="orders"]')) tab.hidden = juror;
         if (juror !== before) {
             clearOrder();
             showTab(juror ? 'council' : 'orders');
         }
-        renderCouncil?.();
-        renderVictory();
+        syncPolitics();
         const lights = game.factories.filter(site => (e('live-factories').checked || same(site, selected))
             && (!revisedIndustry() || site.operational && !site.owner));
         const plan = order();
@@ -544,41 +557,61 @@
         details();
         orders();
         displayHistory();
-        inbox.draw();
         updateDirectory(game.players);
         outcome();
         updateSandbox?.(false);
     }
 
     function publish() { document.dispatchEvent(new CustomEvent('bop-live', { detail: game })); }
+    function syncPolitics(force = false) {
+        politics.sync(force).then(() => inbox.draw());
+        inbox.draw();
+    }
+
+    function syncStatus(message, synchronized = false) {
+        const state = e('game-connection-status');
+        if (state.textContent !== message) state.textContent = message;
+        if (synchronized) {
+            const now = new Date();
+            const time = e('game-last-sync');
+            time.dateTime = now.toISOString();
+            time.textContent = now.toLocaleTimeString();
+        }
+    }
+
     async function refresh(force = false) {
         if (fetching) return;
         fetching = true;
         try {
-            const response = await fetch(endpoint);
-            if (!response.ok) return;
+            const response = await fetch(endpoint,{ signal:AbortSignal.timeout(8000) });
+            if (!response.ok) {
+                syncStatus(response.status === 401 || response.status === 403 ? 'Access interrupted' : 'Sync unavailable');
+                return;
+            }
             const latest = await response.json();
+            syncStatus('Connected',true);
             if (latest.revision < game.revision) return;
             syncClock(latest);
             if (!force && latest.revision === game.revision) {
                 if (latest.session) game.session = latest.session;
-                if (JSON.stringify(game.notifications) !== JSON.stringify(latest.notifications)) {
-                    game.notifications = latest.notifications;
-                    inbox.draw();
-                }
+                game.notifications = latest.notifications;
+                game.actorNotifications = latest.actorNotifications;
+                game.council = latest.council;
                 if (latest.players.some((player,index) => player.portrait !== game.players[index]?.portrait)) {
                     game.players = game.players.map((player,index) => ({ ...player, portrait:latest.players[index]?.portrait }));
                     publish();
                     if (!section.hidden) draw();
                     document.dispatchEvent(new Event('bop-portraits'));
                 }
+                syncPolitics(true);
                 return;
             }
             game = latest;
+            syncPolitics(true);
             updateSandbox?.(false);
             publish();
             if (!section.hidden) draw();
-        } catch (error) { /* Keep the last confirmed state visible. */ }
+        } catch (error) { syncStatus(navigator.onLine ? 'Reconnecting…' : 'Offline'); }
         finally { fetching = false; }
     }
 
@@ -731,6 +764,10 @@
     draw();
     publish();
     window.addEventListener('bop-council-refresh',() => refresh(true));
+    window.addEventListener('offline',() => syncStatus('Offline'));
+    window.addEventListener('online',() => { syncStatus('Reconnecting…'); refresh(); });
+    document.addEventListener('visibilitychange',() => { if (!document.hidden) refresh(); });
+    refresh();
     setInterval(() => { if (!busy) refresh(); }, 3000);
     setInterval(() => { if (!section.hidden) clock(); }, 1000);
 })();

@@ -191,3 +191,25 @@ test('Council override bounds do not alter Standard and restoration invalidates 
     expect(state.council.jury.electorate).not.toContain(juror.id);
     expect(juror.hp).toBe(1);
 });
+test('political view reports the actual voting rules and odd-roster victory threshold', () => {
+    const { state, jurors, living } = game({count:9, dead:5});
+    state.council.rules = {minorJurors:4, majorJurors:5, minorPercent:60, majorPercent:60};
+    accrueRounds(state,2);
+    const view = council.view(state,jurors[0]);
+    expect(view.legislationRequirements.medical).toEqual({minimum:4,numerator:60,denominator:100,inclusive:false});
+    expect(view.legislationRequirements.embargo).toEqual({minimum:5,numerator:60,denominator:100,inclusive:true});
+    expect(view.victory).toEqual({survivors:4,eliminated:5,requiredEliminations:5,minimumSurvivors:2});
+    const { closes, proposals } = state.council.session;
+    council.operate(state,jurors[0],{action:'proposal',bill:'medical',title:'Discount'});
+    for (const juror of jurors.slice(0,3)) council.operate(state,juror,{action:'billVote',choice:proposals[0].id,closes});
+    expect(council.view(state,jurors[0]).session.own).toBe(proposals[0].id);
+    expect(council.view(state,living[0]).session.own).toBeUndefined();
+    accrueRounds(state,2);
+    expect(state.council.active).toBeUndefined();
+    const next = state.council.session;
+    council.operate(state,jurors[0],{action:'proposal',bill:'embargo',title:'Embargo'});
+    for (const juror of jurors.slice(0,3)) council.operate(state,juror,{action:'billVote',choice:next.proposals[0].id,closes:next.closes});
+    accrueRounds(state,2);
+    expect(state.council.active.bill).toBe('embargo');
+    expect(() => council.operate(state,living[0],{action:'collectivePropose'})).not.toThrow();
+});

@@ -1,10 +1,11 @@
-function commandInbox(getGame, self, controller, locate) {
+function commandInbox(getGame, self, controller, locate, politics) {
     const menu = document.getElementById('game-notifications');
     const list = document.getElementById('notification-list');
     const total = document.getElementById('unread-count');
     const markAll = document.getElementById('notifications-read-all');
     const status = document.getElementById('notifications-status');
     let busy = false;
+    let signature;
 
     function message(entry) {
         const name = getGame().players.find(player => player._id === entry.other)?.name || 'Another participant';
@@ -68,6 +69,12 @@ function commandInbox(getGame, self, controller, locate) {
     function draw() {
         const game = getGame();
         const notices = (controller ? game.actorNotifications?.[self()._id] : game.notifications) || [];
+        const { council } = politics.context();
+        const decisions = politics.decisions();
+        const next = JSON.stringify([self()._id,notices,decisions,council?.jury?.closes,council?.session?.closes,
+            council?.collective?.closes,busy,game.players.map(player => player.name)]);
+        if (signature === next) return;
+        signature = next;
         const unread = notices.filter(entry => entry.unread).length;
         total.textContent = unread ? '(' + unread + ' unread)' : '';
         markAll.hidden = controller;
@@ -88,11 +95,14 @@ function commandInbox(getGame, self, controller, locate) {
                 row.append(button);
             }
             const victory = entry.action.startsWith('collective');
-            if (locate && (victory || ['jury','juryOpened','legislationOpened','proposalCreated','legislationClosed','enacted','expired','councilActivated'].includes(entry.action))) {
+            const jury = entry.action === 'juryOpened' && decisions.jury && entry.closes === council.jury.closes;
+            const legislation = entry.action === 'legislationOpened' && decisions.legislation && entry.closes === council.session.closes;
+            const consent = victory && entry.action === 'collectiveProposed' && decisions.victory && entry.closes === council.collective.closes;
+            if (locate && (jury || legislation || consent)) {
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.textContent = victory ? 'Open Victory' : 'Open live Council';
-                button.onclick = () => locate(undefined,victory?'victory':'council');
+                button.textContent = consent ? 'Review Victory vote' : jury ? 'Review jury ballot' : 'Review legislative ballot';
+                button.onclick = () => locate(undefined,consent ? 'victory' : 'council',jury ? 'Jury' : 'Legislation');
                 row.append(button);
             }
             if (entry.unread) {

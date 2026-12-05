@@ -780,7 +780,11 @@ test('flagship presets start and reset deterministic controller-only states thro
 test('public onboarding preserves the original video and distinguishes defaults from game rules', async () => {
     const visitor = client();
     const page = await visitor('/how-to-play');
-    expect(page.text).toContain('Just watch this vid lmao');
+    expect(page.text).toContain('<main class="area">');
+    expect(page.text).toContain('Council and legislation');
+    expect(page.text).toContain('<summary>Optional reference videos</summary>');
+    expect(page.text.indexOf('Battlefield and orders')).toBeLessThan(page.text.indexOf('Optional reference videos'));
+    expect(page.text).toContain('MMjpej5Bcpo');
     expect(page.text).toContain('aOYbR-Q_4Hs');
     expect(page.text).toContain('href="/rules"');
     const rules = await visitor('/rules');
