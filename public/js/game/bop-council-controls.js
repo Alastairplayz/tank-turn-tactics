@@ -8,7 +8,7 @@ for (const panel of document.querySelectorAll('[data-council-control]')) {
         const command = event.submitter.value;
         const payload = { action:command, confirm:true, reason:form.elements.reason.value.trim(), revision:Number(panel.dataset.revision) };
         if (command === 'councilPolicy') {
-            payload.policy = Object.fromEntries(['enabled','events','collective','stats'].filter(key => form.elements[key])
+            payload.policy = Object.fromEntries(['enabled','jury','legislation','events','collective','stats'].filter(key => form.elements[key])
                 .map(key => [key,form.elements[key].checked]));
         } else if (command.endsWith('Bill')) {
             Object.assign(payload,{ action:'councilBill', bill:form.elements.bill.value, disabled:command === 'disableBill' });

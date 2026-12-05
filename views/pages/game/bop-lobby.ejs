@@ -18,7 +18,10 @@
     <% if (game.controller && !observer) { %><p><a href="/game/<%= game._id %>/backup">Export sandbox backup</a> <a href="/backup/recover">Recover backup</a></p><% } %>
     <% if (observer) { %>
     <section class="bop-panel">
+        <strong>Administrator · Game Administration</strong>
         <a href="/admin/games/<%= game._id %>/backup">Export game backup</a>
+        <% if (!game.council) { %><%- include('../../partials/game/admin-commands.ejs', { adminGameId:game._id, adminRevision:game.revision,
+            adminRound:game.roundNumber, adminName:game.name, available:['councilInitialize'] }) %><% } %>
         <% if (game.council) { %><%- include('../../partials/game/council-controls.ejs', {
             controlUrl:'/admin/games/'+game._id+'/control', councilRevision:game.revision, councilPolicy:game.council.policy,
             sandboxControl:false, councilLobby:true
@@ -27,6 +30,14 @@
         <button type="button" id="lobby-terminate">Terminate game</button>
     </section>
     <% } %>
+    <% if (isCreator && game.mode !== 'sandbox' && !game.demonstration) { %>
+    <section class="bop-panel" id="lobby-admission" data-url="<%= (observer ? '/admin/games/' : '/game/') + game._id + '/admission' %>">
+        <h2>Lobby admission</h2>
+        <label>Policy <select id="admission-policy"><option value="invitation">Open with invitation</option><option value="reviewed">Review requests</option></select></label>
+        <button id="admission-save" type="button">Save admission policy</button>
+        <button id="admission-refresh" type="button">Refresh requests</button>
+        <p id="admission-feedback" role="status"></p><div id="admission-rows"></div>
+    </section><% } %>
     <div class="setup-columns">
         <div>
         <section class="bop-panel">
@@ -59,7 +70,9 @@
         <aside aria-label="Map preview"><%- include('../../partials/game/setup-map.ejs',{editable:isCreator,mapOpen:true}) %></aside>
     </div>
 </main>
-<script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer }).replace(/</g,'\\u003c') %></script>
+<script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer, management:typeof management !== 'undefined' && management }).replace(/</g,'\\u003c') %></script>
 <script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js"></script>
 <script src="/js/game/bop-council-controls.js"></script>
+<script src="/js/game/bop-admission.js"></script>
+<script src="/js/game/bop-admin-commands.js"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

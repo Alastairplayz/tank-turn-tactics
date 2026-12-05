@@ -37,8 +37,15 @@
     const councilElement = section.querySelector('[data-live-pane="council"]');
     const renderCouncil = councilElement && councilPanel(councilElement, () => game, self, endpoint, controller,
         tile => locatePosition(tile,true), () => refresh(true));
+    const victoryElement = section.querySelector('[data-live-pane="victory"]');
+    const renderVictory = councilPanel(victoryElement,()=>game,self,endpoint,controller,
+        tile=>locatePosition(tile,true),()=>refresh(true),true);
     let juror = false;
-    const inbox = commandInbox(() => game, self, controller, position => locatePosition(position, true));
+    const inbox = commandInbox(() => game,self,controller,(position,pane='council') => {
+        if (section.hidden) e('planning-toggle')?.click();
+        if (position) locatePosition(position,true);
+        else if (councilElement) showTab(pane);
+    });
     let dismissedOutcome;
     const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
     const siteAt = (tile = selected) => game.factories.find(site => same(tile, site));
@@ -118,12 +125,26 @@
         if (on && site) results.push(site.operational ? ['demolishFactory', 'Demolish factory', { ap: settings.demolishFactoryAp }, '']
             : ['rebuildFactory', 'Rebuild factory', { ap: settings.rebuildFactoryAp, wood: settings.rebuildFactoryWood,
                 metal: settings.rebuildFactoryMetal }, '']);
-        const drop = game.council?.drop;
-        if (drop && !drop.claimed && game.roundNumber >= drop.arrival && same(drop.tile,selected)
-            && inRange(self().position,drop.tile,1)) results.push(['collectDrop','Collect supply drop',{},'']);
+        const dropActions = selectedDrops().map(drop=>({
+            action:'collectDrop',title:'Collect supply drop at '+coordinateLabel(drop.tile),
+            drop:drop.id,cost:{},reason:dropReason(drop)
+        }));
         if (on && game.loot.some(cache => same(cache, selected))) results.push(['collectLoot', 'Collect loot', {}, '']);
-        return results.map(([action, title, cost, reason]) => ({ action, title, cost, reason,
-            target: ['demolishBridge', 'collectFactory', 'demolishFactory', 'rebuildFactory'].includes(action) ? selected : undefined }));
+        return [...dropActions,...results.map(([action,title,cost,reason])=>({action,title,cost,reason,
+            target:['demolishBridge','collectFactory','demolishFactory','rebuildFactory'].includes(action) ? selected : undefined}))];
+    }
+
+    function selectedDrops() {
+        return bopPlanner.publicDrops(game).filter(drop=>inRange(selected,drop.tile,1));
+    }
+
+    function dropReason(drop) {
+        const status = bopPlanner.dropStatus(drop,game.roundNumber);
+        if (status==='announced') return 'Arrives at R'+drop.arrival+'.';
+        if (status==='claimed') return 'Already collected.';
+        if (status==='expired') return 'Expired.';
+        if (!self().position || !inRange(self().position,drop.tile,1)) return 'Move within one tile of the supply drop.';
+        return stateReason();
     }
 
     function locatePosition(position, inspect) {
@@ -143,6 +164,7 @@
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
         if (value === 'council') renderCouncil?.();
+        if (value === 'victory') renderVictory();
     }
     function appendStep(tile) {
         if (stateReason() || !self().position) return false;
@@ -265,7 +287,14 @@
         const terrainCost = bopRules.stepCost(rules(), terrain(selected));
         const cache = game.loot.find(item => same(item,selected));
         const defeated = game.players.filter(player => !player.alive && same(selected, player.position)).map(player => player.name);
-        const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(), defeated.length && 'Eliminated: ' + defeated.join(', '),
+        const drops = selectedDrops().map(drop=>{
+            const distance = player.position && Math.hypot(player.position.x-drop.tile.x,player.position.y-drop.tile.y);
+            return 'Supply drop '+coordinateLabel(drop.tile)+' · '+price(drop.reward)
+                +' · Arrives R'+drop.arrival+', expires R'+drop.expires
+                +(distance === null || distance === undefined ? '' : ' · Distance '+Number(distance.toFixed(2)))
+                +' · '+(dropReason(drop) || 'Available to collect');
+        });
+        const info = [...drops,coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(), defeated.length && 'Eliminated: ' + defeated.join(', '),
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
             cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
         write('tile-details', info.filter(Boolean).join(' · '));
@@ -480,6 +509,7 @@
             showTab(juror ? 'council' : 'orders');
         }
         renderCouncil?.();
+        renderVictory();
         const lights = game.factories.filter(site => (e('live-factories').checked || same(site, selected))
             && (!revisedIndustry() || site.operational && !site.owner));
         const plan = order();
@@ -488,7 +518,7 @@
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : null;
         drawBopMap(board, game, {
-            selected: lockedTarget()?.position || selected, actor: player._id, onSelect: select, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
+            selected: lockedTarget()?.position || selected, actor: player._id, onSelect: select, supplyRadius:e('live-supply-radius').checked, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
             highlight: tile => {
                 const classes = [];
                 if (lights.some(site => inRange(site, tile, bopRules.collectionRange(rules())))) classes.push('collection');
@@ -559,10 +589,10 @@
         orders();
         updateSandbox?.(false);
         try {
-            const { action, target, path, amount, amounts } = current;
+            const { action, target, path, amount, amounts, drop } = current;
             const response = await sessionRequest(endpoint + '/action', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, target, path, amount, amounts, revision: game.revision, ...(controller ? { actor: submittedActor } : {}) })
+                body: JSON.stringify({ action, target, path, amount, amounts, drop, revision: game.revision, ...(controller ? { actor: submittedActor } : {}) })
             });
             if (!response.ok) {
                 write('action-status', (await response.text()) + ' Review the updated order and confirm again.');
@@ -623,7 +653,7 @@
         setMode('inspect');
         e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
     };
-    e('live-factories').onchange = draw;
+    e('live-factories').onchange = e('live-supply-radius').onchange = draw;
     section.addEventListener('keydown', event => {
         if (event.key === 'Escape') { e('clear-path').onclick(); return; }
         if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable]')) return;
@@ -633,7 +663,9 @@
     });
     e('live-wood-icon').prepend(factorySymbol('wood'));
     e('live-metal-icon').prepend(factorySymbol('metal'));
-    e('planning-toggle')?.addEventListener('click', () => queueMicrotask(() => { if (!section.hidden) draw(); }));
+    e('planning-toggle')?.addEventListener('click', () => queueMicrotask(() => {
+        if (!section.hidden) { draw(); refresh(); }
+    }));
     if (controller) {
         updateSandbox = sandboxControls({
             getGame:()=>game, getActor:self, getTile:()=>selected,
@@ -674,6 +706,19 @@
         updateSandbox(true);
     }
 
+    const adminLink = e('game-administration-open');
+    if (adminLink) {
+        const drawer = e('game-administration-drawer');
+        const frame = drawer.querySelector('iframe');
+        adminLink.onclick = event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            frame.src = adminLink.href;
+            drawer.showModal();
+        };
+        e('game-administration-close').onclick = () => drawer.close();
+        drawer.onclose = () => { frame.removeAttribute('src');refresh(true); };
+    }
     const recording = e('demo-recording');
     if (recording) recording.onclick = () => {
         const hidden = section.classList.toggle('recording-demo');

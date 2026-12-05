@@ -37,9 +37,23 @@ function deliver(state, event) {
             action: kind, from: kind === 'rounds' ? details.from : undefined,
             to: kind === 'rounds' ? details.to : undefined,
             amounts: kind === 'rounds' ? details.industryIncome?.[player.id] : undefined,
-            reason: kind === 'terminate' ? details.reason : undefined,
-            council: kind === 'rounds' && details.council?.length ? details.council.slice(-8).map(event => event.type) : undefined
+            reason: kind === 'terminate' ? details.reason : undefined
         });
+    }
+    const events = details.council || (action === 'councilFixture' ? details.rounds?.council : []);
+    for (const item of events || []) {
+        const point = item.drop?.tile || item.tile;
+        for (const player of state.players) {
+            if (!player.user && state.mode !== 'sandbox') continue;
+            if (item.type === 'collectiveProposed' && player.hp===0) continue;
+            send(player.id,{action:item.type,round:item.round,bill:item.bill,closes:item.closes,expires:item.expires,
+                ...(point ? { x:point.x,y:point.y } : {}),
+                ...(item.drop?.arrival ? { arrival:item.drop.arrival } : {}),
+                ...(item.type==='jury' ? {award:item.awards.find(award=>award.actor===player.id)?.amount} : {})});
+        }
+    }
+    if (event.public && details.reason && !['terminate','pause','resume','settings','forceRound'].includes(kind)) {
+        for (const player of state.players) if (player.user || state.mode==='sandbox') send(player.id,{action:'adminChanged'});
     }
 }
 

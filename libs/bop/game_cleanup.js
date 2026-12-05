@@ -20,7 +20,7 @@ async function finishDeletion(id, session) {
     await Game.deleteOne({ _id: id, ruleset: VERSION, deletion: { $exists: true } }, options);
 }
 
-async function removeGame(id, user, administrator, { confirm, revision, reason }) {
+async function removeGame(id, user, administrator, { confirm, revision, reason }, privileged = false) {
     const game = await Game.findOne({ _id: id, ruleset: VERSION, deletion: { $exists: false } }).lean();
     if (!game) {
         const pending = await Game.exists({ _id: id, ruleset: VERSION, deletion: { $exists: true }, 'deletion.by': user, 'deletion.holdUntil': { $exists: false } });
@@ -28,7 +28,7 @@ async function removeGame(id, user, administrator, { confirm, revision, reason }
         await finishDeletion(id);
         return;
     }
-    const kind = deletionKind(game, user, administrator);
+    const kind = privileged && administrator ? 'admin' : deletionKind(game, user, administrator);
     if (!kind) throw new GameError('You do not have permission to delete this game.', 403);
     if (confirm !== true || (kind === 'observer' && (typeof reason !== 'string' || !reason.trim() || reason.length > 300))) {
         throw new GameError(kind === 'observer' ? 'Confirm deletion and enter a reason.' : 'Confirm deletion.');
@@ -38,19 +38,19 @@ async function removeGame(id, user, administrator, { confirm, revision, reason }
     }
 
     const match = { _id: id, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': revision };
-    if (kind !== 'observer') {
+    if (!['observer','admin'].includes(kind)) {
         match.creator_id = user;
         match['bop.players'] = { $not: { $elemMatch: { user: { $nin: [null, user], $exists: true } } } };
         if (kind === 'sandbox') match['bop.mode'] = 'sandbox';
         else match['bop.status'] = 'lobby';
-    } else {
+    } else if (kind === 'observer') {
         match['bop.observers'] = user;
         match['bop.players.user'] = { $ne: user };
     }
 
     const remove = async session => {
         const result = await Game.updateOne(match, { $set: {
-            deletion: { by: user, reason: kind === 'observer' ? reason.trim() : undefined },
+            deletion: { by: user, reason: ['observer','admin'].includes(kind) ? reason.trim() : undefined },
             'bop.nextRoundAt': null
         } }, session ? { session } : {});
         if (result.nModified !== 1) throw new GameError('The game changed. Refresh and confirm again.', 409);

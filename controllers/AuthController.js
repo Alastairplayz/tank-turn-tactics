@@ -1,5 +1,6 @@
 const { hashPassword } = require("../libs/password_utils.js");
 const { normalizeInvitation, invitationUrl } = require('../libs/invitations.js');
+const SitePolicy = require('../models/SitePolicy');
 const User = require("../models/UserModel.js");
 
 async function createUser(email, password, admin=false) {
@@ -18,7 +19,9 @@ function signIn(req, user, next, onSuccess) {
         if (error) return next(error);
         req.logIn(user, loginError => {
             if (loginError) return next(loginError);
-            req.session.save(saveError => saveError ? next(saveError) : onSuccess());
+            User.updateOne({ _id:user.id },{ $set:{lastLoginAt:new Date()} })
+                .then(() => req.session.save(saveError => saveError ? next(saveError) : onSuccess()))
+                .catch(next);
         });
     });
 }
@@ -29,6 +32,8 @@ module.exports.register = async function (req, res, next) {
     const invitation = normalizeInvitation(req.body.game);
     let user;
     try {
+        const policy = await SitePolicy.findById('public').select('registrationEnabled').lean();
+        if (policy?.registrationEnabled === false) return res.status(403).send('Registration is currently closed.');
         user = await createUser(email, password);
     } catch (error) {
         console.error(error);

@@ -1,6 +1,10 @@
 const mongoose = require("mongoose");
 
 const userSchema = new mongoose.Schema({
+    accountStatus: { type:String, enum:['enabled','suspended','banned'], default:'enabled' },
+    suspendedUntil: Date,
+    sessionVersion: { type:Number, default:0 },
+    lastLoginAt: Date,
     email: {
         type: String,
         required: true,
@@ -25,5 +29,7 @@ const userSchema = new mongoose.Schema({
     }
 }, { timestamps: true })
 
+userSchema.index({ accountStatus:1, suspendedUntil:1 });
+userSchema.index({ createdAt:-1 });
 const User = mongoose.model("users", userSchema);
 module.exports = User;

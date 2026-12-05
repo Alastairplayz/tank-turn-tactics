@@ -104,7 +104,7 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     expect((await anonymous(endpoint)).status).toBe(401);
     expect((await b(endpoint + '/start', 'PATCH')).status).toBe(403);
     expect((await a(endpoint + '/start', 'PATCH', {}, false)).status).toBe(403);
-    expect((await observer(adminUrl)).status).toBe(403);
+    expect((await observer(adminUrl)).status).toBe(200);
     expect((await observer(adminUrl + '/observe', 'POST')).status).toBe(302);
     expect((await observer(endpoint)).status).toBe(404);
     expect((await a(adminUrl + '/history')).status).toBe(403);
@@ -148,8 +148,8 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     const adminParticipantGame = await observer('/game', 'POST', { name: 'Participating administrator', displayName: 'Observer account' });
     const participantId = adminParticipantGame.location.split('=').at(-1);
     expect((await observer('/admin/games/' + participantId + '/observe', 'POST')).status).toBe(403);
-    expect((await observer('/admin/games/' + participantId + '/history')).status).toBe(403);
-    expect((await observer('/admin/games/' + participantId + '/control', 'POST', { action: 'pause', reason: 'Attempt' })).status).toBe(403);
+    expect((await observer('/admin/games/' + participantId + '/history')).status).toBe(200);
+    expect((await observer('/admin/games/' + participantId + '/control', 'POST', { action: 'pause', reason: 'Attempt' })).status).toBe(409);
     const participantLobby = await Game.findById(participantId).lean();
     await a('/game/player', 'POST', { gameId: participantLobby.inviteCode, displayName: 'Guest' });
     expect((await observer('/game/' + participantId, 'DELETE', { confirm: true, reason: 'Attempt', revision: 1 })).status).toBe(403);
@@ -249,12 +249,15 @@ test('Task 004 scopes lobby edits, timed advances and authoritative sandbox cont
     expect((await observer(observed+'/observe','POST',{})).status).toBe(302);
     expect((await observer(observed)).text).toContain('Game setup');
     const l=(await owner(standard.base)).json();
-    expect((await observer(standard.base+'/setup','PATCH',{revision:l.revision,customize:true,duration:{value:24,unit:'hours'},settings:{apIncome:2}})).status).toBe(200);
+    expect((await observer(standard.base+'/setup','PATCH',{revision:l.revision,customize:true})).status).toBe(403);
+    expect((await observer(observed+'/control','POST',{action:'setup',revision:l.revision,reason:'Observer settings',confirm:true,
+        setup:{customize:true,duration:{value:24,unit:'hours'},settings:{apIncome:2}}})).status).toBe(200);
     expect((await owner(standard.base+'/start','PATCH',{revision:l.revision})).status).toBe(409);
     const latest=(await owner(standard.base)).json();
     const simultaneous=await Promise.all([
         owner(standard.base+'/start','PATCH',{revision:latest.revision}),
-        observer(standard.base+'/setup','PATCH',{revision:latest.revision,settings:{apIncome:3}})
+        observer(observed+'/control','POST',{action:'setup',revision:latest.revision,reason:'Observer settings',
+            confirm:true,setup:{settings:{apIncome:3}}})
     ]);
     expect(simultaneous.filter(result=>result.status<300)).toHaveLength(1);
     expect(simultaneous.filter(result=>result.status===409)).toHaveLength(1);
@@ -426,9 +429,11 @@ test('personal archives and revision-checked deletion preserve membership and cl
 
     expect((await admin(active.path, 'DELETE', { confirm: true, revision: 3, reason: 'Cleanup' })).status).toBe(403);
     expect((await admin('/admin/games/' + active.id + '/observe', 'POST', {})).status).toBe(302);
-    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 4 })).status).toBe(400);
-    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 3, reason: 'Cleanup' })).status).toBe(409);
-    expect((await admin(active.path, 'DELETE', { confirm: true, revision: 4, reason: 'Cleanup' })).status).toBe(204);
+    expect((await admin(active.path,'DELETE',{ confirm:true,revision:4,reason:'Cleanup' })).status).toBe(403);
+    const adminDelete={administration:true,confirm:true,gameName:(await owner(active.path)).json().name,reason:'Cleanup'};
+    expect((await admin(active.path,'DELETE',{...adminDelete,reason:'',revision:4})).status).toBe(400);
+    expect((await admin(active.path,'DELETE',{...adminDelete,revision:3})).status).toBe(409);
+    expect((await admin(active.path,'DELETE',{...adminDelete,revision:4})).status).toBe(204);
     expect((await owner(active.path + '/plans')).status).toBe(404);
     expect(await plans.exists({ game: active.id })).toBe(false);
 
@@ -558,7 +563,7 @@ test('private combat, private transfers, read state and protected recovery work 
         expect((await admin('/backup/recover', 'POST', { backup }, false)).status).toBe(403);
         const preview = (await admin('/backup/recover', 'POST', { backup })).json();
         expect(preview).toMatchObject({ revision: 4, recoverAs: 'paused', plans: 1 });
-        const restored = await admin('/backup/recover', 'POST', { backup, confirm: true, sourceRevision: 4 });
+        const restored = await admin('/backup/recover', 'POST', { backup,confirm:true,sourceRevision:4,reason:'Recovery fixture' });
         expect(restored.status).toBe(201);
         const recoveredUrl = restored.json().url;
         const recoveredId = recoveredUrl.split('/').at(-1);
@@ -567,7 +572,7 @@ test('private combat, private transfers, read state and protected recovery work 
         expect((await b(recoveredEndpoint)).json()).toMatchObject({ revision: 4, status: 'paused', nextRoundAt: null,
             notifications: (await b(endpoint)).json().notifications });
         expect((await c(recoveredEndpoint + '/plans')).json()[0]).toMatchObject({ name: 'Saved recovery baseline' });
-        expect((await admin(recoveredUrl + '/control', 'POST', { action: 'resume', reason: 'Recovery drill', revision: 4 })).status).toBe(200);
+        expect((await admin(recoveredUrl + '/control', 'POST', { action: 'resume', reason: 'Recovery drill', revision: 4, confirm:true })).status).toBe(200);
         expect((await b(recoveredEndpoint)).json()).toMatchObject({ roundNumber: 0, status: 'active' });
         expect((await b(endpoint)).json()).toMatchObject({ roundNumber: 0, status: 'active', revision: 4 });
     } finally {
@@ -577,7 +582,7 @@ test('private combat, private transfers, read state and protected recovery work 
 
     expect((await admin(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 3 })).status).toBe(409);
     expect((await a(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 4 })).status).toBe(403);
-    expect((await admin(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', confirm: true, revision: 4 })).status).toBe(200);
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'terminate', reason: 'Drill complete', gameName:'Private combat drill', confirm: true, revision: 4 })).status).toBe(200);
     expect((await b(endpoint)).json()).toMatchObject({ winner: null, status: 'terminated', termination: { reason: 'Drill complete' }, nextRoundAt: null });
     expect((await c(endpoint + '/plans')).json()).toHaveLength(1);
     expect((await c(endpoint + '/plans', 'POST', { name: 'No edits', notes: '', baseline: initial, commands: [] })).status).toBe(409);
@@ -585,10 +590,10 @@ test('private combat, private transfers, read state and protected recovery work 
 
     const lobby = await admin('/game', 'POST', { name: 'Terminate before starting', observer: true });
     const lobbyUrl = lobby.location;
-    expect((await admin(lobbyUrl + '/control', 'POST', { action: 'terminate', reason: 'Not enough people', confirm: true, revision: 0 })).status).toBe(200);
+    expect((await admin(lobbyUrl + '/control', 'POST', { action: 'terminate', reason: 'Not enough people', gameName:'Terminate before starting', confirm: true, revision: 0 })).status).toBe(200);
     const lobbyId = lobbyUrl.split('/').at(-1);
     expect(await Game.findById(lobbyId).lean()).toMatchObject({ hasStarted: false, startedAt: null, bop: { status: 'terminated', startedAt: null } });
-    expect((await admin(lobbyUrl)).text).toContain('Terminated before play began');
+    expect((await admin(lobbyUrl)).text).toContain('Terminated');
 });
 
 test('scheduled play survives persisted catch-up and locks competitive timing for both roles', async () => {
@@ -611,7 +616,8 @@ test('scheduled play survives persisted catch-up and locks competitive timing fo
     await player('/game/player', 'POST', { gameId: stored.inviteCode, displayName: 'Guest' });
     await admin(observerUrl + '/observe', 'POST', {});
     expect((await player(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: body })).status).toBe(403);
-    expect((await admin(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: { ...body, duration: 90 } })).status).toBe(200);
+    expect((await admin(observerUrl+'/control','POST',{action:'setup',revision:2,reason:'Schedule edit',
+        confirm:true,setup:{sessionSchedule:{...body,duration:90}}})).status).toBe(200);
     expect((await owner(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: body })).status).toBe(409);
     expect((await owner(endpoint + '/setup', 'PATCH', { revision: 3, sessionSchedule: body })).status).toBe(200);
     const beginning = clock.resolveLocal('2026-12-05T18:30', body.zone);
@@ -624,12 +630,12 @@ test('scheduled play survives persisted catch-up and locks competitive timing fo
     expect(settled[0].bop.audit.filter(entry => entry.action === 'rounds')).toHaveLength(1);
     const latest = settled[0].bop.revision;
     expect((await owner(endpoint + '/setup', 'PATCH', { revision: latest, sessionSchedule: body })).status).toBe(409);
-    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest, clockMode: 'timed' })).status).toBe(409);
+    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest, clockMode: 'timed' })).status).toBe(403);
     expect((await admin(observerUrl + '/control', 'POST', { action: 'settings', reason: 'Attempt',
-        revision: latest, settings: { roundInterval: 25 } })).status).toBe(409);
+        revision: latest, confirm:true, settings: { roundInterval: 25 } })).status).toBe(409);
     expect((await owner(endpoint + '/action', 'POST', { action: 'upgrade', revision: latest })).status).toBe(409);
-    expect((await admin(observerUrl + '/control', 'POST', { action: 'pause', reason: 'Pause fixture', revision: latest })).status).toBe(200);
-    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest + 1, sessionSchedule: body })).status).toBe(409);
+    expect((await admin(observerUrl + '/control', 'POST', { action: 'pause', reason: 'Pause fixture', revision: latest, confirm:true })).status).toBe(200);
+    expect((await admin(endpoint + '/setup', 'PATCH', { revision: latest + 1, sessionSchedule: body })).status).toBe(403);
 });
 
 test('sandbox controller and ordinary invitees receive different combat scope; collection commits once', async () => {
@@ -856,14 +862,14 @@ test('private ballots remain revision-neutral, sealed across recovery and isolat
         expect(file.payload.state.council).not.toHaveProperty('secret');
         expect(file.payload.state.council).not.toHaveProperty('seed');
         await staff('/backup/recover');
-        const restored = await staff('/backup/recover','POST',{backup:file,confirm:true,sourceRevision:0});
+        const restored = await staff('/backup/recover','POST',{backup:file,confirm:true,sourceRevision:0,reason:'Sealed ballot recovery'});
         expect(restored.status).toBe(201);
         const id = restored.json().url.split('/').at(-1);
         const copy = await Game.findById(id).lean();
         expect(copy.bop.status).toBe('paused');
         expect(copy.bop.council.secret.jury).toEqual(Object.fromEntries(state.players.slice(2).map(actor => [actor.id,ownVote.choice])));
         const control = '/admin/games/'+id+'/control';
-        expect((await staff(control,'POST',{action:'resume',reason:'Restore drill',revision:0})).status).toBe(200);
+        expect((await staff(control,'POST',{action:'resume',reason:'Restore drill',revision:0,confirm:true})).status).toBe(200);
         const advances = await Promise.all([staff(control,'POST',{action:'forceRound',reason:'Round drill',revision:1,confirm:true}),
             staff(control,'POST',{action:'forceRound',reason:'Round drill',revision:1,confirm:true})]);
         expect(advances.map(response => response.status).sort()).toEqual([200,409]);
@@ -873,16 +879,143 @@ test('private ballots remain revision-neutral, sealed across recovery and isolat
             {type:'jury',round:2,awards:[{actor:ownVote.choice,amount:1}]}
         ]);
         const claims = await Promise.all(browsers.slice(0,2).map(browser =>
-            browser(path+'/action','POST',{ action:'collectDrop',revision:0 })));
+            browser(path+'/action','POST',{ action:'collectDrop',drop:99,revision:0 })));
         expect(claims.map(response => response.status).sort()).toEqual([200,409]);
         const outsider = (await browsers[2](path)).json();
         expect(outsider.council.drop.claimed).toBe(true);
         expect(outsider.publicLog).toEqual([]);
-        expect(outsider.notifications).toEqual([]);
+        expect(outsider.notifications).toEqual([expect.objectContaining({action:'dropCollected'})]);
+        expect(outsider.notifications[0]).not.toHaveProperty('other');
+        expect(outsider.notifications[0]).not.toHaveProperty('amounts');
         const claimant = claims.find(response => response.status === 200).json();
-        expect(claimant.notifications[0]).toMatchObject({action:'collectDrop',amounts:{ap:3}});
+        expect(claimant.notifications).toEqual(expect.arrayContaining([expect.objectContaining({action:'collectDrop',amounts:{ap:3}})]));
     } finally {
         if (priorKey === undefined) delete process.env.BOP_BACKUP_KEY;
         else process.env.BOP_BACKUP_KEY = priorKey;
     }
+});
+
+test('security workspace supports reviewed moderation, revokes active sessions, and projects only account metadata', async () => {
+    const OperatorEvent = require('../models/OperatorEvent');
+    const SitePolicy = require('../models/SitePolicy');
+    const User = require('../models/UserModel');
+    const password = 'integration-test-password';
+    const [admin,player] = await Promise.all([createUser('security-admin@example.test',password,true),
+        createUser('security-player@example.test',password)]);
+    const staff=client(), member=client(), fresh=client();
+    await Promise.all([signIn(staff,admin.email),signIn(member,player.email),signIn(fresh,player.email)]);
+    const url='/admin/security';
+    expect((await member(url+'/accounts')).status).toBe(403);
+    const initial=(await staff(url+'/accounts?limit=1')).json();
+    expect(initial).toMatchObject({counts:{total:2,enabled:2,admins:1},limit:1});
+    expect(initial.accounts[0]).not.toHaveProperty('hash');
+    expect(initial.accounts[0]).not.toHaveProperty('salt');
+    expect(initial.accounts[0].lastLoginAt).toBeTruthy();
+    expect((await staff(url+'/accounts?limit=101')).status).toBe(400);
+    const target=url+'/accounts/'+player.id;
+    const suspend={action:'suspend',until:new Date(Date.now()+60000).toISOString(),reason:'Local exercise',confirm:true};
+    expect((await staff(target,'POST',suspend)).status).toBe(403);
+    expect((await staff(url+'/reauthenticate','POST',{password:'incorrect control'})).status).toBe(403);
+    expect((await staff(url+'/reauthenticate','POST',{password})).status).toBe(204);
+    expect((await staff(target,'POST',suspend,false)).status).toBe(403);
+    expect((await staff(target,'POST',{...suspend,confirm:false})).status).toBe(400);
+    expect((await staff(target,'POST',suspend)).status).toBe(204);
+    expect((await member('/game/user')).status).toBe(401);
+    expect((await fresh('/user/portrait')).status).toBe(401);
+    await User.updateOne({_id:player.id},{$set:{suspendedUntil:new Date(Date.now()-1000)}});
+    expect((await member('/game/user')).status).toBe(401);
+    const afterExpiry=client();
+    await signIn(afterExpiry,player.email);
+    expect((await afterExpiry('/game/user')).status).toBe(200);
+    expect((await staff(target,'POST',{action:'ban',reason:'Ban fixture',confirm:true})).status).toBe(204);
+    expect((await afterExpiry('/game/user')).status).toBe(401);
+    expect((await staff(target,'POST',{action:'enable',reason:'End fixture',confirm:true})).status).toBe(204);
+    expect((await afterExpiry('/game/user')).status).toBe(401);
+    expect((await staff(url+'/accounts/'+admin.id,'POST',{action:'ban',reason:'Blocked',confirm:true})).status).toBe(404);
+    expect((await staff(url+'/registration','POST',{enabled:false,reason:'Closed fixture',confirm:true})).status).toBe(204);
+    const newPlayer=client();
+    await newPlayer('/register');
+    expect((await newPlayer('/auth/register','POST',{email:'pending@example.test',password})).status).toBe(403);
+    expect((await staff(url+'/registration','POST',{enabled:true,reason:'Open fixture',confirm:true})).status).toBe(204);
+    expect((await SitePolicy.findById('public')).registrationEnabled).toBe(true);
+    expect((await newPlayer('/auth/register','POST',{email:'pending@example.test',password})).status).toBe(302);
+    expect(await OperatorEvent.countDocuments({subject:player.id,status:'applied'})).toBe(3);
+});
+
+test('reviewed admission uses host and admin authority with a revision and blocks rejoining after removal', async () => {
+    const [host,guest,admin] = await Promise.all(['admission-host','admission-guest','admission-admin']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index===2)));
+    const owner=client(), member=client(), staff=client();
+    await Promise.all([signIn(owner,host.email),signIn(member,guest.email),signIn(staff,admin.email)]);
+    const created=await owner('/game','POST',{name:'Reviewed roster'});
+    const id=created.location.split('=').at(-1);
+    const path='/game/'+id;
+    const lobby=(await owner(path)).json();
+    const action={action:'policy',policy:'reviewed',confirm:true,reason:'Review roster',revision:lobby.revision};
+    expect((await member(path+'/admission','POST',action)).status).toBe(404);
+    expect((await owner(path+'/admission','POST',action)).status).toBe(200);
+    const join=()=>member('/game/player','POST',{gameId:lobby.inviteCode,displayName:'Competitor'});
+    expect((await join()).location).toContain('error=pending');
+    expect((await member(path)).status).toBe(404);
+    const adminPath='/admin/games/'+id+'/admission';
+    let revision=(await staff(adminPath)).json().revision;
+    expect((await staff(adminPath,'POST',{...action,action:'accept',target:guest.id,revision})).status).toBe(200);
+    expect((await member(path)).status).toBe(200);
+    revision=(await owner(path+'/admission')).json().revision;
+    expect((await owner(path+'/admission','POST',{...action,action:'remove',target:guest.id,revision:revision-1})).status).toBe(409);
+    expect((await owner(path+'/admission','POST',{...action,action:'remove',target:guest.id,revision})).status).toBe(200);
+    expect((await join()).location).toContain('error=blocked');
+    expect((await member(path)).status).toBe(404);
+});
+
+test('participating administrator opens a separate workspace and named shutdown is durable while ordinary play stays scoped', async () => {
+    const OperatorEvent=require('../models/OperatorEvent');
+    const [admin,other]=await Promise.all(['playing-admin','playing-member'].map((name,index)=>
+        createUser(name+'@example.test','integration-test-password',index===0)));
+    const staff=client(), member=client();
+    await Promise.all([signIn(staff,admin.email),signIn(member,other.email)]);
+    const created=await staff('/game','POST',{name:'Privileged shutdown'});
+    const id=created.location.split('=').at(-1), path='/game/'+id, adminPath='/admin/games/'+id;
+    const lobby=(await staff(path)).json();
+    await member('/game/player','POST',{gameId:lobby.inviteCode,displayName:'Second'});
+    let revision=(await staff(path)).json().revision;
+    expect((await staff(path+'/start','PATCH',{revision})).status).toBe(204);
+    revision++;
+    expect((await member(adminPath)).status).toBe(403);
+    expect((await staff(adminPath)).text).toContain('Game Administration');
+    expect((await staff(path)).json().players.find(p=>p.name==='Second')).not.toHaveProperty('ap');
+    const shutdown={action:'terminate',reason:'Fictional campaign closed',revision,confirm:true,gameName:'Privileged shutdown'};
+    expect((await staff(adminPath+'/control','POST',{...shutdown,gameName:'Wrong'})).status).toBe(400);
+    expect((await staff(adminPath+'/control','POST',{...shutdown,revision:revision-1})).status).toBe(409);
+    expect((await staff(adminPath+'/control','POST',shutdown)).status).toBe(200);
+    expect((await member(path)).json()).toMatchObject({status:'terminated',nextRoundAt:null});
+    expect((await staff(adminPath+'/control','POST',{...shutdown,revision:revision+1,action:'forceRound'})).status).toBe(409);
+    expect((await staff(path,'DELETE',{...shutdown,revision:revision+1,administration:true})).status).toBe(204);
+    expect(await OperatorEvent.countDocuments({subject:id,status:'applied',action:{$in:['game:terminate','game:delete']}})).toBe(2);
+});
+
+test('fictional sandbox controllers can save plans in a separate owned scope across reset', async () => {
+    const planner = require('../public/js/game-engine/bop-planner');
+    const [controller,outside]=await Promise.all(['sandbox-plan-owner','sandbox-plan-outsider'].map(name=>
+        createUser(name+'@example.test','integration-test-password')));
+    const owner=client(), other=client();
+    await Promise.all([signIn(owner,controller.email),signIn(other,outside.email)]);
+    const created=await owner('/game','POST',{name:'Fictional drills',mode:'sandbox',confirmSandbox:true});
+    const id=created.location.split('=').at(-1), path='/game/'+id, sandbox=path+'/sandbox', plans=sandbox+'/plans';
+    const lobby=(await owner(sandbox)).json();
+    expect(lobby.council.policy).toMatchObject({enabled:true,events:true,collective:true});
+    expect((await owner(path+'/start','PATCH',{revision:lobby.revision})).status).toBe(204);
+    const state=(await owner(sandbox)).json();
+    const baseline=planner.baseline(state,'snapshot',state.players[0]._id);
+    const post=await owner(plans,'POST',{name:'Fictional plan',notes:'',baseline,commands:[{type:'advance'}]});
+    expect(post.status).toBe(201);
+    const saved=post.json();
+    expect((await owner(path+'/plans')).status).toBe(404);
+    expect((await other(plans)).status).toBe(404);
+    expect((await other(plans+'/'+saved.id)).status).toBe(404);
+    expect((await owner(sandbox)).json().revision).toBe(state.revision);
+    const reset=(await owner(sandbox+'/control','POST',{action:'reset',reason:'Next test epoch',confirm:true,revision:state.revision})).json();
+    expect(reset.epoch).toBe(state.epoch+1);
+    expect((await owner(plans+'/'+saved.id)).json().baseline.epoch).toBe(state.epoch);
+    expect((await owner(plans,'POST',{name:'Invalid epoch',notes:'',baseline:{...baseline,epoch:999},commands:[]})).status).toBe(400);
 });

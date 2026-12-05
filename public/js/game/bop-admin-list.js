@@ -47,7 +47,20 @@
                 location.reload();
             });
             row.append(info,control);
-            if (game.controller && game.observing && !game.participating) row.append(open(game, 'Observer controls', '/admin/games/'));
+            if (game.ruleset === 'bop-002') {
+                row.append(open(game,'Game Administration','/admin/games/'));
+                if (['lobby','active','paused'].includes(game.status)) row.append(operation('Shut down campaign','Terminate this campaign and keep its history?',async()=>{
+                    const reason = window.prompt('Reason for shutdown');
+                    if (!reason?.trim()) return;
+                    const gameName = window.prompt('Enter the exact game name.');
+                    if (gameName!==game.name) throw new Error('Game name did not match.');
+                    const result = await sessionRequest('/admin/games/'+game._id+'/control',{method:'POST',
+                        headers:{'Content-Type':'application/json'},
+                        body:JSON.stringify({action:'terminate',revision:game.revision,confirm:true,reason,gameName})});
+                    if (!result.ok) throw new Error(await result.text());
+                    location.reload();
+                }));
+            }
             return row;
         }
         function render() {

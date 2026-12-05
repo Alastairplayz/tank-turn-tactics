@@ -83,8 +83,8 @@ test('demobilization blocks only regular income and existing awards, AP transfer
     expect(living[0].ap).toBe(before[0]+2);
     expect(living[1].ap).toBe(before[1]);
     expect(state.settings.apIncome).toBe(1);
-    state.council.drop = { arrival:4,expires:7,tile:living[0].position,reward:{ap:3} };
-    performAs(state,living[0],{ action:'collectDrop' });
+    state.council.drop = { id:5,arrival:4,expires:7,tile:living[0].position,reward:{ap:3} };
+    performAs(state,living[0],{ action:'collectDrop',drop:5 });
     living[1].position = { ...living[0].position };
     performAs(state,living[0],{ action:'transfer',target:living[1].id,resource:'ap',amount:1 });
     expect(living[0].ap).toBe(before[0]+4);
@@ -122,11 +122,11 @@ test('announcements arrive two rounds ahead, only one drop is active and the cla
     const upcoming = state.council.upcoming;
     expect(upcoming.arrival).toBe(3);
     expect(upcoming.expires).toBe(6);
-    expect(() => performAs(state,living[0], { action:'collectDrop' })).toThrow();
+    expect(() => performAs(state,living[0], { action:'collectDrop',drop:upcoming.id })).toThrow();
     accrueRounds(state,2);
     living[0].position = upcoming.tile;
-    expect(performAs(state,living[0],{ action:'collectDrop' })).not.toHaveProperty('public');
-    expect(() => performAs(state,living[0],{ action:'collectDrop' })).toThrow();
+    expect(performAs(state,living[0],{ action:'collectDrop',drop:upcoming.id })).not.toHaveProperty('public');
+    expect(() => performAs(state,living[0],{ action:'collectDrop',drop:upcoming.id })).toThrow();
     accrueRounds(state,1);
     expect(state.council.upcoming.arrival).toBe(6);
     accrueRounds(state,2);
@@ -153,4 +153,41 @@ test('timed and scheduled catch-up produce the same round state as successive bo
         state.status = 'terminated';
         expect(settleRounds(state,t+9*minutes)).toBe(false);
     }
+});
+
+test('administrative activation starts on a current boundary, and explicit suspension stays off', () => {
+    const state = newState({mode:'custom',creator:'old-host',name:'Old host',economyVersion:2});
+    join(state,'old-guest','Old guest');
+    start(state,t);
+    accrueRounds(state,3);
+    expect(() => adminCommand(state,{action:'councilInitialize',confirmRound:2,reason:'Review'},t,true)).toThrow('Review the round');
+    expect(state.council).toBeUndefined();
+    adminCommand(state,{action:'councilInitialize',confirmRound:3,reason:'Review'},t,true);
+    expect(state.council.activateAt).toBe(4);
+    expect(state.council.results).toEqual([]);
+    accrueRounds(state,1);
+    expect(state.council.results).toContainEqual({type:'councilActivated',round:4});
+    expect(state.council.results.every(event=>event.round>=4)).toBe(true);
+    expect(() => adminCommand(state,{action:'councilInitialize',confirmRound:4,reason:'Review'},t,true)).toThrow();
+    adminCommand(state,{action:'councilPolicy',policy:{enabled:false},reason:'Suspend council'},t,true);
+    accrueRounds(state,5);
+    expect(state.council.policy.enabled).toBe(false);
+    expect(state.council.drop).toBeUndefined();
+});
+
+test('Council override bounds do not alter Standard and restoration invalidates a pending electorate', () => {
+    const { state,jurors,living } = game();
+    accrueRounds(state,2);
+    expect(() => adminCommand(state,{ action:'councilRules',rules:{awardCap:200},reason:'Bad test limit' },t,true)).toThrow();
+    adminCommand(state,{ action:'councilRules',rules:{awardRatio:2,awardCap:4},reason:'Fictional exercise' },t,true);
+    expect(state.council.jury.pool).toBe(3);
+    expect(state.settings.apIncome).toBe(1);
+    const juror=jurors[0];
+    council.operate(state,juror,{action:'juryVote',closes:state.council.jury.closes,choice:living[0].id});
+    const tile=state.map.terrainRows.flatMap((row,y)=>[...row].flatMap((type,x)=>
+        ['.','F','M'].includes(type) && living.every(actor=>actor.position.x!==x || actor.position.y!==y) ? [{x,y}] : []))[0];
+    adminCommand(state,{action:'restoreActor',target:juror.id,tile,values:{ap:0,hp:1,wood:0,metal:0,range:1},reason:'Restore drill'},t,true);
+    expect(state.council.secret.jury[juror.id]).toBeUndefined();
+    expect(state.council.jury.electorate).not.toContain(juror.id);
+    expect(juror.hp).toBe(1);
 });

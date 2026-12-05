@@ -65,11 +65,11 @@ function sign(payload) {
 
 const planBookQuery = id => BopPlan.find({ game: id }).sort('owner').lean();
 const planVersions = books => JSON.stringify(books.map(book => [String(book.owner),
-    book.plans.map(plan => [plan.id, plan.revision, plan.updatedAt])]));
+    [...(book.plans || []),...(book.controllerPlans || [])].map(plan => [plan.id, plan.revision, plan.updatedAt])]));
 
 async function readSnapshot(id, authorize, session) {
     const query = Game.findById(id).lean();
-    const planQuery = planBookQuery(id).select('owner plans -_id');
+    const planQuery = planBookQuery(id).select('owner plans controllerPlans -_id');
     if (session) {
         query.session(session);
         planQuery.session(session);
@@ -81,7 +81,7 @@ async function readSnapshot(id, authorize, session) {
     const createdAt = Date.now();
     if (!session) {
         // Standalone MongoDB has no snapshot transactions. Reject any read that straddles a write.
-        const currentPlans = await planBookQuery(id).select('owner plans.id plans.revision plans.updatedAt -_id');
+        const currentPlans = await planBookQuery(id).select('owner plans.id plans.revision plans.updatedAt controllerPlans.id controllerPlans.revision controllerPlans.updatedAt -_id');
         const latest = await Game.findById(id).select('bop.revision bop.council.sequence bopReads').lean();
         if (latest?.bop.revision !== game.bop.revision || latest.bop.council?.sequence !== game.bop.council?.sequence || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
             || planVersions(plans) !== planVersions(currentPlans)) return null;
@@ -117,7 +117,8 @@ async function exportGame(id, user, kind, authorize) {
         } else if (state.status === 'active' && Number.isSafeInteger(state.nextRoundAt) && state.nextRoundAt <= createdAt) continue;
         const payload = { schemaVersion, createdAt, sourceId: String(id), sourceRevision: game.bop.revision,
             name: game.name, exporter: user, sourceOwner: String(game.creator_id), kind, state:sealCouncil(state,String(id)), reads: game.bopReads || {},
-            plans: plans.map(book => ({ owner: String(book.owner), plans: book.plans })) };
+            plans: plans.map(book => ({ owner:String(book.owner),plans:book.plans || [],
+                ...(book.controllerPlans?.length ? {controllerPlans:book.controllerPlans} : {}) })) };
         return { payload, signature: sign(payload) };
     }
     throw new GameError('The game is changing. Try the export again.', 409);
@@ -195,26 +196,29 @@ async function previewBackup(backup, user, administrator) {
     requireRule(state.observers.every(observer => admins.has(observer)), 'An original observer no longer has administrator privileges.', 409);
     const planOwners = new Set();
     for (const book of plans) {
-        requireRule(members.has(book.owner) && !planOwners.has(book.owner)
-            && Array.isArray(book.plans) && book.plans.length <= MAX_PLANS, 'Invalid backup plan ownership.');
+        const controls = state.mode === 'sandbox' && (book.owner===payload.sourceOwner || state.observers.includes(book.owner));
+        const privatePlans = book.controllerPlans ?? [];
+        requireRule(!planOwners.has(book.owner) && Array.isArray(book.plans) && book.plans.length<=MAX_PLANS
+            && (!book.plans.length || members.has(book.owner))
+            && Array.isArray(privatePlans) && privatePlans.length<=MAX_PLANS
+            && (!privatePlans.length || controls), 'Invalid backup plan ownership.');
         planOwners.add(book.owner);
         const planIds = new Set();
-        for (const plan of book.plans) {
+        for (const [items,controller] of [[book.plans,false],[privatePlans,true]]) for (const plan of items) {
             const { id, updatedAt, checkpoint, round, ...input } = plan;
             requireRule(validId(id) && !planIds.has(id) && whole(updatedAt) && whole(checkpoint) && whole(round)
-                && Number.isSafeInteger(input.revision) && input.revision > 0, 'Invalid saved plan metadata.');
-            validatePlan(input, { bop: state, size: { width: map.width, height: map.height } }, book.owner);
+                && Number.isSafeInteger(input.revision) && input.revision>0, 'Invalid saved plan metadata.');
+            validatePlan(input,{bop:state,size:{width:map.width,height:map.height}},book.owner,controller);
             planIds.add(id);
         }
     }
     if (state.council) unsealCouncil(state,payload.sourceId);
-    if (payload.kind === 'competitive') requireRule(admins.has(user) && !members.has(user) && state.observers.includes(user),
-        'An enrolled nonparticipating administrator is required.', 403);
+    if (payload.kind === 'competitive') requireRule(admins.has(user),'An active administrator is required.',403);
     else requireRule(state.mode === 'sandbox', 'Only an owning sandbox controller can use this export.', 403);
 
     return { payload, info: { name: payload.name, sourceId: payload.sourceId, revision: state.revision, status: state.status,
         recoverAs: state.status === 'active' ? 'paused' : state.status, participants: state.players.map(actor => ({ name: actor.name, account: actor.user })),
-        observers: state.observers, owner: payload.sourceOwner, plans: plans.reduce((sum, book) => sum + book.plans.length, 0),
+        observers: state.observers, owner: payload.sourceOwner, plans: plans.reduce((sum, book) => sum + book.plans.length + (book.controllerPlans?.length || 0), 0),
         factories: state.map.factories.length } };
 }
 

@@ -1,4 +1,4 @@
-function councilPanel(panel, getGame, getActor, endpoint, controller, locate, refresh) {
+function councilPanel(panel, getGame, getActor, endpoint, controller, locate, refresh, victoryOnly = false) {
     const content = panel.querySelector('[data-council-content]');
     const status = panel.querySelector('[data-council-status]');
     const { councilBills } = bopRules;
@@ -90,7 +90,8 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
         add(form,'legend','Propose a bill');
         const billChoice = label(form,'Bill',make('select'));
         for (const [id,bill] of Object.entries(councilBills)) {
-            const locked = session.size < bill.min || council.disabled[id]
+            const minimum = bill.min===6 ? council.rules?.majorJurors ?? 6 : council.rules?.minorJurors ?? 3;
+            const locked = session.size < minimum || council.disabled[id]
                 || (council.cooldowns[bill.group || id] || 0) > session.closes || id === 'shipment' && !council.policy.events;
             const option = new Option(bill.name + (locked ? ' · locked' : ''),id);
             option.disabled = locked;
@@ -109,7 +110,8 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
             title:title.value, argument:argument.value,
             ...(billChoice.value === 'appropriation' ? { target:target.value, material:material.value } : {}) }));
         const preview = () => {
-            const bill = councilBills[billChoice.value];
+            const standard = councilBills[billChoice.value];
+            const bill = standard && {...standard,...council.rules?.bills?.[billChoice.value]};
             effect.textContent = bill ? describe(bill) + ' · Earliest effective R' + session.closes : 'No bills are currently eligible.';
             target.parentElement.hidden = material.parentElement.hidden = billChoice.value !== 'appropriation';
             publish.disabled = !bill;
@@ -126,8 +128,31 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
         const next = JSON.stringify([game.roundNumber, game.status, actor?._id, actor?.alive, council, living.map(p => p._id)]);
         if (signature === next) return;
         signature = next;
+        if (victoryOnly) {
+            const fragment=make('div');
+            add(fragment,'h2','Victory');
+            const eliminated=game.players.length-living.length;
+            const needed=Math.ceil(game.players.length/2);
+            add(fragment,'p',living.length+' survivors · '+eliminated+' of '+needed+' required eliminations');
+            const outcome=council?.results?.filter(event=>['collectivePassed','collectiveFailed','collectiveCancelled'].includes(event.type)).at(-1);
+            if (outcome) add(fragment,'p',({collectivePassed:'Collective victory approved',collectiveFailed:'Collective victory did not pass',
+                collectiveCancelled:'Collective proposal cancelled'})[outcome.type]+' at R'+outcome.round);
+            const reason = !council?.policy.enabled || !council.policy.collective ? 'Collective victory is disabled by game policy.'
+                : game.status!=='active' ? 'Voting is closed while the game is '+game.status+'.'
+                : !actor.alive ? 'Only surviving players can vote.'
+                : living.length<2 || eliminated<needed ? 'At least two must survive and half the opening roster must be eliminated.'
+                : council.collectiveAfter>game.roundNumber ? 'Next eligible at R'+council.collectiveAfter+'.' : '';
+            if (council?.collective) {
+                add(fragment,'p','The proposal closes at R'+council.collective.closes+'.');
+                vote(fragment,'Collective victory',council.collective,[['true','Consent'],['false','Do not consent']],'collectiveVote',!reason);
+            } else if (!reason) button(fragment,'Propose collective victory',()=>submit({action:'collectivePropose'}));
+            if (reason) add(fragment,'p',reason);
+            content.replaceChildren(fragment);
+            return;
+        }
         if (!council?.policy.enabled) {
-            content.replaceChildren(make('p','Council is disabled for this game.'));
+            content.replaceChildren(make('p',council ? 'Council is suspended by game policy.'
+                : 'Council is awaiting activation for this older game. An administrator can review its activation.'));
             return;
         }
         const fragment = document.createDocumentFragment();
@@ -144,10 +169,11 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
             }
             if (!controller) button(nav,'Plans',() => document.getElementById('planning-toggle').click());
         }
+        if (council.activateAt) add(fragment,'p','Council activates at the opening of R'+council.activateAt+'.');
         if (controller) add(fragment,'p','Fictional participant view · Only the selected actor’s private responses are displayed here.');
         add(fragment,'p','Surviving participants: ' + living.map(player => player.name).join(', '));
         if (council.active) {
-            const bill = councilBills[council.active.bill];
+            const bill = {...councilBills[council.active.bill],...council.active.modifier};
             add(fragment,'p',bill.name + ' · ' + describe(bill) + ' · expires at opening of R' + council.active.expires);
         } else add(fragment,'p','No temporary law is in effect.');
         const jury = add(fragment,'section');
@@ -156,13 +182,6 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
             + ' eligible · closes at R' + council.jury.closes);
         vote(jury,'Award AP',council.jury,living.map(unit => [unit._id,unit.name]),'juryVote',active && council.jury?.pool > 0);
         legislation(fragment,council,active,actor,living);
-        if (actor.alive && council.policy.collective) {
-            if (council.collective) vote(fragment,'Collective victory',council.collective,
-                [['true','Consent'],['false','Do not consent']],'collectiveVote',active);
-            else if (active && living.length > 1 && living.length * 2 <= game.players.length
-                && (council.collectiveAfter || 0) <= game.roundNumber) button(fragment,'Propose collective victory',() => submit({action:'collectivePropose'}));
-            else add(fragment,'p','Collective victory requires at least half the opening roster to be eliminated and every survivor to consent.');
-        }
         for (const drop of [council.drop,council.upcoming].filter(item => item && !item.claimed)) {
             const row = add(fragment,'p',(drop.shipment ? 'Emergency shipment · ' : 'Supply drop · ') + coordinateLabel(drop.tile) + ' · R' + drop.arrival + '–' + (drop.expires-1)
                 + ' · ' + Object.entries(drop.reward).map(([field,amount]) => amount + ' ' + field.toUpperCase()).join(', '));
@@ -173,7 +192,7 @@ function councilPanel(panel, getGame, getActor, endpoint, controller, locate, re
             const list = add(fragment,'ul');
             const labels = { enacted:'Enacted', expired:'Expired', legislationClosed:'No bill enacted', collectivePassed:'Collective victory approved',
                 collectiveFailed:'Collective victory did not pass', collectiveCancelled:'Collective vote cancelled', juryOpened:'Private jury ballot opened', legislationOpened:'Legislative session opened',
-                dropAnnounced:'Supply drop announced', dropExpired:'Supply drop expired', dropCancelled:'Supply drop cancelled' };
+                dropAnnounced:'Supply drop announced', dropExpired:'Supply drop expired', dropCancelled:'Supply drop cancelled',dropArrived:'Supply drop arrived',councilActivated:'Council activated',manualAward:'Manual Council award' };
             for (const event of council.results.slice(-8).reverse()) {
                 const words = event.type === 'jury' ? (event.awards.map(row => name(row.actor) + ' +' + row.amount + ' AP').join(', ') || 'No jury award')
                     : labels[event.type] + (event.bill ? ' · ' + councilBills[event.bill].name : '');

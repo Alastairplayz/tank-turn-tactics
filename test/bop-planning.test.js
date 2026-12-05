@@ -219,3 +219,76 @@ test('multi-resource reachability considers the bridge option without inventing 
     expect(route.ap).toBe(3);
     expect(route.wood).toBe(0);
 });
+
+test('Planning snapshots only known public supply drops and never back-projects announcements', () => {
+    const game = { ...dto(), council: { upcoming:{ id:3,tile:tile(0,0),reward:{ ap:1,wood:3,metal:3,secret:9 },
+        arrival:5,expires:8,seed:'private',claimedBy:C }, secret:{ fake:'private' }, seed:'private' } };
+    const initial = planner.baseline(game);
+    expect(initial.drops).toEqual([{ id:3,tile:tile(0,0),reward:{ap:1,wood:3,metal:3},
+        arrival:5,expires:8,claimed:false,source:'hypothetical' }]);
+    expect(planner.baseline(game,'opening')).not.toHaveProperty('drops');
+    expect(planner.baseline(game,'starting')).not.toHaveProperty('drops');
+    const collect = { type:'collectDrop',actor:A,drop:3 };
+    expect(planner.run(initial,collect).error).toContain('arrives at R5');
+    const atArrival = obtain(initial,{type:'advance'});
+    expect(planner.dropStatus(atArrival.drops[0],atArrival.round)).toBe('active');
+    const expired = planner.replay(initial,Array.from({length:4},()=>({type:'advance'})));
+    expect(planner.dropStatus(expired.drops[0],expired.round)).toBe('expired');
+    expect(planner.run(expired,collect).error).toContain('expired');
+    expect(expired.drops).toHaveLength(1);
+});
+
+test('hypothetical drops use one-tile Euclidean geometry, complete reward and isolated branch claims', () => {
+    const game = { ...dto(), council:{ drop:{ id:2,tile:tile(0,0),reward:{ ap:2,wood:2,metal:2 },arrival:4,expires:7 } } };
+    const initial = planner.baseline(game);
+    const collect = actor => ({type:'collectDrop',actor,drop:2});
+    const claim = planner.run(initial,collect(A));
+    expect(claim.cost).toEqual({ap:0,wood:0,metal:0});
+    expect(bound(claim.state,A,'ap')).toEqual([12,12]);
+    expect(bound(claim.state,A,'wood')).toEqual([4,4]);
+    expect(bound(claim.state,A,'metal')).toEqual([3,3]);
+    expect(planner.run(claim.state,collect(A)).error).toContain('already been collected');
+    expect(initial.drops[0].claimed).toBe(false);
+    expect(game.council.drop).not.toHaveProperty('claimed');
+    expect(game.players[0].ap).toBe(10);
+    expect(game.revision).toBe(6);
+
+    const steps = [
+        {type:'position',actor:B,tile:tile(0,1)}, set(B,'ap',interval(1,3)), collect(B)
+    ];
+    const alternate = planner.replay(initial,steps);
+    expect(bound(alternate,B,'ap')).toEqual([3,5]);
+    expect(reserves(alternate,B,'wood')).toMatchObject({kind:'unknown',knownDelta:2,projected:true});
+    expect(planner.replay(initial,steps.slice(0,2)).drops[0].claimed).toBe(false);
+    expect(planner.run(alternate,collect(A)).error).toContain('already been collected');
+
+    for (const destination of [tile(1,1),tile(0,2)]) {
+        const far = obtain(initial,{type:'position',actor:B,tile:destination});
+        expect(planner.run(far,collect(B)).error).toContain('within one tile');
+    }
+    const outOfMap = JSON.parse(JSON.stringify(initial));
+    outOfMap.drops[0].tile = tile(-1,0);
+    expect(planner.run(outOfMap,collect(A)).error).toContain('inside the map');
+    const eliminated = obtain(initial,{type:'eliminate',actor:B});
+    expect(planner.run(eliminated,collect(B)).error).toContain('living');
+});
+
+test('saved drop records are bounded, historical and explicitly hypothetical', () => {
+    const game = { ...dto(), council:{ drop:{ id:4,tile:tile(0,0),reward:{ap:3},arrival:4,expires:7 } } };
+    const baseline = planner.baseline(game);
+    const stored = { size:game.size, bop:{players:[{id:A,user:'alice',name:'Alice'},
+        {id:B,user:'bob',name:'Bob'},{id:C,user:'charlie',name:'Charlie'}]} };
+    const save = (from, commands = []) => validatePlan({ name:'Forecast',notes:'',baseline:from,commands },stored,'alice');
+    const saved = save(baseline,[{type:'collectDrop',actor:A,drop:4}]);
+    expect(planner.replay(saved.baseline,saved.commands).drops[0].claimed).toBe(true);
+    game.council.drop.claimed = true;
+    expect(save(baseline,[{type:'collectDrop',actor:A,drop:4}]).baseline).toEqual(saved.baseline);
+    expect(save(planner.baseline(dto())).baseline).not.toHaveProperty('drops');
+    for (const invalid of [
+        {...baseline.drops[0],privateClaimant:B}, {...baseline.drops[0],source:'observed'},
+        {...baseline.drops[0],tile:tile(-1,0)}, {...baseline.drops[0],reward:{ap:0}},
+        {...baseline.drops[0],expires:4}
+    ]) expect(() => save({...baseline,drops:[invalid]})).toThrow();
+    expect(() => save({...baseline,drops:[baseline.drops[0],baseline.drops[0]]})).toThrow();
+    expect(() => save(baseline,[{type:'collectDrop',actor:A,drop:'4'}])).toThrow('Invalid supply drop ID');
+});

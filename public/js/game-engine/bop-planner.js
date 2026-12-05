@@ -11,24 +11,49 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
     const tileAt = (items, position) => items.find(item => same(item, position));
     const require = (condition, message) => { if (!condition) throw new Error(message); };
 
-    function baseline(game, stage = 'snapshot') {
+    function publicDrops(game) {
+        return [game.council?.drop, game.council?.upcoming].filter(Boolean).map(drop => ({
+            id:drop.id, tile:{ x:drop.tile.x, y:drop.tile.y },
+            reward:Object.fromEntries(['ap','wood','metal'].filter(field => Object.hasOwn(drop.reward,field))
+                .map(field => [field,drop.reward[field]])),
+            arrival:drop.arrival, expires:drop.expires, claimed:drop.claimed === true,
+            source:'hypothetical'
+        }));
+    }
+
+    function dropStatus(drop, round) {
+        if (drop.claimed) return 'claimed';
+        if (round >= drop.expires) return 'expired';
+        return round < drop.arrival ? 'announced' : 'active';
+    }
+
+    function projectedIndustry(game,round,context) {
+        const ledger=game.industry || {round,claims:{},paid:{}};
+        if (!context) return ledger;
+        const fictional=new Set(game.players.filter(player=>player.fictional).map(player=>player._id));
+        return {round:ledger.round,claims:Object.fromEntries(Object.entries(ledger.claims).filter(([actor])=>fictional.has(actor))),
+            paid:Object.fromEntries(Object.entries(ledger.paid).filter(([,actor])=>fictional.has(actor)))};
+    }
+
+    function baseline(game, stage = 'snapshot', context) {
         const opening = stage === 'opening' ? game.opening : null;
         const starting = stage === 'opening' || stage === 'starting';
         const settings = opening?.settings || game.settings;
+        const drops = starting ? [] : publicDrops(game);
         const round = opening ? 0 : game.roundNumber;
         const state = {
             baseRevision: game.revision, settingsVersion: game.settingsVersion, round, checkpoint: 0,
             ...(game.timingVersion ? { timingVersion: opening?.timingVersion || game.timingVersion,
                 clockMode: opening?.clockMode || game.clockMode } : {}),
             ...(game.epoch ? { epoch: game.epoch } : {}),
-            self: game.players.find(player => player.user_id)?._id,
+            self: context || game.players.find(player => player.user_id)?._id,
             stage: opening ? 'opening' : starting ? 'starting' : 'snapshot',
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
             settings, ...(!starting && game.council?.active ? { law:game.council.active } : {}), pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
             winner: !starting ? game.winner || null : null, events: [], annotations: {}, forts: {},
-            players: [], factories: [], loot: [],
+            players: [], factories: [], loot: [], ...(drops.length ? { drops } : {}),
             ...(game.economyVersion === rules.INDUSTRY_VERSION ? { economyVersion: game.economyVersion,
-                industry: opening ? { round, claims: {}, paid: {} } : game.industry || { round, claims: {}, paid: {} } } : {})
+                industry: opening ? { round, claims: {}, paid: {} } : projectedIndustry(game,round,context) } : {})
         };
         state.players = game.players.map(player => {
             const spawn = opening?.players.find(p => p.id === player._id);
@@ -40,7 +65,9 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                     const initial = { hp: settings.startingHp, range: settings.baseRange, ap: settings.startingAp, wood: settings.startingWood ?? 0, metal: settings.startingMetal ?? 0 };
                     value = exact(initial[field]);
                 }
-                if (!starting && player._id === state.self) value = exact(player[field], 'observed');
+                if (!starting && (player._id === state.self || context && player.fictional) && Number.isSafeInteger(player[field])) {
+                    value = exact(player[field], 'observed');
+                }
                 if (!alive && field === 'hp') value = exact(0, 'observed');
                 return [field, { ...value, ...mark }];
             }));
@@ -403,6 +430,24 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 Object.assign(info.cost, { ap: settings.rebuildFactoryAp, wood: settings.rebuildFactoryWood, metal: settings.rebuildFactoryMetal });
                 effect = () => Object.assign(factory, { operational: true, owner: actor._id, stock: exact(0) });
                 break;
+            case 'collectDrop': {
+                const drop = state.drops?.find(item => item.id === command.drop);
+                require(drop, 'Choose a known supply drop.');
+                const status = dropStatus(drop,state.round);
+                require(status !== 'announced', 'This drop arrives at R' + drop.arrival + '.');
+                require(status !== 'expired', 'This drop has expired.');
+                require(status !== 'claimed', 'This drop has already been collected.');
+                const site = position(state,drop.tile);
+                require(inRange(from,site,1), 'Move within one tile of the supply drop.');
+                Object.assign(event,{ drop:drop.id, tile:site, reward:{ ...drop.reward } });
+                effect = () => {
+                    for (const [field, amount] of Object.entries(drop.reward)) {
+                        actor.stats[field] = shift(actor.stats[field],amount,now);
+                    }
+                    drop.claimed = true;
+                };
+                break;
+            }
             case 'collectLoot': {
                 const cache = tileAt(state.loot, from);
                 require(cache, 'Occupy a loot cache.');
@@ -443,7 +488,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
     }
 
     const actionTypes = new Set(['move', 'attack', 'transferBundle', 'upgrade', 'heal', 'buildFort', 'demolishFort',
-        'demolishBridge', 'collectFactory', 'collectAllFactories', 'demolishFactory', 'rebuildFactory', 'collectLoot']);
+        'demolishBridge', 'collectFactory', 'collectAllFactories', 'demolishFactory', 'rebuildFactory', 'collectLoot', 'collectDrop']);
 
     function run(state, command, preview = false) {
         const draft = clone(state);
@@ -470,7 +515,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         }, clone(initial));
     }
 
-    return { baseline, run, replay, effectiveBounds, fortAt, find, actionTypes };
+    return { baseline, run, replay, effectiveBounds, fortAt, find, actionTypes, publicDrops, dropStatus };
 })(typeof module === 'undefined' ? bopEstimates : require('./bop-estimates'),
     typeof module === 'undefined' ? bopRules : require('./bop-rules'),
     typeof module === 'undefined' ? rangeRules : require('./range-rules'),

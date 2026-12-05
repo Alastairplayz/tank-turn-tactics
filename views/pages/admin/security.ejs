@@ -1,0 +1,41 @@
+<%- include('../../partials/head.html') %>
+<link rel="stylesheet" href="/css/bop.css">
+<link rel="stylesheet" href="/css/bop-secondary.css">
+<body class="bop-secondary"><main class="bop-page game-shell">
+    <%- include('../../partials/game/shell-nav.ejs',{isAdmin:true}) %>
+    <h1>Security Administration</h1>
+    <p>Administrator only. Moderation affects account access. The player’s unit stays in the game.</p>
+    <p><a href="/admin/security/audit">Operator activity (most recent records)</a></p>
+    <p id="accounts-feedback" role="status"></p>
+    <section class="bop-panel">
+        <h2>Account counts</h2><dl id="account-counts"></dl><p id="accounts-asof"></p>
+    </section>
+    <section class="bop-panel">
+        <h2>Verify before modifying accounts</h2>
+        <form id="account-reauth">
+            <label>Your password <input name="password" type="password" autocomplete="current-password" required></label>
+            <button>Verify password</button>
+        </form>
+        <p>Password reset remains unavailable until a verified private delivery process is approved.</p>
+    </section>
+    <section class="bop-panel">
+        <h2>Registered accounts</h2>
+        <form id="account-filters">
+            <label>Email search <input name="q" type="search" maxlength="80"></label>
+            <label>Status <select name="status"><option value="">All</option><option>enabled</option><option>suspended</option><option>banned</option></select></label>
+            <label>Role <select name="role"><option value="">All</option><option value="admin">Admin</option><option value="player">Player</option></select></label>
+            <label>Sort <select name="sort"><option value="newest">Newest</option><option value="email">Email</option><option value="lastLogin">Last sign-in</option></select></label>
+            <button>Search</button>
+        </form>
+        <div id="accounts-list"></div>
+        <button id="accounts-prev" type="button">Previous</button>
+        <button id="accounts-next" type="button">Next</button>
+        <p id="accounts-page"></p>
+    </section>
+    <section class="bop-panel">
+        <h2>Registration</h2><p id="registration-status"></p>
+        <button id="registration-toggle">Change registration access</button>
+    </section>
+</main>
+<script src="/js/game/bop-security-admin.js"></script>
+<%- include('../../partials/bop-secondary-footer.ejs') %></body>

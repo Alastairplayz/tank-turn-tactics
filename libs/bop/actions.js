@@ -275,7 +275,7 @@ function performAs(state, actor, input, now = Date.now()) {
         case 'attack': return attack(state, actor, input);
         case 'transfer': return transfer(state, actor, input);
         case 'transferBundle': return transferBundle(state, actor, input);
-        case 'collectDrop': return council.collect(state, actor);
+        case 'collectDrop': return council.collect(state,actor,input.drop);
         default: return terrainAction(state, actor, input);
     }
 }

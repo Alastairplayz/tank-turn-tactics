@@ -2,7 +2,7 @@ const router = require('express').Router({ mergeParams: true });
 const { randomBytes } = require('crypto');
 const Game = require('../models/GameModel');
 const BopPlan = require('../models/BopPlan');
-const { guarded, authenticate, gameId, getObserved } = require('../controllers/BopController');
+const { guarded, authenticate, gameId, getObserved, canControl } = require('../controllers/BopController');
 const { VERSION } = require('../libs/bop/store');
 const { GameError } = require('../libs/bop/map');
 const { isAdmin } = require('../middlewares/auth_middleware');
@@ -16,9 +16,12 @@ const summary = ({ baseline, commands, notes, ...plan }) => ({
 const membership = guarded(async (req, res, next) => {
     const user = String(req.user.id);
     const id = gameId(req);
-    req.planGame = await Game.findOne({ _id: id, ruleset: VERSION, hasStarted: true, 'bop.players.user': user })
-        .select('name size bop.players bop.opening bop.status bop.economyVersion').lean();
-    if (!req.planGame) return res.sendStatus(404);
+    const controller = req.baseUrl.endsWith('/sandbox/plans');
+    req.planGame = await Game.findOne({ _id:id,ruleset:VERSION,hasStarted:true,
+        ...(controller ? {'bop.mode':'sandbox'} : {'bop.players.user':user}) })
+        .select('name size creator_id bop.players bop.observers bop.mode bop.epoch bop.opening bop.status bop.economyVersion').lean();
+    if (!req.planGame || controller && !canControl(req,req.planGame.bop,req.planGame)) return res.sendStatus(404);
+    req.planField = controller ? 'controllerPlans' : 'plans';
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.planGame.bop.status === 'terminated') {
         return res.status(409).send('Plans for terminated games are read-only.');
     }
@@ -31,10 +34,10 @@ function planId(req) {
     return req.params.planId;
 }
 
-async function getPlan(scope, id) {
-    const archive = await BopPlan.findOne({ ...scope, 'plans.id': id }).select({ plans: { $elemMatch: { id } } }).lean();
-    if (!archive?.plans?.length) throw new GameError('Plan unavailable.', 404);
-    return archive.plans[0];
+async function getPlan(scope, id, field = 'plans') {
+    const archive = await BopPlan.findOne({ ...scope, [field+'.id']:id }).select({ [field]:{ $elemMatch:{ id } } }).lean();
+    if (!archive?.[field]?.length) throw new GameError('Plan unavailable.', 404);
+    return archive[field][0];
 }
 
 function checkRevision(req) {
@@ -48,13 +51,13 @@ const summaryFields = 'owner plans.id plans.name plans.schemaVersion plans.revis
     + 'plans.checkpoint plans.parent plans.baseline.baseRevision plans.baseline.round plans.baseline.epoch';
 
 router.get('/', guarded(async (req, res) => {
-    const archive = await BopPlan.findOne(req.planScope).select(summaryFields).lean();
-    res.json((archive?.plans || []).map(summary));
+    const archive = await BopPlan.findOne(req.planScope).select(summaryFields.replaceAll('plans.',req.planField+'.')).lean();
+    res.json((archive?.[req.planField] || []).map(summary));
 }));
-router.get('/:planId', guarded(async (req, res) => res.json(await getPlan(req.planScope, planId(req)))));
+router.get('/:planId', guarded(async (req, res) => res.json(await getPlan(req.planScope, planId(req),req.planField))));
 router.post('/', guarded(async (req, res) => {
     const scope = req.planScope;
-    const input = validatePlan(req.body, req.planGame, scope.owner);
+    const input = validatePlan(req.body, req.planGame, scope.owner, req.planField === 'controllerPlans');
     if (req.body.revision !== undefined) throw new GameError('New plans do not accept an existing revision.');
     await BopPlan.init();
     try {
@@ -63,7 +66,7 @@ router.post('/', guarded(async (req, res) => {
         if (error.code !== 11000) throw error;
     }
     const plan = { ...input, id: randomBytes(12).toString('hex'), revision: 1, updatedAt: Date.now() };
-    const result = await BopPlan.updateOne({ ...scope, ['plans.' + (MAX_PLANS - 1)]: { $exists: false } }, { $push: { plans: plan } });
+    const result = await BopPlan.updateOne({ ...scope, [req.planField + '.' + (MAX_PLANS - 1)]: { $exists: false } }, { $push: { [req.planField]:plan } });
     if (!result.nModified) throw new GameError('At most ' + MAX_PLANS + ' saved plans per game.', 409);
     if (!await Game.exists({ _id: scope.game })) {
         await BopPlan.deleteMany({ game: scope.game });
@@ -74,21 +77,21 @@ router.post('/', guarded(async (req, res) => {
 router.put('/:planId', guarded(async (req, res) => {
     const id = planId(req);
     const revision = checkRevision(req);
-    const previous = await getPlan(req.planScope, id);
-    const input = validatePlan(req.body, req.planGame, req.planScope.owner);
+    const previous = await getPlan(req.planScope,id,req.planField);
+    const input = validatePlan(req.body, req.planGame, req.planScope.owner, req.planField === 'controllerPlans');
     if (JSON.stringify(previous.baseline) !== JSON.stringify(input.baseline)
         || JSON.stringify(previous.parent) !== JSON.stringify(input.parent)) {
         throw new GameError('Create a new plan to change its baseline or branch metadata.');
     }
     const plan = { ...input, id, revision: revision + 1, updatedAt: Date.now() };
-    const result = await BopPlan.updateOne({ ...req.planScope, plans: { $elemMatch: { id, revision } } }, { $set: { 'plans.$': plan } });
+    const result = await BopPlan.updateOne({ ...req.planScope, [req.planField]:{ $elemMatch:{ id,revision } } }, { $set:{ [req.planField+'.$']:plan } });
     if (!result.nModified) throw new GameError('Plan changed in another session. Reopen the saved plan before overwriting.', 409);
     res.json(plan);
 }));
 router.delete('/:planId', guarded(async (req, res) => {
     const id = planId(req);
     const revision = checkRevision(req);
-    const result = await BopPlan.updateOne({ ...req.planScope, plans: { $elemMatch: { id, revision } } }, { $pull: { plans: { id, revision } } });
+    const result = await BopPlan.updateOne({ ...req.planScope, [req.planField]:{ $elemMatch:{ id,revision } } }, { $pull:{ [req.planField]:{ id,revision } } });
     if (!result.nModified) throw new GameError('Plan is unavailable or changed in another session.', 409);
     res.sendStatus(204);
 }));
@@ -98,7 +101,7 @@ observer.use(isAdmin);
 observer.get('/', guarded(async (req, res) => {
     const game = await getObserved(req);
     const books = await BopPlan.find({ game: game._id }).select(summaryFields).lean();
-    res.json(books.flatMap(book => book.plans.map(plan => ({
+    res.json(books.flatMap(book => (book.plans || []).map(plan => ({
         ...summary(plan), owner: game.bop.players.find(player => player.user === String(book.owner))?.name || 'Participant'
     }))));
 }));

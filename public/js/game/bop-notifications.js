@@ -17,6 +17,25 @@ function commandInbox(getGame, self, controller, locate) {
                 + factoryName(entry.resource) + ' at ' + coordinateLabel(entry);
             case 'collectDrop': return 'Supply drop collected · ' + Object.entries(entry.amounts)
                 .map(([field,value]) => value + ' ' + field.toUpperCase()).join(', ');
+            case 'jury': return entry.award ? 'Jury award · +' + entry.award + ' AP to you' : 'Jury award resolved';
+            case 'juryOpened': return 'Jury ballot opened · closes R' + entry.closes;
+            case 'legislationOpened': return 'Legislation opened · closes R' + entry.closes;
+            case 'proposalCreated': return 'New bill proposed · ' + (bopRules.councilBills[entry.bill]?.name || 'Council');
+            case 'legislationClosed': return 'Legislation closed without enactment';
+            case 'enacted': return 'Law enacted · ' + (bopRules.councilBills[entry.bill]?.name || 'Council');
+            case 'expired': return 'Law expired · ' + (bopRules.councilBills[entry.bill]?.name || 'Council');
+            case 'collectiveProposed': return 'Collective victory proposed · closes R' + entry.closes;
+            case 'collectivePassed': return 'Collective victory approved';
+            case 'collectiveFailed': return 'Collective victory did not pass';
+            case 'collectiveCancelled': return 'Collective victory vote cancelled';
+            case 'dropAnnounced': return 'Supply drop announced · ' + coordinateLabel(entry) + ' · R' + entry.arrival;
+            case 'dropArrived': return 'Supply drop arrived · ' + coordinateLabel(entry);
+            case 'dropCollected': return 'The supply drop was collected';
+            case 'dropExpired': return 'Supply drop expired';
+            case 'dropCancelled': return 'Supply drop cancelled';
+            case 'councilActivated': return 'Council is now active';
+            case 'adminChanged': return 'Administrator updated campaign state';
+            case 'manualAward': return 'Administrator issued a Council award';
             case 'rounds': return 'Rounds credited: ' + (entry.from === entry.to ? entry.to : entry.from + '–' + entry.to)
                 + (entry.council?.length ? ' · Council and event outcomes available' : '')
                 + (entry.amounts ? ' · Factory income: ' + entry.amounts.wood + ' wood, ' + entry.amounts.metal + ' metal' : '');
@@ -60,11 +79,20 @@ function commandInbox(getGame, self, controller, locate) {
             text.textContent = (entry.epoch ? 'Test ' + entry.epoch + ' · ' : '') + 'R' + entry.round + ' · '
                 + new Date(entry.timestamp).toLocaleString() + ' · ' + message(entry);
             row.append(text);
-            if (locate && ['captureFactory', 'loseFactory'].includes(entry.action)) {
+            if (locate && ['captureFactory','loseFactory','collectDrop','dropAnnounced','dropArrived','dropCollected'].includes(entry.action)
+                && Number.isInteger(entry.x) && Number.isInteger(entry.y)) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.textContent = 'Locate ' + coordinateLabel(entry);
                 button.onclick = () => locate({ x: entry.x, y: entry.y });
+                row.append(button);
+            }
+            const victory = entry.action.startsWith('collective');
+            if (locate && (victory || ['jury','juryOpened','legislationOpened','proposalCreated','legislationClosed','enacted','expired','councilActivated'].includes(entry.action))) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = victory ? 'Open Victory' : 'Open live Council';
+                button.onclick = () => locate(undefined,victory?'victory':'council');
                 row.append(button);
             }
             if (entry.unread) {
