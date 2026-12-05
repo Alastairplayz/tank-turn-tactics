@@ -137,9 +137,11 @@ test('ordinary game, lobby, history and legacy routes enforce permissions and re
     const foreign = await Game.createWithInviteCode({ name: 'Other game', creator_id: other.id, ruleset: VERSION,
         hasStarted: true, size: { width: 17, height: 17 }, bop: separate });
     expect((await a('/game/' + foreign.id + '/action', 'POST', { action: 'heal' })).status).toBe(404);
-    expect((await a(endpoint + '/action', 'POST', { action: 'attack', target: separate.players[0].id, amount: 1 })).status).toBe(400);
-    expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: -1 })).status).toBe(400);
-    expect((await a(endpoint + '/action', 'POST', { action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: 2 })).status).toBe(200);
+    const revision = (await a(endpoint)).json().revision;
+    expect((await a(endpoint + '/action', 'POST', {action:'heal'})).status).toBe(409);
+    expect((await a(endpoint + '/action', 'POST', { revision, action: 'attack', target: separate.players[0].id, amount: 1 })).status).toBe(400);
+    expect((await a(endpoint + '/action', 'POST', { revision, action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: -1 })).status).toBe(400);
+    expect((await a(endpoint + '/action', 'POST', { revision, action: 'transfer', target: bobPlayer.id, resource: 'ap', amount: 2 })).status).toBe(200);
     const log = (await a(endpoint)).json().publicLog;
     expect(log).toEqual([]);
     expect((await a(endpoint)).json().activity[0]).toMatchObject({ action: 'transfer', other: bobPlayer.id, amounts: { ap: 2 } });
@@ -390,7 +392,7 @@ test('personal archives and revision-checked deletion preserve membership and cl
     expect((await owner(sandbox.path, 'DELETE', { confirm: true, revision: 0 })).status).toBe(409);
     await plans.create({ game: sandbox.id, owner: host.id, plans: [{ id: 'disposable' }] });
     expect((await owner(sandbox.path, 'DELETE', { confirm: true, revision: 1 })).status).toBe(204);
-    expect(await plans.exists({ game: sandbox.id })).toBe(false);
+    expect(await plans.exists({ game: sandbox.id })).toBeNull();
 
     const shared = await create('Shared timed campaign');
     const raced = await Promise.all([
@@ -420,7 +422,7 @@ test('personal archives and revision-checked deletion preserve membership and cl
     expect((await other('/game/user')).json().find(item)).toMatchObject({ archived: false });
     expect((await signedInAgain(active.path)).status).toBe(200);
     expect((await Game.findById(active.id).lean()).bop).toEqual(before);
-    expect(await plans.exists({ game: active.id })).toBe(true);
+    expect(await plans.exists({ game: active.id })).not.toBeNull();
     await Game.updateOne({ _id: active.id }, { $set: { 'bop.nextRoundAt': Date.now() - 1000 } });
     await require('../libs/bop/store').reconcileDueGames();
     expect((await Game.findById(active.id).lean()).bop.roundNumber).toBe(1);
@@ -435,7 +437,7 @@ test('personal archives and revision-checked deletion preserve membership and cl
     expect((await admin(active.path,'DELETE',{...adminDelete,revision:3})).status).toBe(409);
     expect((await admin(active.path,'DELETE',{...adminDelete,revision:4})).status).toBe(204);
     expect((await owner(active.path + '/plans')).status).toBe(404);
-    expect(await plans.exists({ game: active.id })).toBe(false);
+    expect(await plans.exists({ game: active.id })).toBeNull();
 
     const interrupted = await create('Interrupted cleanup');
     await plans.create({ game: interrupted.id, owner: host.id, plans: [{ id: 'leftover' }] });
@@ -444,8 +446,8 @@ test('personal archives and revision-checked deletion preserve membership and cl
     expect((await signedInAgain('/game/user')).json().some(entry => entry._id === interrupted.id)).toBe(false);
     await require('../libs/bop/game_cleanup').reconcileDeletedGames();
     await require('../libs/bop/game_cleanup').reconcileDeletedGames();
-    expect(await Game.exists({ _id: interrupted.id, deletion: { $exists: true } })).toBe(false);
-    expect(await plans.exists({ game: interrupted.id })).toBe(false);
+    expect(await Game.exists({ _id: interrupted.id, deletion: { $exists: true } })).toBeNull();
+    expect(await plans.exists({ game: interrupted.id })).toBeNull();
 });
 
 test('sandbox grants change only the chosen AP reserve and require controller authorization and a revision', async () => {
@@ -1096,4 +1098,34 @@ test('daily campaign host and participating admin share revisioned timing withou
         if (previous === undefined) delete process.env.BOP_BACKUP_KEY;
         else process.env.BOP_BACKUP_KEY=previous;
     }
+});
+
+test('order intent returns the original scoped receipt across retries and a stale revision cannot spend again', async ()=>{
+    const {randomUUID}=require('crypto');
+    const {transition}=require('../libs/bop/store');
+    const [host,member]=await Promise.all(['receipt-host','receipt-member'].map(name=>createUser(name+'@example.test','integration-test-password')));
+    const a=client(),b=client();
+    await signIn(a,host.email);
+    await signIn(b,member.email);
+    const opening=await a('/game','POST',{name:'Receipt campaign'});
+    const id=opening.location.split('=').at(-1);
+    const url='/game/'+id;
+    const lobby=(await a(url)).json();
+    await b('/game/player','POST',{gameId:lobby.inviteCode,displayName:'Member'});
+    await a(url+'/start','PATCH',{revision:(await a(url)).json().revision});
+    const arranged=await transition(id,{action:'test-arrangement',apply:state=>{
+        state.players[0].position={x:0,y:0};
+        state.players[0].ap=10;
+        state.players[1].position={x:1,y:0};
+    }});
+    const pending={action:'transferBundle',target:arranged.bop.players[1].id,amounts:{ap:2},revision:arranged.bop.revision,orderId:randomUUID()};
+    const results=await Promise.all([a(url+'/action','POST',pending),a(url+'/action','POST',pending)]);
+    expect(results.map(response=>response.status)).toEqual([200,200]);
+    expect(results[0].json().orderReceipt).toEqual(results[1].json().orderReceipt);
+    const fresh=(await a(url)).json();
+    expect(fresh.players.find(actor=>actor.user_id===host.id).ap).toBe(8);
+    expect(fresh.recentOrders.map(receipt=>receipt.id)).toEqual([pending.orderId]);
+    expect((await b(url)).json().recentOrders).toEqual([]);
+    expect((await a(url+'/action','POST',{...pending,revision:fresh.revision,amounts:{ap:3}})).status).toBe(409);
+    expect((await a(url+'/action','POST',{...pending,orderId:randomUUID()})).status).toBe(409);
 });

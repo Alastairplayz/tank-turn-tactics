@@ -3,6 +3,8 @@ const { isLoggedIn, isAdmin } = require('../middlewares/auth_middleware.js')
 const Game = require('../models/GameModel.js')
 const { normalizeInvitation, invitationUrl, OBJECT_ID_PATTERN } = require('../libs/invitations.js')
 const Bop = require('../controllers/BopController');
+const { quota } = require('../libs/rate_limit');
+const { legacyWritesEnabled } = require('../libs/legacy_policy');
 const { defaultsFor, TIMING_VERSION, INDUSTRY_VERSION } = require('../libs/bop/settings');
 const { upgradePrice, councilBills } = require('../public/js/game-engine/bop-rules');
 const standardRules = defaultsFor(TIMING_VERSION, INDUSTRY_VERSION);
@@ -50,8 +52,15 @@ router.get('/join/:gameId?', Bop.guarded(async (req, res) => {
         return res.redirect(invitationUrl('/login', invitation, error === 'invalid' ? 'invite' : undefined));
     }
     const mode = invitation ? await Game.findOne(OBJECT_ID_PATTERN.test(invitation) ? { _id: invitation } : { inviteCode: invitation })
-        .select('bop.mode bop.status').lean() : null;
-    res.render('pages/game/join', { name: req.user.email, invitation, error: error || (mode?.bop?.status === 'terminated' ? 'terminated' : invitation && !mode ? 'nonexistent' : ''),
+        .select('name bop.mode bop.status bop.players.user bop.dailyClock.schedule.zone bop.dailyClock.apTime bop.dailyClock.mode bop.sessionSchedule.zone bop.admission').lean() : null;
+    const account=String(req.user.id);
+    if (mode?.bop?.players.some(actor=>actor.user===account) && error==='pending') return res.redirect('/play?game='+mode._id);
+    const pending=mode?.bop?.admission?.pending?.some(item=>item.user===account);
+    const blocked=mode?.bop?.admission?.blocked?.includes(account);
+    const admissionError=blocked ? 'blocked' : pending ? 'pending' : error==='pending' ? 'denied' : error;
+    const overview=pending ? {name:mode.name,status:mode.bop.status,count:mode.bop.players.length,
+        daily:mode.bop.dailyClock,zone:mode.bop.sessionSchedule?.zone} : undefined;
+    res.render('pages/game/join', { name: req.user.email, invitation, overview, error: admissionError || (mode?.bop?.status === 'terminated' ? 'terminated' : invitation && !mode ? 'nonexistent' : ''),
         isAdmin: req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
 }))
 
@@ -75,7 +84,7 @@ router.get('/play', isLoggedIn, async (req, res, next) => {
             return res.render('pages/game/terminated-lobby', { game, observer: false });
         }
         if (game.hasStarted) {
-            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game), administrator:req.user.admin === true, timingHost:String(header.creator_id) === String(req.user.id) });
+            res.render(game.ruleset === VERSION ? 'pages/game/bop' : 'pages/game/game', { game, setupConfig:Bop.formConfig(game), administrator:req.user.admin === true, legacyReadOnly:!legacyWritesEnabled(), timingHost:String(header.creator_id) === String(req.user.id) });
         } else {
             const isCreator = String(header.creator_id) === String(req.user.id) || Boolean(game.controller);
             if (game.ruleset === VERSION) res.render('pages/game/bop-lobby', { game, isCreator, setupConfig:Bop.formConfig(game), observer:false });
@@ -113,7 +122,7 @@ router.get('/changelog', (req, res) => {
 
 // Admin
 router.get('/backup/recover', isLoggedIn, Backups.page);
-router.post('/backup/recover', Bop.authenticate, require('express').json({ limit: '24mb' }), Backups.restore);
+router.post('/backup/recover', Bop.authenticate, quota('backup-recovery',8,3600000), require('express').json({ limit: '24mb' }), Backups.restore);
 router.get('/admin/games/:gameId/backup', isAdmin, Backups.competitiveExport);
 router.get('/admin', isAdmin, (req, res) => res.render('pages/admin/admin-table'));
 router.get('/admin/games/:gameId', isAdmin, Bop.adminPage);

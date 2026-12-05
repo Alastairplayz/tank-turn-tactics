@@ -1,4 +1,5 @@
 const router = require('express').Router({ mergeParams: true });
+const { quota } = require('../libs/rate_limit');
 const { randomBytes } = require('crypto');
 const Game = require('../models/GameModel');
 const BopPlan = require('../models/BopPlan');
@@ -55,7 +56,8 @@ router.get('/', guarded(async (req, res) => {
     res.json((archive?.[req.planField] || []).map(summary));
 }));
 router.get('/:planId', guarded(async (req, res) => res.json(await getPlan(req.planScope, planId(req),req.planField))));
-router.post('/', guarded(async (req, res) => {
+const planWrite = quota('plan-write',90,3600000);
+router.post('/', planWrite, guarded(async (req, res) => {
     const scope = req.planScope;
     const input = validatePlan(req.body, req.planGame, scope.owner, req.planField === 'controllerPlans');
     if (req.body.revision !== undefined) throw new GameError('New plans do not accept an existing revision.');
@@ -67,14 +69,14 @@ router.post('/', guarded(async (req, res) => {
     }
     const plan = { ...input, id: randomBytes(12).toString('hex'), revision: 1, updatedAt: Date.now() };
     const result = await BopPlan.updateOne({ ...scope, [req.planField + '.' + (MAX_PLANS - 1)]: { $exists: false } }, { $push: { [req.planField]:plan } });
-    if (!result.nModified) throw new GameError('At most ' + MAX_PLANS + ' saved plans per game.', 409);
+    if (!result.modifiedCount) throw new GameError('At most ' + MAX_PLANS + ' saved plans per game.', 409);
     if (!await Game.exists({ _id: scope.game })) {
         await BopPlan.deleteMany({ game: scope.game });
         return res.sendStatus(404);
     }
     res.status(201).json(plan);
 }));
-router.put('/:planId', guarded(async (req, res) => {
+router.put('/:planId', planWrite, guarded(async (req, res) => {
     const id = planId(req);
     const revision = checkRevision(req);
     const previous = await getPlan(req.planScope,id,req.planField);
@@ -85,14 +87,14 @@ router.put('/:planId', guarded(async (req, res) => {
     }
     const plan = { ...input, id, revision: revision + 1, updatedAt: Date.now() };
     const result = await BopPlan.updateOne({ ...req.planScope, [req.planField]:{ $elemMatch:{ id,revision } } }, { $set:{ [req.planField+'.$']:plan } });
-    if (!result.nModified) throw new GameError('Plan changed in another session. Reopen the saved plan before overwriting.', 409);
+    if (!result.modifiedCount) throw new GameError('Plan changed in another session. Reopen the saved plan before overwriting.', 409);
     res.json(plan);
 }));
 router.delete('/:planId', guarded(async (req, res) => {
     const id = planId(req);
     const revision = checkRevision(req);
     const result = await BopPlan.updateOne({ ...req.planScope, [req.planField]:{ $elemMatch:{ id,revision } } }, { $pull:{ [req.planField]:{ id,revision } } });
-    if (!result.nModified) throw new GameError('Plan is unavailable or changed in another session.', 409);
+    if (!result.modifiedCount) throw new GameError('Plan is unavailable or changed in another session.', 409);
     res.sendStatus(204);
 }));
 

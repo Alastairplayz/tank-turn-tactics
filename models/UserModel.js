@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { collation } = require("../libs/identity");
 
 const userSchema = new mongoose.Schema({
     accountStatus: { type:String, enum:['enabled','suspended','banned'], default:'enabled' },
@@ -7,8 +8,7 @@ const userSchema = new mongoose.Schema({
     lastLoginAt: Date,
     email: {
         type: String,
-        required: true,
-        unique: true
+        required: true
     },
     hash: {
         type: String,
@@ -29,6 +29,7 @@ const userSchema = new mongoose.Schema({
     }
 }, { timestamps: true })
 
+userSchema.index({email:1},{unique:true,collation,name:"email_identity_unique"});
 userSchema.index({ accountStatus:1, suspendedUntil:1 });
 userSchema.index({ createdAt:-1 });
 const User = mongoose.model("users", userSchema);

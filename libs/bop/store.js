@@ -5,7 +5,7 @@ const { record, settleRounds } = require('./lifecycle');
 
 const VERSION = 'bop-002';
 
-async function transition(gameId, { authorize, actor, action, apply, revision, privateWrite = false, clock = Date.now } = {}) {
+async function transition(gameId, { authorize, actor, action, apply, revision, privateWrite = false, intent, clock = Date.now } = {}) {
     for (let attempt = 0; attempt < 12; attempt++) {
         const game = await Game.findOne({ _id: gameId, ruleset: VERSION }).lean();
         if (!game) throw new GameError('Game unavailable.', 404);
@@ -18,6 +18,12 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
         const previousStatus = state.status;
         if (authorize) authorize(state, game);
         const now = clock();
+        const existing = intent && (state.orderReceipts || []).find(receipt=>receipt.owner===intent.owner && receipt.id===intent.id);
+        if (existing) {
+            if (existing.hash!==intent.hash) throw new GameError('This order receipt belongs to a different order.',409);
+            game.orderReceipt = existing.result;
+            return game;
+        }
 
         // Commit due rounds before testing a client revision or applying an action.
         // A retry rereads the deadline, so a concurrent winner cannot award twice.
@@ -40,6 +46,11 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
                 }
                 if (newlyEligible.length) details.council = [...(details.council || []),...newlyEligible];
                 record(state, now, actor, action, details, event?.public);
+                if (intent) {
+                    const result = {id:intent.id,action,revision:state.revision+1};
+                    state.orderReceipts = [...(state.orderReceipts || []).slice(-199),{...intent,result}];
+                    game.orderReceipt = result;
+                }
             }
         }
 
@@ -54,7 +65,7 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
             startedAt: state.startedAt === null ? null : new Date(state.startedAt),
             size: { width: state.map.width, height: state.map.height }
         } });
-        if (result.nModified === 1 && (!due || !apply)) {
+        if (result.modifiedCount === 1 && (!due || !apply)) {
             game.hasStarted = Number.isSafeInteger(state.startedAt);
             game.startedAt = state.startedAt;
             game.size = { width: state.map.width, height: state.map.height };

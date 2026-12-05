@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const Game = require('../models/GameModel');
 const Player = require('../models/PlayerModel');
+const { legacyWritesEnabled } = require('../libs/legacy_policy');
 const actions = require('../controllers/ActionController');
 const { authenticate, guarded, gameId } = require('../controllers/BopController');
 const { VERSION } = require('../libs/bop/store');
@@ -12,6 +13,7 @@ router.use('/:gameId', authenticate, guarded(async (req, res, next) => {
     if (!game || game.ruleset === VERSION || !game.hasStarted) return res.sendStatus(404);
     const player = await Player.findOne({ game_id: id, user_id: req.user.id });
     if (!player) return res.sendStatus(404);
+    if (!legacyWritesEnabled()) return res.status(409).send('This legacy campaign is available for review.');
     req.game = game;
     req.player = player;
     next();

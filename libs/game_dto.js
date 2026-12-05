@@ -121,6 +121,7 @@ function bopGame(game, viewer, portraits = new Map()) {
             round: state.roundNumber, claims: { [self.id]: state.industry?.claims?.[self.id] || {} },
             paid: Object.fromEntries(Object.entries(state.industry?.paid || {}).filter(([, actor]) => actor === self.id))
         } : undefined,
+        recentOrders: (state.orderReceipts || []).filter(receipt=>receipt.owner===viewer).map(receipt=>receipt.result),
         activity, notifications: self ? notificationView(state, game.bopReads, self.id) : undefined, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
@@ -142,7 +143,9 @@ function sandboxGame(game, viewer, portraits) {
         hp: actor.hp, ap: actor.ap, wood: actor.wood, metal: actor.metal, range: actor.range,
         effectiveRange: effectiveRange(state,actor), shield: actor.hp > 0 ? shieldAt(state.forts, actor.position) : 0
     }));
-    return { ...view, controller: true, industry: state.industry, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
+    return { ...view, controller: true,
+        recentOrders: (state.orderReceipts || []).filter(receipt=>receipt.owner.startsWith(String(viewer)+':')).map(receipt=>receipt.result),
+        industry: state.industry, players, forts: state.forts, loot: state.loot, factories: state.map.factories,
         actorNotifications: Object.fromEntries(players.map(player => [player._id, notificationView(state, game.bopReads, player._id)])),
         interventions: state.audit.filter(event => event.details?.industryIncome || event.details?.test || event.details?.actingId || privateActions.has(event.action)).map(event =>
             ({ actor: event.actor === viewer ? 'You' : 'Another authorized controller', round: event.round, timestamp: event.timestamp, action: event.action, actingId: otherActor(state, event), details: event.details })) };

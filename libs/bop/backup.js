@@ -20,7 +20,8 @@ function secretKey() {
 }
 
 function sealCouncil(state, sourceId) {
-    if (!state.council) return state;
+    const {orderReceipts,...exported} = state;
+    if (!state.council) return exported;
     const { secret, seed, sequence, ...publicCouncil } = state.council;
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', secretKey(), iv);
@@ -28,7 +29,7 @@ function sealCouncil(state, sourceId) {
     const contents = Buffer.concat([cipher.update(JSON.stringify({ secret, seed })), cipher.final()]);
     const seal = Buffer.concat([iv,cipher.getAuthTag(),contents]).toString('base64');
     const { councilSeed, ...opening } = state.sandboxOpening || {};
-    return { ...state, council:{ ...publicCouncil, seal },
+    return { ...exported, council:{ ...publicCouncil, seal },
         ...(state.sandboxOpening ? { sandboxOpening:opening } : {}) };
 }
 
@@ -246,7 +247,7 @@ async function restoreBackup(verified) {
     try {
         if (payload.plans.length) await BopPlan.insertMany(payload.plans.map(book => ({ ...book, game: game._id })));
         const result = await Game.updateOne({ _id: game._id, 'deletion.reason': 'Recovery staging' }, { $unset: { deletion: 1 } });
-        requireRule(result.nModified, 'Recovery did not commit.', 409);
+        requireRule(result.modifiedCount, 'Recovery did not commit.', 409);
     } catch (error) {
         await BopPlan.deleteMany({ game: game._id });
         await Game.deleteOne({ _id: game._id, 'deletion.reason': 'Recovery staging' });

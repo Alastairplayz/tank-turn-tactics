@@ -17,14 +17,9 @@ module.exports = class DBHandler {
 
     connect = async () => {
         const uri = this.mongoMemoryServer.getUri();
-        const mongooseOpts = {
-            useNewUrlParser: true,
-            useFindAndModify: false,
-            useUnifiedTopology: true,
-            useCreateIndex: true
-        };
-
-        await mongoose.connect(uri, mongooseOpts);
+        mongoose.set('strictQuery',false);
+        await mongoose.connect(uri);
+        await Promise.all(Object.values(mongoose.models).map(model=>model.init()));
     }
 
     closeDatabase = async () => {

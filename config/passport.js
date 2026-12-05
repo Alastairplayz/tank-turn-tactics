@@ -11,38 +11,23 @@ const fieldNames = {
     passwordField: 'password'
 }
 
-/**
- *
- * @param email
- * @param password
- * @param done Finished callback
- */
-function verifyCallback(email, password, done) {
-    // Find user in database
-    User.findOne({ email: email }, async function (err, user) {
-        // If err
-        if (err) { console.log("DB Error"); return done(err); }
-        // If user not found
-        if (!user || status(user) !== 'enabled') {
-            console.log("Incorrect username")
-            return done(null, false, { message: 'Incorrect username.' });
-        }
+const { canonicalEmail, passwordAccepted, collation } = require('../libs/identity');
+const { hashPassword } = require('../libs/password_utils');
+const { randomBytes } = require('crypto');
+let unusedPassword;
 
-        validPassword(password, user.hash, user.salt)
-            .then(isValid => {
-                if (!isValid) {
-                    console.log("Incorrect password")
-                    return done(null, false, { message: 'Incorrect password.' });
-                }
-
-                console.log("Logged in successfully")
-                return done(null, user);
-            })
-            .catch(err => {
-                console.log("Password check Error");
-                done(err)
-            })
-    });
+async function verifyCallback(email, password, done) {
+    try {
+        const address = canonicalEmail(email);
+        if (!address || !passwordAccepted(password)) return done(null,false);
+        const user = await User.findOne({email:address}).collation(collation);
+        // Perform the same password work for unknown or ineligible accounts.
+        const eligible = user && status(user)==='enabled';
+        unusedPassword ||= hashPassword(randomBytes(32).toString('hex'));
+        const credential = eligible ? user : await unusedPassword;
+        const valid = await validPassword(password,credential.hash,credential.salt);
+        return done(null,Boolean(eligible && valid) && user);
+    } catch (error) { return done(error); }
 }
 
 const strategy = new LocalStrategy(fieldNames, verifyCallback)
