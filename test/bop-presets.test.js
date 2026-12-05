@@ -43,3 +43,29 @@ test('standard lobby keeps its roster and rules and accepts only a built-in batt
     state.status = 'active';
     expect(() => lobbySettings(state, { mapPreset: 'crossford' })).toThrow();
 });
+
+test('Twinford changes only 12 northern crossings and preserves all factories', () => {
+    const revised = presetMap('twinford');
+    const original = [
+        '.FFF...R..M.F..', 'FFFFF..R.MMMFF.', '.FFF.M.RR.MFFFF', '..F..M..B..FFF.',
+        '....MMM.RR..F..', '.F...M...R..M..', 'FFF..M..RR.MMM.', 'FFF....BB..FM..',
+        'FFFF...R..FFF..', 'FFFM..RR.FFFFF.', 'FFMMM.R...FFF..', '.F.M.BB....F.F.',
+        '...F.R..M....F.', '.FFFFRRMMM..FFF', '...F..R.M....F.'
+    ];
+    expect(revised.width).toBe(15);
+    expect(revised.height).toBe(15);
+    let changed = 0;
+    for (const [y,row] of original.entries()) for (const [x,tile] of [...row].entries()) {
+        if (tile === revised.terrainRows[y][x]) continue;
+        expect(y).toBeLessThan(8);
+        expect(['R','B']).toContain(tile);
+        expect(revised.terrainRows[y][x]).toBe('.');
+        changed++;
+    }
+    expect(changed).toBe(12);
+    expect(revised.factories.map(site => [site.x, site.y, site.resource])).toEqual([
+        [13,5,'wood'],[2,5,'wood'],[1,12,'wood'],[11,2,'wood'],[11,12,'wood'],[8,8,'wood'],
+        [13,8,'metal'],[14,2,'metal'],[6,12,'metal'],[3,2,'metal'],[0,11,'metal'],[6,3,'metal']
+    ]);
+    expect(spawnCandidates(revised)).toHaveLength(176);
+});
