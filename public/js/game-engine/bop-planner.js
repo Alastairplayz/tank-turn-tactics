@@ -24,7 +24,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             self: game.players.find(player => player.user_id)?._id,
             stage: opening ? 'opening' : starting ? 'starting' : 'snapshot',
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
-            settings, pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
+            settings, ...(!starting && game.council?.active ? { law:game.council.active } : {}), pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
             winner: !starting ? game.winner || null : null, events: [], annotations: {}, forts: {},
             players: [], factories: [], loot: [],
             ...(game.economyVersion === rules.INDUSTRY_VERSION ? { economyVersion: game.economyVersion,
@@ -87,7 +87,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
     function effectiveBounds(state, actor) {
         const range = bounds(actor.stats.range);
         const bonus = terrain(state, actor.position) === 'M' ? state.settings.mountainBonus : 0;
-        return range?.map(value => value + bonus);
+        return range?.map(value => rules.effectiveAttackRange(value + bonus,state.law));
     }
 
     function edit(state, command) {
@@ -157,11 +157,13 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 Object.assign(state.settings, state.pending);
                 state.pending = {};
                 state.round++;
+                if (state.law?.expires <= state.round) delete state.law;
                 const boundary = mark(state);
-                for (const player of state.players) if (player.alive) player.stats.ap = shift(player.stats.ap, state.settings.apIncome, boundary);
+                const effective = rules.effectiveSettings(state.settings,state.law);
+                for (const player of state.players) if (player.alive) player.stats.ap = shift(player.stats.ap, effective.apIncome, boundary);
                 if (state.economyVersion === rules.INDUSTRY_VERSION) {
                     const living = state.players.filter(player => player.alive);
-                    const { paid, income } = rules.factoryPayouts(state.factories, new Set(living.map(player => player._id)), state.settings.production, 1);
+                    const { paid, income } = rules.factoryPayouts(state.factories, new Set(living.map(player => player._id)), effective.production, 1);
                     for (const player of living) for (const [field, amount] of Object.entries(income[player._id] || {})) {
                         player.stats[field] = shift(player.stats[field], amount, boundary);
                     }
@@ -172,7 +174,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                         value + state.settings.production)), { source: factory.stock.source, projected: true, ...boundary });
                     else factory.stock = { ...factory.stock, projected: true, ...boundary };
                 }
-                return { type: 'advance', income: state.settings.apIncome };
+                return { type: 'advance', income: effective.apIncome };
             }
             default: throw new Error('Unsupported planning command.');
         }
@@ -204,7 +206,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         require(actor._id === state.self || state.stage === 'opening' || state.industry.projected === true,
             'This actor’s current-round entitlement is unknown. Advance the scenario to reset it.');
         const sites = candidates.filter(site => site?.operational && site.owner === null
-            && inRange(actor.position, site, rules.collectionRange(state.settings))
+            && inRange(actor.position, site, rules.collectionRange(rules.effectiveSettings(state.settings,state.law)))
             && rules.allowance(state.industry, state.round, state.settings, site, actor._id) > 0);
         require(sites.length, bulk ? 'No neutral factories in range have personal allowance left.'
             : 'Choose a neutral factory in range with personal allowance left.');
@@ -221,7 +223,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         const actor = find(state, command.actor);
         require(!state.finished, 'This hypothetical game is finished.');
         require(actor?.alive && actor.position, 'Select a living acting participant.');
-        const settings = state.settings;
+        const settings = rules.effectiveSettings(state.settings,state.law);
         const from = { ...actor.position };
         const target = find(state, command.target);
         const tile = command.tile ? position(state, command.tile) : from;
@@ -311,6 +313,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 require(inRange(from, target.position, settings.transferRange), 'Recipient is outside transfer radius.');
                 const amounts = rules.bundleAmounts(command.amounts);
                 require(amounts, 'Enter at least one positive whole transfer amount.');
+                require(state.law?.bill !== 'embargo' || (!amounts.wood && !amounts.metal), 'The materials embargo allows AP-only bundles.');
                 Object.assign(info.cost, amounts);
                 event.amounts = amounts;
                 effect = () => {

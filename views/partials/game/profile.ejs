@@ -1,0 +1,16 @@
+<button type="button" class="profile-toggle" data-profile-open><span class="profile-thumb" data-profile-thumb aria-hidden="true">Y</span> Edit profile</button>
+<dialog class="profile-dialog" data-profile-dialog aria-labelledby="profile-title">
+    <h2 id="profile-title">Account portrait</h2>
+    <p class="profile-thumb profile-preview" data-profile-preview aria-hidden="true">Y</p>
+    <label>Choose PNG, JPEG or WebP (up to 2 MiB)
+        <input data-profile-file type="file" accept="image/png,image/jpeg,image/webp">
+    </label>
+    <p data-profile-status role="status"></p>
+    <div class="profile-actions">
+        <button type="button" data-profile-upload>Save portrait</button>
+        <button type="button" data-profile-remove>Remove portrait</button>
+        <button type="button" data-profile-close>Close</button>
+    </div>
+</dialog>
+<link rel="stylesheet" href="/css/bop-profile.css">
+<script src="/js/game/bop-profile.js" defer></script>

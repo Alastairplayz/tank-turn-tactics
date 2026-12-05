@@ -1,7 +1,8 @@
 const { inRange } = require('../../public/js/game-engine/range-rules');
-const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts, INDUSTRY_VERSION, allowance, claim } = require('../../public/js/game-engine/bop-rules');
+const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts, effectiveAttackRange, effectiveSettings, INDUSTRY_VERSION, allowance, claim } = require('../../public/js/game-engine/bop-rules');
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
+const council = require('./council');
 const sessionClock = require('./session_clock');
 
 const occupiedByOther = (state, player, tile) => state.players.some(other =>
@@ -9,8 +10,10 @@ const occupiedByOther = (state, player, tile) => state.players.some(other =>
 const factoryAt = (state, tile) => state.map.factories.find(factory => sameTile(factory, tile));
 const fortAt = (state, tile) => state.forts.find(fort => sameTile(fort, tile));
 const lootAt = (state, tile) => state.loot.find(cache => sameTile(cache, tile));
-const effectiveRange = (state, player) => player.range
-    + (player.position && terrainAt(state.map, player.position) === 'M' ? state.settings.mountainBonus : 0);
+const effectiveRange = (state, player) => {
+    const range = player.range + (player.position && terrainAt(state.map, player.position) === 'M' ? state.settings.mountainBonus : 0);
+    return state.council?.active ? effectiveAttackRange(range, state.council.active) : range;
+};
 
 function requireRule(condition, message, status) {
     if (!condition) throw new GameError(message, status);
@@ -44,6 +47,7 @@ function eliminate(state, player) {
         player.wood = player.metal = 0;
     }
     for (const factory of state.map.factories) if (factory.owner === player.id) factory.owner = null;
+    council.cancelCollective(state);
     finishIfNeeded(state);
 }
 
@@ -64,7 +68,7 @@ function move(state, actor, input) {
         requireRule(adjacent(last, tile), 'Each movement step must be orthogonally adjacent.');
         requireRule(!occupiedByOther(state, actor, tile), 'A living participant occupies that tile.');
         requireRule(raw.buildBridge === undefined || typeof raw.buildBridge === 'boolean', 'Invalid bridge option.');
-        const step = stepCost(state.settings, terrainAt(rows, tile), raw.buildBridge === true);
+        const step = stepCost(effectiveSettings(state.settings, state.council?.active), terrainAt(rows, tile), raw.buildBridge === true);
         requireRule(step, 'A bridge can only be built when entering a river tile.');
         cost.ap += step.ap;
         cost.wood += step.wood;
@@ -81,6 +85,7 @@ function move(state, actor, input) {
         if (site?.operational && site.owner !== actor.id) captured.push({ x, y, resource: site.resource, previousOwner: site.owner });
         capture(state, actor);
     }
+    council.stat(state, actor, { movement:path.length, captures:captured.length });
     return { details: { path: path.map(({ x, y, buildBridge }) => buildBridge ? [x, y, true] : [x, y]), cost, captured },
         public: { tile: actor.position } };
 }
@@ -116,6 +121,7 @@ function attack(state, actor, input) {
     const lostFactories = defeated ? state.map.factories.filter(site => site.owner === target.id)
         .map(({ x, y, resource }) => ({ x, y, resource })) : [];
     if (defeated) eliminate(state, target);
+    council.stat(state, actor, { damage:hpLost, eliminations:Number(defeated) });
     return { details: { target: target.id, count, damage, hpLost, absorbed, defeated, lostFactories } };
 }
 
@@ -124,8 +130,10 @@ function transfer(state, actor, input) {
     const target = targetPlayer(state, actor, input, state.settings.transferRange);
     requireRule(['ap', 'wood', 'metal'].includes(input.resource), 'Choose AP, wood or metal.');
     requireRule(Number.isSafeInteger(target[input.resource] + count), 'Recipient reserve exceeds the supported integer range.');
+    requireRule(state.council?.active?.bill !== 'embargo' || input.resource === 'ap', 'The materials embargo allows AP transfers only.', 409);
     spend(actor, { [input.resource]: count });
     target[input.resource] += count;
+    council.stat(state, actor, { [input.resource + 'Donated']:count });
     return { details: { target: target.id, resource: input.resource, count } };
 }
 
@@ -133,24 +141,27 @@ function transferBundle(state, actor, input) {
     const amounts = bundleAmounts(input.amounts);
     requireRule(amounts, 'Enter a whole, nonnegative transfer bundle with at least one positive amount.');
     const target = targetPlayer(state, actor, input, state.settings.transferRange);
+    requireRule(state.council?.active?.bill !== 'embargo' || (!amounts.wood && !amounts.metal),
+        'The materials embargo allows AP-only bundles.', 409);
     for (const [resource, amount] of Object.entries(amounts)) {
         requireRule(Number.isSafeInteger(target[resource] + amount), 'Recipient reserve exceeds the supported integer range.');
     }
     spend(actor, amounts);
     for (const [resource, amount] of Object.entries(amounts)) target[resource] += amount;
+    council.stat(state, actor, Object.fromEntries(Object.entries(amounts).map(([resource, amount]) => [resource+'Donated',amount])));
     return { details: { target: target.id, amounts } };
 }
 
 function collectionIssue(state, actor, site) {
     if (state.economyVersion === INDUSTRY_VERSION) {
         if (!site?.operational || site.owner !== null) return 'Choose an operational neutral factory. Owned factories deliver automatically.';
-        const range = collectionRange(state.settings);
+        const range = collectionRange(effectiveSettings(state.settings, state.council?.active));
         if (!inRange(actor.position, site, range)) return 'Factory is outside your collection radius of ' + range + ' tiles.';
         if (!allowance(state.industry, state.roundNumber, state.settings, site, actor.id)) return 'This round’s personal allowance has already been used.';
         return '';
     }
     if (!site?.operational || site.owner !== actor.id) return 'Choose an owned operational factory.';
-    const range = collectionRange(state.settings);
+    const range = collectionRange(effectiveSettings(state.settings, state.council?.active));
     if (!inRange(actor.position, site, range)) return 'Factory is outside your collection radius of ' + range + ' tiles.';
     if (!site.stored) return 'This factory has no stock ready to collect.';
     return '';
@@ -175,7 +186,7 @@ function collectSites(state, actor, sites) {
 }
 
 function terrainAction(state, actor, input) {
-    const rules = state.settings;
+    const rules = effectiveSettings(state.settings, state.council?.active);
     const here = actor.position;
     const tile = input.target === undefined ? here : position(state.map, input.target);
     const factory = factoryAt(state, tile);
@@ -264,6 +275,7 @@ function performAs(state, actor, input, now = Date.now()) {
         case 'attack': return attack(state, actor, input);
         case 'transfer': return transfer(state, actor, input);
         case 'transferBundle': return transferBundle(state, actor, input);
+        case 'collectDrop': return council.collect(state, actor);
         default: return terrainAction(state, actor, input);
     }
 }

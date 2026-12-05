@@ -17,6 +17,7 @@ function deliver(state, event) {
             ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) });
         if (entries.length > capacity) entries.splice(0, entries.length - capacity);
     }
+    if (action === 'collectDrop') send(otherActor(state,event), { action, x:details.tile.x, y:details.tile.y, amounts:details.reward });
     if (action === 'attack') {
         send(details.target, { action, other: otherActor(state, event),
             damage: details.hpLost, absorbed: details.absorbed, defeated: details.defeated });
@@ -36,7 +37,8 @@ function deliver(state, event) {
             action: kind, from: kind === 'rounds' ? details.from : undefined,
             to: kind === 'rounds' ? details.to : undefined,
             amounts: kind === 'rounds' ? details.industryIncome?.[player.id] : undefined,
-            reason: kind === 'terminate' ? details.reason : undefined
+            reason: kind === 'terminate' ? details.reason : undefined,
+            council: kind === 'rounds' && details.council?.length ? details.council.slice(-8).map(event => event.type) : undefined
         });
     }
 }

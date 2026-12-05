@@ -4,6 +4,7 @@
 <body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
+        <%- include('../../partials/game/profile.ejs') %>
         <div><a href="/">Home</a><h1><%= game.name %></h1></div>
         <% if (!game.controller) { %><button type="button" id="planning-toggle" aria-controls="planning" aria-pressed="false">Open Planning</button><% } else { %>
         <strong class="sandbox-label"><%= game.demonstration ? 'SANDBOX / STAGED DEMONSTRATION · ' + game.demonstration.title : 'SANDBOX · actual test state' %></strong>
@@ -63,9 +64,13 @@
                     <button type="button" data-live-tab="industry" aria-pressed="false">Industry</button>
                     <button type="button" data-live-tab="details" aria-pressed="false">Details</button>
                     <% if (game.controller) { %><button type="button" data-live-tab="controls" aria-pressed="false">Test controls</button><% } %>
+                    <% if (game.council) { %><button type="button" data-live-tab="council" aria-pressed="false">Council</button><% } %>
                     <button type="button" data-live-tab="history"  aria-pressed="false">History</button>
                 </nav>
                 <p id="action-status" role="status"></p>
+                <% if (game.council) { %><section class="bop-panel council-panel" data-live-pane="council" hidden>
+                    <p data-council-status role="status"></p><div data-council-content></div>
+                </section><% } %>
                 <section class="bop-panel" data-live-pane="orders">
                     <p id="tile-details"></p><p id="opponent-stats"></p>
                     <% if (game.controller) { %><button type="button" id="live-act-selected" hidden></button><% } %>
@@ -114,15 +119,17 @@
                 </section>
                 <section class="bop-panel" data-live-pane="details" hidden>
                     <h2>Selected tile</h2><div id="live-inspector"></div>
-                    <p><label>Account portrait <input type="file" id="live-portrait" accept="image/png,image/jpeg,image/webp"></label></p>
-                    <button type="button" id="live-upload">Upload portrait</button>
-                    <button type="button" id="live-remove-portrait">Remove portrait</button>
                 </section>
                 <section class="bop-panel" data-live-pane="history" hidden>
                     <h2>Game history</h2><div id="public-log"></div>
                     <h2>Personal activity</h2><div id="personal-log"></div>
                 </section>
-                <% if (game.controller) { %><%- include('../../partials/game/sandbox-controls.ejs') %><% } %>
+                <% if (game.controller) { %><%- include('../../partials/game/sandbox-controls.ejs') %>
+                    <% if (game.council) { %><%- include('../../partials/game/council-controls.ejs', {
+                        controlUrl:'/game/'+game._id+'/sandbox/control', councilRevision:game.revision, councilPolicy:game.council.policy,
+                        sandboxControl:true, councilLobby:false
+                    }) %><% } %>
+                <% } %>
             </aside>
         </div>
         <nav class="command-dock" aria-label="Mobile live controls">
@@ -145,6 +152,8 @@
 <script src="/js/game-engine/bop-path.js"></script><script src="/js/game/bop-plan-arrows.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-sandbox-controls.js"></script>
 <% } %>
 <script src="/js/game/bop-notifications.js"></script>
+<script src="/js/game/bop-council.js"></script>
 <script src="/js/game/bop-player.js"></script>
+<script src="/js/game/bop-council-controls.js"></script>
 <%- include('../../partials/footer.html') %>
 </body>

@@ -1,3 +1,5 @@
+const council = require('./bop/council');
+const { effectiveSettings } = require('../public/js/game-engine/bop-rules');
 const { inRange } = require('../public/js/game-engine/range-rules');
 const { sameTile, terrainAt } = require('./bop/map');
 const { INDUSTRY_VERSION, shieldAt } = require('../public/js/game-engine/bop-rules');
@@ -39,7 +41,7 @@ function legacyGame(game, players, viewer) {
         giveRangeOffset: game.giveRangeOffset, turnTime: game.turnTime, actionsPerInterval: game.actionsPerInterval, actionLog };
 }
 
-function bopGame(game, viewer, portraits = new Set()) {
+function bopGame(game, viewer, portraits = new Map()) {
     const state = game.bop;
     const self = viewer == null ? undefined : state.players.find(player => player.user === viewer);
     const see = self?.hp > 0;
@@ -47,7 +49,8 @@ function bopGame(game, viewer, portraits = new Set()) {
         const data = { _id: player.id, name: player.name, color: player.color, position: coords(state.status === 'lobby' && state.mode === 'sandbox' ? player.spawn : player.position),
             alive: player.hp > 0 };
         if (state.mode === 'sandbox') data.fictional = Boolean(player.fictional);
-        if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id;
+        if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id + '?v='
+            + encodeURIComponent(portraits.get(player.user));
         if (player === self) Object.assign(data, {
             user_id: viewer, hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
             range: player.range, effectiveRange: effectiveRange(state, player),
@@ -110,6 +113,8 @@ function bopGame(game, viewer, portraits = new Set()) {
 
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
         economyVersion: state.economyVersion, mapPreset: state.mapPreset,
+        council: council.view(state,self), winners:state.winners,
+        effectiveSettings:state.council?.active ? effectiveSettings(state.settings,state.council.active) : undefined,
         demonstration: state.demonstration && { name: state.demonstration.name, title: state.demonstration.title, version: state.demonstration.version },
         industry: state.economyVersion === INDUSTRY_VERSION && self ? {
             round: state.roundNumber, claims: { [self.id]: state.industry?.claims?.[self.id] || {} },

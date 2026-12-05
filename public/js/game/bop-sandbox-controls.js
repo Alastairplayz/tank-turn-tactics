@@ -63,11 +63,11 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
         const game = getGame();
         const actor = getActor();
         if (!actor) return;
-        const signature = JSON.stringify(game.players.map(player => [player._id, player.name, player.alive]));
+        const signature = JSON.stringify([game.council?.policy.enabled,game.players.map(player => [player._id, player.name, player.alive])]);
         if (actorMenu.dataset.players !== signature) {
             actorMenu.replaceChildren(...game.players.map(player => {
                 const option = new Option(player.name + (player.alive ? '' : ' · eliminated'), player._id);
-                option.disabled = !player.alive;
+                option.disabled = !player.alive && !(game.council?.policy.enabled && player.fictional);
                 return option;
             }));
             actorMenu.dataset.players = signature;

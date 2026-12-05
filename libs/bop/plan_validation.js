@@ -1,6 +1,7 @@
 const { GameError, makeMap, position, key } = require('./map');
 const { DEFAULTS, validateSettings, BOUNDARY_KEYS, INDUSTRY_VERSION } = require('./settings');
 const { fields, normalize } = require('../../public/js/game-engine/bop-estimates');
+const { councilBills } = require('../../public/js/game-engine/bop-rules');
 const planner = require('../../public/js/game-engine/bop-planner');
 
 const MAX_PLANS = 20;
@@ -48,7 +49,7 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
 
 function validateBaseline(value, game, owner) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
-        'settings', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
+        'settings', 'law', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot'], 'baseline');
     check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
         && (!value.annotations || !Object.keys(value.annotations).length)
         && ['snapshot', 'opening', 'starting'].includes(value.stage) && typeof value.finished === 'boolean'
@@ -63,6 +64,11 @@ function validateBaseline(value, game, owner) {
         'Incomplete public baseline settings.');
     check([undefined,2].includes(value.timingVersion) && [undefined,'manual','timed','session'].includes(value.clockMode)
         && (value.epoch === undefined || integer(value.epoch,1)), 'Invalid baseline timing or epoch.');
+    if (value.law !== undefined) {
+        object(value.law, ['bill','expires'], 'temporary law');
+        check(Object.hasOwn(councilBills,value.law.bill) && integer(value.law.expires,value.round+1,value.round+2)
+            && councilBills[value.law.bill].duration > 0, 'Invalid temporary law.');
+    }
     object(value.pending, [...BOUNDARY_KEYS], 'pending rules');
     validateSettings(value.pending, settings, false, value.timingVersion, value.economyVersion);
     const players = new Map(game.bop.players.map(p => [p.id, p]));

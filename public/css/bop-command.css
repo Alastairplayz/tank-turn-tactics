@@ -33,3 +33,15 @@ body.bop-command, body.bop-observer-command {
 :where(.bop-command, .bop-observer-command) .bop-map .owned-factory { border-bottom: 2px solid #d5d5c5; }
 :where(.bop-command, .bop-observer-command) .bop-map .self-owned-factory { border-color: #edc976; }
 :where(.bop-command, .bop-observer-command) .bop-map .stock-marker { color: #f4e7a5; padding-inline-end: 1px; }
+.council-panel fieldset { min-inline-size:0; display:grid; gap:.5rem; margin:1rem 0; }
+.council-panel input, .council-panel select, .council-panel textarea { max-width:100%; }
+.council-panel article { overflow-wrap:anywhere; border-bottom:1px solid #3e3e37; margin-block:.6rem; }
+.council-panel a, .council-panel button { min-height:44px; }
+.council-nav a { display:inline-flex; align-items:center; padding-inline:.5rem; }
+.council-juror .acting-card, .council-juror .command-dock { display:none; }
+.bop-command .tile.supply-drop { outline:2px dashed #e3bf74; outline-offset:-3px; }
+@media (max-width: 850px) {
+    .council-juror .bop-layout { display:flex; flex-direction:column; align-items:stretch; }
+    .council-juror .bop-layout > * { width:100%; min-width:0; box-sizing:border-box; }
+    .council-juror #live-orders-anchor { order:-1; }
+}

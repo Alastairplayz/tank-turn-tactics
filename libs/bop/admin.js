@@ -4,6 +4,8 @@ const { validateSettings, BOUNDARY_KEYS, unitsToSettings, INDUSTRY_VERSION } = r
 const { measure, startSessionClock } = require('./session_clock');
 const { requireRule, eliminate, occupiedByOther, factoryAt, fortAt } = require('./actions');
 
+const council = require('./council');
+
 function adminCommand(state, input, now) {
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     requireRule(reason.length > 0 && reason.length <= 300, 'A reason of up to 300 characters is required.');
@@ -17,6 +19,10 @@ function adminCommand(state, input, now) {
             Object.assign(state, { status: 'terminated', termination: { at: now, reason }, winner: null,
                 nextRoundAt: null, remainingMs: null, sessionCheckAt: null, pending: {} });
             delete state.manualSession;
+            if (state.council) {
+                state.council.secret = {};
+                council.cancelCollective(state);
+            }
             result = { old, new: state.status };
             break;
         }
@@ -26,7 +32,7 @@ function adminCommand(state, input, now) {
                 'Confirm advancing one active timed round and restarting its deadline.');
             const oldDeadline = state.nextRoundAt;
             const accrual = accrueRounds(state,1);
-            state.nextRoundAt = now + intervalMs(state);
+            state.nextRoundAt = state.status === 'active' ? now + intervalMs(state) : null;
             result = { ...accrual, oldDeadline, newDeadline: state.nextRoundAt, public: { nextRoundAt: state.nextRoundAt } };
             break;
         }
@@ -47,14 +53,20 @@ function adminCommand(state, input, now) {
             if (state.clockMode === 'session') startSessionClock(state, now, state.sessionRemainingMs);
             result = { old: 'paused', new: 'active', public: {} };
             break;
-        case 'adjust':
-        case 'jury': result = adjust(state, input); break;
+        case 'jury':
+            requireRule(!state.council?.policy.enabled, 'Council awards settle through the juror ballot.', 409);
+            result = adjust(state,input);
+            break;
+        case 'adjust': result = adjust(state,input); break;
+        case 'councilPolicy': case 'councilBill': case 'councilCancel': case 'councilShipment':
+            result = { ...council.administer(state,input), public:{} }; break;
         case 'correction': result = correct(state, input); break;
         case 'map':
             requireRule(state.status === 'lobby' && input.confirm === true, 'Map replacement is limited to the lobby and requires confirmation.');
             result = { old: state.map, new: makeMap(input.map), public: {} };
             requireRule(spawnCandidates(result.new).length >= state.players.length, 'The replacement map has too few eligible tiles.');
             state.map = result.new;
+            delete state.mapPreset;
             break;
         default: throw new GameError('Unknown administrator action.');
     }

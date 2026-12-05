@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="/css/bop-secondary.css">
 <body class="bop-secondary"><main class="bop-page game-shell">
     <%- include('../../partials/game/shell-nav.ejs',{isAdmin:observer}) %>
-    <header><p class="shell-eyebrow"><%= game.mode %> · Lobby</p><h1><%= game.name %></h1>
+    <header><%- include('../../partials/game/profile.ejs') %><p class="shell-eyebrow"><%= game.mode %> · Lobby</p><h1><%= game.name %></h1>
         <% if (game.demonstration) { %><span class="participant-count"><%= game.players.length %> participants</span><% } else { %>
         <%- include('../../partials/game/invitation.ejs',{game}) %><% } %>
         <% if (game.mode === 'sandbox') { %><p class="sandbox-label">SANDBOX · actual test state. Controllers can act for any actor and reset the game.</p><% } %>
@@ -19,6 +19,10 @@
     <% if (observer) { %>
     <section class="bop-panel">
         <a href="/admin/games/<%= game._id %>/backup">Export game backup</a>
+        <% if (game.council) { %><%- include('../../partials/game/council-controls.ejs', {
+            controlUrl:'/admin/games/'+game._id+'/control', councilRevision:game.revision, councilPolicy:game.council.policy,
+            sandboxControl:false, councilLobby:true
+        }) %><% } %>
         <label>Termination reason <input maxlength="300" id="lobby-termination-reason"></label>
         <button type="button" id="lobby-terminate">Terminate game</button>
     </section>
@@ -57,4 +61,5 @@
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer }).replace(/</g,'\\u003c') %></script>
 <script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js"></script>
+<script src="/js/game/bop-council-controls.js"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

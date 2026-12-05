@@ -42,7 +42,14 @@
         <% } else { %><p>Owned sites store <%= rules.production %> per round up to <%= rules.storageCap %>. Collect from owned sites within <%= rules.factoryCollectionRange ?? 1 %> tiles.</p><% } %>
         <p>Demolish a factory for <%= rules.demolishFactoryAp %> AP. Rebuild for <%= rules.rebuildFactoryAp %> AP, <%= rules.rebuildFactoryWood %> wood and <%= rules.rebuildFactoryMetal %> metal.</p>
     </section>
+    <% if (!game || game.council?.policy.enabled) { %><section class="bop-panel" id="council">
+        <h2>Council and supply drops</h2>
+        <p>Eliminated participants may cast private ballots. Each round makes one AP available for every three eligible jurors, up to three AP. Jury eligibility is fixed when the ballot opens.</p>
+        <p>Minor bills require three eligible jurors and a strict majority. Major bills require six eligible jurors and at least two-thirds support. At most one temporary law is active. AP transfers remain available under the materials embargo.</p>
+        <p>When enabled, supply drops are announced two rounds ahead and can be collected once by a living participant within one tile. Collective victory requires at least half the original roster to be eliminated and explicit consent from every remaining participant.</p>
+        <% if (game?.council?.active) { %><p>A temporary law applies until the opening of R<%= game.council.active.expires %>. Live order previews show the effective prices.</p><% } %>
+    </section><% } %>
     <section class="bop-panel"><h2>Planning, elimination and victory</h2>
-        <p>Plans are hypothetical. Confirm an order in Live to execute it. Defeated units cannot act or block movement. The last surviving participant wins. An enrolled, nonparticipating administrator can record a jury AP award in an ongoing game.</p>
+        <p>Plans are hypothetical. Confirm an order in Live to execute it. Defeated units cannot act or block movement. The last surviving participant wins. <% if (game && !game.council?.policy.enabled) { %>An enrolled, nonparticipating administrator can record a manual jury AP award.<% } %></p>
     </section>
 </main><%- include('../../partials/footer.html') %></body>

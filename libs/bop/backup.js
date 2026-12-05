@@ -1,4 +1,4 @@
-const { createHmac, timingSafeEqual } = require('crypto');
+const { createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('crypto');
 const Game = require('../../models/GameModel');
 const User = require('../../models/UserModel');
 const BopPlan = require('../../models/BopPlan');
@@ -8,6 +8,46 @@ const { validateSettings, INDUSTRY_VERSION } = require('./settings');
 const { validatePlan, MAX_PLANS, ID } = require('./plan_validation');
 const { VERSION, transition } = require('./store');
 const { measure } = require('./session_clock');
+
+const { validateSecret } = require('./council');
+
+function secretKey() {
+    const secret = process.env.BOP_BACKUP_KEY || process.env.SESSION_SECRET;
+    requireRule(secret, 'Backup signing is unavailable on this installation.', 503);
+    return createHmac('sha256', secret)
+        .update('balance-of-power/council-seal/v1').digest();
+}
+
+function sealCouncil(state, sourceId) {
+    if (!state.council) return state;
+    const { secret, seed, sequence, ...publicCouncil } = state.council;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', secretKey(), iv);
+    cipher.setAAD(Buffer.from(sourceId));
+    const contents = Buffer.concat([cipher.update(JSON.stringify({ secret, seed })), cipher.final()]);
+    const seal = Buffer.concat([iv,cipher.getAuthTag(),contents]).toString('base64');
+    const { councilSeed, ...opening } = state.sandboxOpening || {};
+    return { ...state, council:{ ...publicCouncil, seal },
+        ...(state.sandboxOpening ? { sandboxOpening:opening } : {}) };
+}
+
+function unsealCouncil(state, sourceId) {
+    if (!state.council) return state;
+    try {
+        const { seal, ...publicCouncil } = state.council;
+        const bytes = Buffer.from(seal,'base64');
+        const cipher = createDecipheriv('aes-256-gcm',secretKey(),bytes.subarray(0,12));
+        cipher.setAAD(Buffer.from(sourceId));
+        cipher.setAuthTag(bytes.subarray(12,28));
+        const { secret, seed } = JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]));
+        validateSecret(state,secret);
+        const restored = { ...state, council:{ ...publicCouncil, secret, seed, sequence:0 } };
+        if (restored.sandboxOpening) restored.sandboxOpening = { ...restored.sandboxOpening, councilSeed:seed };
+        return restored;
+    } catch {
+        throw new GameError('Invalid sealed council backup.');
+    }
+}
 
 const MAX_BYTES = 23 * 1024 * 1024;
 const schemaVersion = 1;
@@ -42,8 +82,8 @@ async function readSnapshot(id, authorize, session) {
     if (!session) {
         // Standalone MongoDB has no snapshot transactions. Reject any read that straddles a write.
         const currentPlans = await planBookQuery(id).select('owner plans.id plans.revision plans.updatedAt -_id');
-        const latest = await Game.findById(id).select('bop.revision bopReads').lean();
-        if (latest?.bop.revision !== game.bop.revision || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
+        const latest = await Game.findById(id).select('bop.revision bop.council.sequence bopReads').lean();
+        if (latest?.bop.revision !== game.bop.revision || latest.bop.council?.sequence !== game.bop.council?.sequence || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
             || planVersions(plans) !== planVersions(currentPlans)) return null;
     }
     return { game, plans, createdAt };
@@ -76,7 +116,7 @@ async function exportGame(id, user, kind, authorize) {
             state.sessionRemainingMs = progress.remaining;
         } else if (state.status === 'active' && Number.isSafeInteger(state.nextRoundAt) && state.nextRoundAt <= createdAt) continue;
         const payload = { schemaVersion, createdAt, sourceId: String(id), sourceRevision: game.bop.revision,
-            name: game.name, exporter: user, sourceOwner: String(game.creator_id), kind, state, reads: game.bopReads || {},
+            name: game.name, exporter: user, sourceOwner: String(game.creator_id), kind, state:sealCouncil(state,String(id)), reads: game.bopReads || {},
             plans: plans.map(book => ({ owner: String(book.owner), plans: book.plans })) };
         return { payload, signature: sign(payload) };
     }
@@ -122,6 +162,8 @@ async function previewBackup(backup, user, administrator) {
         if (actor.user) members.add(actor.user);
     }
     requireRule(state.players.length <= map.width * map.height && (state.winner === null || actors.has(state.winner))
+        && (state.winners === undefined || Array.isArray(state.winners) && state.winners.length > 1
+            && state.winners.every(id => actors.has(id)) && new Set(state.winners).size === state.winners.length)
         && state.observers.every(observer => validId(observer) && !members.has(observer))
         && reads && Object.keys(reads).every(actor => actors.has(actor))
         && Object.keys(state.inbox || {}).every(actor => actors.has(actor)), 'Invalid backup membership or actor reference.');
@@ -165,6 +207,7 @@ async function previewBackup(backup, user, administrator) {
             planIds.add(id);
         }
     }
+    if (state.council) unsealCouncil(state,payload.sourceId);
     if (payload.kind === 'competitive') requireRule(admins.has(user) && !members.has(user) && state.observers.includes(user),
         'An enrolled nonparticipating administrator is required.', 403);
     else requireRule(state.mode === 'sandbox', 'Only an owning sandbox controller can use this export.', 403);
@@ -178,7 +221,7 @@ async function previewBackup(backup, user, administrator) {
 async function restoreBackup(verified) {
     const now = Date.now();
     const { payload } = verified;
-    const state = payload.state;
+    const state = unsealCouncil(payload.state,payload.sourceId);
     state.recovery = { sourceId: payload.sourceId, sourceRevision: payload.sourceRevision, sourceStatus: state.status, restoredAt: now };
     if (state.status === 'active') {
         state.status = 'paused';

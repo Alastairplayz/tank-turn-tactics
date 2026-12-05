@@ -1,6 +1,42 @@
 const bopRules = (() => {
     const costs = { '.': 'plainsCost', F: 'forestCost', M: 'mountainCost', R: 'riverCost', B: 'bridgeCost' };
 
+    const councilBills = Object.freeze({
+        infrastructure: { name:'Infrastructure', min:3, duration:2, cooldown:0, changes:{ buildBridgeWood:-1 } },
+        medical: { name:'Medical Subsidy', min:3, duration:2, cooldown:0, changes:{ healMetal:-1 } },
+        appropriation: { name:'Material Appropriation', min:3, duration:0, cooldown:2, note:'Grant 4 wood or 4 metal to a survivor' },
+        industry: { name:'Industrial Subsidy', min:3, duration:1, cooldown:2, changes:{ production:1 } },
+        shipment: { name:'Emergency Shipment', min:3, duration:0, cooldown:4, note:'Queue an extra announced supply drop' },
+        works: { name:'Public Works', min:3, duration:1, cooldown:2, changes:{ mountainCost:-1, riverCost:-1 } },
+        expansion: { name:'Industrial Expansion', min:3, duration:2, cooldown:0, changes:{ factoryCollectionRange:1 } },
+        reconstruction: { name:'Reconstruction', min:3, duration:2, cooldown:0, changes:{ rebuildFactoryWood:-2 } },
+        mobilize: { name:'Emergency Mobilization', min:6, duration:1, cooldown:4, group:'ap', changes:{ apIncome:1 } },
+        demobilize: { name:'Demobilization', min:6, duration:1, cooldown:4, group:'ap', zero:['apIncome'] },
+        sanctions: { name:'Industrial Sanctions', min:6, duration:2, cooldown:2, group:'production', changes:{ production:-1 } },
+        reform: { name:'Military Reform', min:6, duration:2, cooldown:2, changes:{ upgradeCost:-1 } },
+        defensive: { name:'Defensive Subsidy', min:6, duration:2, cooldown:2, changes:{ fortWood:-2 } },
+        disarm: { name:'Disarmament', min:6, duration:1, cooldown:2, group:'range', range:-1 },
+        procurement: { name:'Military Procurement', min:6, duration:1, cooldown:2, group:'range', range:1 },
+        embargo: { name:'Strategic Materials Embargo', min:6, duration:1, cooldown:2, note:'Block wood and metal transfers; AP transfers remain legal' },
+        nationalize: { name:'Industrial Nationalization', min:6, duration:1, cooldown:4, group:'production', zero:['production'] }
+    });
+
+    function effectiveSettings(settings, law) {
+        const bill = law && Object.hasOwn(councilBills, law.bill) && councilBills[law.bill];
+        if (!bill) return settings;
+        const effective = { ...settings };
+        for (const [field, delta] of Object.entries(bill.changes || {})) {
+            const floor = ['mountainCost','riverCost'].includes(field) ? 1 : 0;
+            effective[field] = Math.max(floor, (effective[field] ?? 1) + delta);
+        }
+        for (const field of bill.zero || []) effective[field] = 0;
+        return effective;
+    }
+
+    function effectiveAttackRange(range, law) {
+        return Math.max(1, range + (law && Object.hasOwn(councilBills, law.bill) ? councilBills[law.bill].range || 0 : 0));
+    }
+
     function stepCost(settings, terrain, buildBridge = false) {
         if (buildBridge && terrain !== 'R') return null;
         return buildBridge
@@ -85,7 +121,7 @@ const bopRules = (() => {
         return Object.fromEntries(entries.filter(([, amount]) => amount > 0));
     }
 
-    return { stepCost, upgradePrice, collectionRange, crossesTile, shotBlocker, bundleAmounts,
+    return { councilBills, effectiveSettings, effectiveAttackRange, stepCost, upgradePrice, collectionRange, crossesTile, shotBlocker, bundleAmounts,
         INDUSTRY_VERSION, factoryKey, allowance, claim, factoryPayouts, shieldAt };
 })();
 

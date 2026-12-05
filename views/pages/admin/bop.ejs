@@ -5,6 +5,7 @@
 <body class="bop-secondary bop-observer-command">
 <main class="bop-page">
     <header>
+<%- include('../../partials/game/profile.ejs') %>
         <a href="/admin">Admin games</a>
         <h1><%= game.name %> · Observer</h1>
         <%- include('../../partials/game/invitation.ejs', { game: { inviteCode: game.inviteCode, players: game.bop.players } }) %>
@@ -55,7 +56,7 @@
                 <% } %>
                 <button type="button" data-admin="<%= game.bop.status === 'active' ? 'pause' : 'resume' %>"><%= game.bop.status === 'active' ? 'Pause' : 'Resume' %></button>
                 <fieldset>
-                    <legend>Adjust reserves or award jury AP</legend>
+                    <legend>Adjust reserves</legend>
                     <label>Participant <select id="admin-target">
                         <% for (const player of game.bop.players.filter(player => player.hp > 0)) { %>
                             <option value="<%= player.id %>"><%= player.name %></option>
@@ -64,7 +65,7 @@
                     <label>Reserve <select id="admin-resource"><option value="ap">AP</option><option value="hp">HP</option><option value="wood">Wood</option><option value="metal">Metal</option><option value="range">Permanent range</option></select></label>
                     <label>Change <input type="number" id="admin-amount" value="1"></label>
                     <button type="button" data-admin="adjust">Apply change</button>
-                    <button type="button" data-admin="jury">Award jury AP</button>
+                    <% if (!game.bop.council?.policy.enabled) { %><button type="button" data-admin="jury">Award jury AP</button><% } %>
                 </fieldset>
                 <fieldset>
                     <legend>Correct selected map tile</legend>
@@ -85,6 +86,10 @@
             <% } %>
             <% if (['lobby', 'active', 'paused'].includes(game.bop.status)) { %><button type="button" data-admin="terminate">Terminate game</button><% } %>
             <% if (game.bop.termination) { %><p>Terminated · <%= game.bop.termination.reason %></p><% } %>
+            <% if (game.bop.council && ['active','paused'].includes(game.bop.status)) { %><%- include('../../partials/game/council-controls.ejs', {
+                controlUrl:'/admin/games/'+game._id+'/control', councilRevision:game.bop.revision, councilPolicy:game.bop.council.policy,
+                sandboxControl:false, councilLobby:false
+            }) %><% } %>
             <button type="button" data-admin="delete">Delete game</button>
             </section>
         <section class="bop-panel" data-observer-pane="Rules" hidden>
@@ -124,5 +129,6 @@
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
 <script src="/js/game/bop-admin.js"></script>
+<script src="/js/game/bop-council-controls.js"></script>
 <%- include('../../partials/footer.html') %>
 </body>

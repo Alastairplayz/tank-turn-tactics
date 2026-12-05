@@ -131,6 +131,12 @@ function measure(state, now) {
         const elapsed = Math.max(0, Math.min(window.end, end) - Math.max(window.start, from));
         if (elapsed < remaining) { remaining -= elapsed; continue; }
         const net = elapsed - remaining;
+        const interval = roundInterval(state);
+        const credits = 1 + Math.floor(net / interval);
+        if (state.council?.policy.enabled && rounds + credits >= 128) {
+            const cursor = Math.max(window.start, from) + remaining + (127 - rounds) * interval;
+            return { at:cursor, remaining:interval, rounds:128, incomplete:cursor < now };
+        }
         rounds += 1 + Math.floor(net / roundInterval(state));
         remaining = roundInterval(state) - net % roundInterval(state);
     }
@@ -172,7 +178,8 @@ function settleSession(state, now, accrue, record) {
     }
     state.sessionCursor = progress.at;
     state.sessionRemainingMs = progress.remaining;
-    reschedule(state, now);
+    if (state.status === 'active') reschedule(state, now);
+    else { state.nextRoundAt = null; state.sessionCheckAt = null; }
     return true;
 }
 

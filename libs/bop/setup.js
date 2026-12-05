@@ -6,6 +6,7 @@ const { stageDemonstration } = require('./demo');
 const { adminCommand, changeSettings } = require('./admin');
 const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
 
+const council = require('./council');
 const { presetMap } = require('./presets');
 
 function checkMap(state, map) {
@@ -125,6 +126,9 @@ function reset(state, now) {
         settingsVersion: state.settingsVersion + 1 });
     if (snapshot.industry) state.industry = snapshot.industry;
     else delete state.industry;
+    delete state.winners;
+    if (snapshot.councilPolicy) council.initialize(state, snapshot.councilPolicy, snapshot.councilSeed);
+    council.open(state);
     delete state.termination;
     delete state.finishedAt;
     delete state.manualSession;
@@ -215,6 +219,19 @@ function sandboxControl(state,input,now) {
                 schedule: state.sessionSchedule, roundInterval: state.settings.roundInterval }, effectiveAt: now };
             break;
         }
+        case 'councilFixture': {
+            requireRule(state.council?.policy.enabled && !state.demonstration && state.clockMode === 'manual'
+                && [15,25].includes(state.players.length) && state.players.every(actor => actor.fictional && actor.user === null)
+                && [0,2,3,5,6,8,9,12,21].includes(input.count) && input.count < state.players.length - 1,
+            'Use a manual council sandbox with 15 or 25 fictional actors and enough survivors.');
+            const stage = reset(state,now);
+            for (const actor of state.players.slice(state.players.length - input.count)) eliminate(state,actor);
+            const rounds = accrueRounds(state,2);
+            details = { ...stage, fixture:input.count, rounds };
+            break;
+        }
+        case 'councilPolicy': case 'councilBill': case 'councilCancel': case 'councilShipment': case 'councilDropFixture':
+            details = council.administer(state,input); break;
         case 'settings': details = changeSettings(state, unitsToSettings(state,input.settings,input.duration), true); break;
         case 'pause': case 'resume': case 'correction': {
             const result = adminCommand(state,input,now);

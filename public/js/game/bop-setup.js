@@ -167,6 +167,7 @@
             e('ordinary-sandbox-actors').hidden = demo;
             e('create-advanced-rules').hidden = demo;
             e('setup-role').disabled = demo;
+            e('setup-council-policy').hidden = demo;
         }
         if (presetSelect) presetSelect.disabled = demo || !editable();
         if (creating) planned.disabled = demo;
@@ -195,6 +196,13 @@
         const rows = game.players.map(player => {
             const row = document.createElement('li');
             row.textContent = player.name + (player.fictional ? ' · fictional' : '') + (player.position ? ' · Spawn ' + coordinateLabel(player.position) : '');
+            if (player.portrait) {
+                const picture = document.createElement('img');
+                picture.src = player.portrait;
+                picture.alt = '';
+                picture.className = 'lobby-portrait';
+                row.prepend(picture);
+            }
             if (player.user_id && player.user_id === game.user_id) {
                 const rename = document.createElement('button');
                 rename.type='button'; rename.textContent='Rename';
@@ -227,8 +235,15 @@
             if(!response.ok) throw new Error('Could not refresh the lobby.');
             const latest=await response.json();
             if(latest.hasStarted) return location.reload();
-            if(!force && latest.revision===game.revision) return;
+            if (!force && latest.revision === game.revision) {
+                if (latest.players.some((player,index) => player.portrait !== game.players[index]?.portrait)) {
+                    game.players = latest.players;
+                    renderRoster();
+                }
+                return;
+            }
             game=latest;
+            window.dispatchEvent(new CustomEvent('bop-council-revision',{detail:game.revision}));
             if (!dirty || force) {
                 baseline={...game.settings};
                 setFields(game.settings);
@@ -278,6 +293,7 @@
     schedule.onChange(mark);
     if(creating) {
         e('setup-mode').onchange=()=>{
+            e('setup-council-enabled').checked=mode()==='standard';
             if(mode()==='sandbox') { e('setup-role').value='controller'; e('setup-clock').value='manual'; }
             else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='timed';
             if(!browse()) {setFields(config.defaults);e('setup-map-json').value='';previewMap();}
@@ -291,13 +307,17 @@
             if(!preset)return;
             e('setup-mode').value=preset==='quick'?'custom':preset==='demonstration'?'sandbox':preset;
             setFields(config.defaults);
+            e('setup-council-enabled').checked=mode()==='standard';
             if(preset==='quick')setDuration(1);
             if (preset === 'demonstration') { presetPatch=undefined; presetSelect.value='riverlands-c'; e('setup-map-json').value = ''; previewMap(); }
             if(preset==='sandbox'||preset==='demonstration'){e('setup-role').value='controller';e('setup-clock').value='manual';}
             else { e('setup-role').value='player'; e('setup-clock').value='timed'; }
             buttons();renderMap();review();
         };
-        if(mode()==='sandbox')e('setup-role').value='controller';
+        if(mode()==='sandbox') {
+            e('setup-role').value='controller';
+            e('setup-council-enabled').checked=false;
+        }
         e('game-setup-form').onsubmit=async event=>{
             event.preventDefault();
             if(busy)return;
@@ -310,6 +330,8 @@
                 const sandbox=mode()==='sandbox';
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
+                    ...(!demo ? { councilPolicy:Object.fromEntries(['enabled','events','collective','stats']
+                        .map(field => [field,e('setup-council-'+field).checked])) } : {}),
                     clockMode:demo ? 'manual' : clock(), ...(demo ? { demonstration: e('demo-scenario').value } : {}), ...(clock() === 'session' && !demo ? { sessionSchedule: schedule.read() } : {}),
                     ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
                     playAsParticipant:!demo && e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
@@ -372,6 +394,7 @@
             }catch(error){text('setup-feedback',error.message);await poll();}
         });
         renderRoster();
+        window.addEventListener('bop-portrait-change',() => poll());
         setInterval(()=>{if(!busy)poll();},3000);
         window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
     }
