@@ -6,11 +6,11 @@ function sessionForm(id) {
     const originalParent = roundRule?.parentElement;
     const originalNext = roundRule?.nextElementSibling;
     return {
-        show(enabled) {
+        show(enabled, moveRoundRule = true) {
             if (enabled && section.hidden) section.open = true;
             section.hidden = !enabled;
-            if (roundRule && enabled && originalParent.contains(roundRule)) section.querySelector('.session-round-rule').append(roundRule);
-            else if (roundRule && !enabled && section.contains(roundRule)) originalParent.insertBefore(roundRule, originalNext);
+            if (roundRule && enabled && moveRoundRule && originalParent.contains(roundRule)) section.querySelector('.session-round-rule').append(roundRule);
+            else if (roundRule && (!enabled || !moveRoundRule) && section.contains(roundRule)) originalParent.insertBefore(roundRule, originalNext);
         },
         onChange(callback) { section.addEventListener('input', callback); },
         fill(schedule) {

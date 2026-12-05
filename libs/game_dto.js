@@ -4,6 +4,7 @@ const { inRange } = require('../public/js/game-engine/range-rules');
 const { sameTile, terrainAt } = require('./bop/map');
 const { INDUSTRY_VERSION, shieldAt } = require('../public/js/game-engine/bop-rules');
 const { effectiveRange } = require('./bop/actions');
+const daily = require('./bop/daily_clock');
 const { view: sessionView } = require('./bop/session_clock');
 const { privateActions, notificationView, otherActor, transferAmounts } = require('./bop/notifications');
 
@@ -124,7 +125,7 @@ function bopGame(game, viewer, portraits = new Map()) {
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
         revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt, serverNow: Date.now(),
-        session: sessionView(state), sessionSchedule: state.sessionSchedule && {
+        daily: daily.status(state), session: sessionView(state), sessionSchedule: state.sessionSchedule && {
             zone: state.sessionSchedule.zone, duration: state.sessionSchedule.duration,
             once: state.sessionSchedule.once, weekly: state.sessionSchedule.weekly
         },

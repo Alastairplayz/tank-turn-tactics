@@ -24,8 +24,9 @@
     <% } %><% } %>
     <section class="bop-panel" id="clock"><h2>Clock, sessions and AP</h2>
         <p>Starting AP <%= rules.startingAp %> · +<%= rules.apIncome %> AP each credited round.
-            <%= game?.clockMode === 'manual' ? 'Manual rounds.' : rules.roundInterval + (game && !game.timingVersion && !game.minuteMode ? ' hours per round.' : ' minutes per round.') %>
+            <%= game?.clockMode === 'daily' ? 'Daily campaign boundaries run independently of military availability.' : game?.clockMode === 'manual' ? 'Manual rounds.' : rules.roundInterval + (game && !game.timingVersion && !game.minuteMode ? ' hours per round.' : ' minutes per round.') %>
         </p>
+        <% if (game?.daily) { %><p>Daily AP at <%= game.daily.apTime %> in <%= game.daily.zone %>. The first opening grants the initial daily allocation. Military closures leave Planning and eligible votes available.</p><% } %>
         <% if (game?.sessionSchedule) { %><p><%= game.sessionSchedule.zone %> · <%= game.session?.open ? 'Session open' : 'Session closed' %>
             <% if (game.session?.closesAt) { %> · Closes <%= new Date(game.session.closesAt).toISOString() %><% } %>
             <% if (game.session?.opensAt) { %> · Next opens <%= new Date(game.session.opensAt).toISOString() %><% } %>

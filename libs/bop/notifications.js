@@ -44,7 +44,7 @@ function deliver(state, event) {
     for (const item of events || []) {
         const point = item.drop?.tile || item.tile;
         for (const player of state.players) {
-            if (!player.user && state.mode !== 'sandbox') continue;
+            if (item.recipient && player.id !== item.recipient || !player.user && state.mode !== 'sandbox') continue;
             if (item.type === 'collectiveProposed' && player.hp===0) continue;
             send(player.id,{action:item.type,round:item.round,bill:item.bill,closes:item.closes,expires:item.expires,
                 ...(point ? { x:point.x,y:point.y } : {}),

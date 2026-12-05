@@ -96,7 +96,7 @@ function commandInbox(getGame, self, controller, locate, politics) {
             }
             const victory = entry.action.startsWith('collective');
             const jury = entry.action === 'juryOpened' && decisions.jury && entry.closes === council.jury.closes;
-            const legislation = entry.action === 'legislationOpened' && decisions.legislation && entry.closes === council.session.closes;
+            const legislation = ['legislationOpened','proposalCreated'].includes(entry.action) && decisions.legislation && entry.closes === council.session.closes;
             const consent = victory && entry.action === 'collectiveProposed' && decisions.victory && entry.closes === council.collective.closes;
             if (locate && (jury || legislation || consent)) {
                 const button = document.createElement('button');

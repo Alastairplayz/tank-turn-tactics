@@ -1,0 +1,29 @@
+<details class="bop-panel campaign-timing" data-timing-endpoint="<%= endpoint %>">
+    <summary>Campaign timing · <%= privileged ? 'Global administrator' : 'Host' %></summary>
+    <p data-timing-summary class="campaign-clock-summary"></p>
+    <p>Opening or closing military orders leaves the daily AP schedule in place. Planning and voting stay available during a military closure.</p>
+    <p>Open and close overrides remain in effect until cleared. A timed opening adds minutes to an existing timed opening. When it expires, gameplay follows the configured mode.</p>
+    <form>
+        <div class="political-choices">
+            <button type="submit" name="operation" value="open">Open gameplay now</button>
+            <button type="submit" name="operation" value="close">Close gameplay now</button>
+            <button type="submit" name="operation" value="automatic">Resume automatic schedule</button>
+        </div>
+        <div class="political-choices">
+            <label>Open / extend by minutes <input type="number" name="minutes" min="1" max="10080" value="120"></label>
+            <button type="submit" name="operation" value="duration">Open for duration</button>
+        </div>
+        <fieldset>
+            <legend>Automatic schedule</legend>
+            <label>Gameplay mode <select name="mode"><option value="always">Always open</option><option value="manual">Manual host control</option><option value="scheduled">Scheduled sessions</option></select></label>
+            <label>Campaign timezone <input name="campaignZone" maxlength="80"></label>
+            <label>Daily AP time <input type="time" name="apTime"></label>
+            <%- include('session-fields.ejs', { prefix: 'campaign-session', editable: true }) %>
+            <p>The first opening grants the initial daily allocation. AP time or timezone edits only schedule future credits and keep dates already credited.</p>
+            <button type="submit" name="operation" value="configure">Save schedule</button>
+        </fieldset>
+        <label>Reason <input name="reason" maxlength="300" required></label>
+        <label><input type="checkbox" name="confirm" required> Confirm session change</label>
+        <p data-timing-feedback role="status"></p>
+    </form>
+</details>

@@ -1,10 +1,11 @@
 const { GameError, makeMap, spawnCandidates, position, terrainAt, isLand, setTerrain, sameTile, TERRAIN } = require('./map');
-const { findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
+const { findPlayer, accrueRounds, intervalMs, record } = require('./lifecycle');
 const { validateSettings, BOUNDARY_KEYS, unitsToSettings, INDUSTRY_VERSION } = require('./settings');
 const { measure, startSessionClock, validateSchedule } = require('./session_clock');
 const { requireRule, eliminate, occupiedByOther, factoryAt, fortAt, lootAt } = require('./actions');
 
 const council = require('./council');
+const daily = require('./daily_clock');
 
 function adminCommand(state, input, now, privileged = false) {
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
@@ -30,7 +31,12 @@ function adminCommand(state, input, now, privileged = false) {
         case 'settings':
             result = changeSettings(state,unitsToSettings(state,input.settings,input.duration),privileged,input.immediate === true,now);
             break;
+        case 'campaignTiming':
+            requireRule(input.confirm === true,'Confirm this campaign timing change.');
+            result = { ...daily.command(state,input,now,accrueRounds,record),public:{} };
+            break;
         case 'clock':
+            requireRule(state.clockMode !== 'daily','Use Campaign timing for this game.',409);
             requireRule(privileged,'Administrator clock override required.',403);
             result = overrideClock(state,input,now);
             break;
@@ -50,7 +56,7 @@ function adminCommand(state, input, now, privileged = false) {
             result = { old:false,new:true,activateAt:state.council.activateAt,public:{activateAt:state.council.activateAt} };
             break;
         case 'forceRound': {
-            requireRule(input.confirm === true && state.status === 'active' && (privileged || !['manual','session'].includes(state.clockMode)),
+            requireRule(input.confirm === true && state.clockMode !== 'daily' && state.status === 'active' && (privileged || !['manual','session'].includes(state.clockMode)),
                 'Confirm advancing one active timed round and restarting its deadline.');
             const oldDeadline = state.nextRoundAt;
             const accrual = accrueRounds(state,1);
@@ -72,6 +78,7 @@ function adminCommand(state, input, now, privileged = false) {
             state.nextRoundAt = state.clockMode === 'manual' ? null : now + (state.remainingMs ?? intervalMs(state));
             state.remainingMs = null;
             state.status = 'active';
+            if (state.clockMode === 'daily') daily.resume(state,now);
             if (state.clockMode === 'session') startSessionClock(state, now, state.sessionRemainingMs);
             result = { old: 'paused', new: 'active', public: {} };
             break;
@@ -102,6 +109,8 @@ function adminCommand(state, input, now, privileged = false) {
 function changeSettings(state, patch, override = false, immediate = false, now = Date.now()) {
     requireRule(state.status !== 'finished', 'A finished game cannot be rebalanced.', 409);
     const active = state.status !== 'lobby';
+    if (active && state.clockMode === 'daily' && patch.roundInterval === state.settings.roundInterval) delete patch.roundInterval;
+    requireRule(!active || state.clockMode !== 'daily' || !Object.hasOwn(patch,'roundInterval'), 'Edit the daily AP time in Campaign timing.',409);
     requireRule(!active || state.clockMode !== 'session' || override && immediate || !Object.hasOwn(patch, 'roundInterval'),
         'The session round interval is locked after start.', 409);
     const current = { ...state.settings, ...state.pending };

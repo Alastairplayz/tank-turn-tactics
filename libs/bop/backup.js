@@ -1,3 +1,4 @@
+const { validateLedger } = require('./daily_clock');
 const { createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('crypto');
 const Game = require('../../models/GameModel');
 const User = require('../../models/UserModel');
@@ -114,7 +115,8 @@ async function exportGame(id, user, kind, authorize) {
             if (progress.rounds || progress.incomplete) continue;
             state.sessionCursor = createdAt;
             state.sessionRemainingMs = progress.remaining;
-        } else if (state.status === 'active' && Number.isSafeInteger(state.nextRoundAt) && state.nextRoundAt <= createdAt) continue;
+        } else if (state.status === 'active' && (state.clockMode === 'daily' ? (state.sessionCheckAt ?? Infinity) <= createdAt
+            : Number.isSafeInteger(state.nextRoundAt) && state.nextRoundAt <= createdAt)) continue;
         const payload = { schemaVersion, createdAt, sourceId: String(id), sourceRevision: game.bop.revision,
             name: game.name, exporter: user, sourceOwner: String(game.creator_id), kind, state:sealCouncil(state,String(id)), reads: game.bopReads || {},
             plans: plans.map(book => ({ owner:String(book.owner),plans:book.plans || [],
@@ -138,9 +140,10 @@ async function previewBackup(backup, user, administrator) {
         && typeof payload.name === 'string' && payload.name.length > 0 && payload.name.length <= 80
         && ['lobby', 'active', 'paused', 'finished', 'terminated'].includes(state.status)
         && [undefined, 'standard', 'custom', 'sandbox'].includes(state.mode)
-        && [undefined, 'timed', 'manual', 'session'].includes(state.clockMode)
+        && [undefined, 'timed', 'manual', 'session', 'daily'].includes(state.clockMode)
         && (state.startedAt === null || whole(state.startedAt)) && Array.isArray(state.players)
         && Array.isArray(state.observers) && Array.isArray(plans), 'Invalid backup game metadata.');
+    if (state.clockMode === 'daily') validateLedger(state.dailyClock,state.startedAt);
     const map = makeMap({ ...state.map, resourceSites: state.map.factories });
     requireRule(state.economyVersion === undefined || state.economyVersion === INDUSTRY_VERSION, 'Invalid economy version.');
     validateSettings(state.settings, {}, false, state.timingVersion, state.economyVersion);

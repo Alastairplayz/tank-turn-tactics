@@ -3,6 +3,7 @@ const User = require('../models/UserModel');
 const { currentAdmin, operator, confirmed } = require('../libs/account_policy');
 const admission = require('../libs/bop/admission');
 const council = require('../libs/bop/council');
+const daily = require('../libs/bop/daily_clock');
 const { portraitOwners } = require('../libs/bop/portraits');
 const { removeGame } = require('../libs/bop/game_cleanup');
 const { notificationView } = require('../libs/bop/notifications');
@@ -69,8 +70,9 @@ async function create(req, res) {
     const sandbox = mode === 'sandbox';
     if (sandbox) requireRule(req.body.confirmSandbox === true, 'Confirm the sandbox controller powers.');
     const clockMode = req.body.clockMode ?? (sandbox ? 'manual' : 'timed');
-    requireRule(clockMode === 'timed' || (sandbox && clockMode === 'manual') || (mode !== 'standard' && clockMode === 'session'),
+    requireRule(clockMode === 'daily' || clockMode === 'timed' || (sandbox && clockMode === 'manual') || (mode !== 'standard' && clockMode === 'session'),
         'Session timing is available in Custom and Sandbox. Manual rounds are sandbox only.');
+    const dailyClock = clockMode === 'daily' ? daily.configuration(req.body.dailyConfig,Date.now()) : undefined;
     const sessionSchedule = clockMode === 'session' ? validateSchedule(req.body.sessionSchedule) : undefined;
     requireRule(clockMode !== 'session' || sandbox || sessionSchedule.once.length || sessionSchedule.weekly.length,
         'Add at least one scheduled window for a Custom game.');
@@ -86,7 +88,7 @@ async function create(req, res) {
     requireRule(mode !== 'standard' || (!Object.keys(settings).length && req.body.map === undefined), 'Choose Custom to change the standard rules or map.');
     const state = newState({ creator: user, name: controllerOnly || observer ? 'Controller' : playerName(req.body.displayName, 'Participant'),
         mode, map: mapPreset === undefined ? map : { ...map, resourceSites: map.factories }, settings, observer,
-        clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
+        clockMode, sessionSchedule, dailyClock, controllerOnly, economyVersion: INDUSTRY_VERSION });
     if (mapPreset !== undefined || !map) state.mapPreset = mapPreset ?? 'riverlands-c';
     council.initialize(state,council.policy({},true),demo ? 'riverlands-' + demo.name : undefined);
     if (sandbox) {
@@ -263,6 +265,32 @@ const adminPage = guarded(async (req, res) => {
     res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(game.bop) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: new Set(),
         setupConfig: formConfig({ ...game.bop, ruleset: VERSION }) });
 });
+
+function timingEndpoint(asAdmin) {
+    return guarded(async (req,res) => {
+        const id = gameId(req);
+        const user = String(req.user.id);
+        if (asAdmin) await currentAdmin(req);
+        const authorize = (state,game) => requireRule(state.clockMode === 'daily' && (asAdmin || String(game.creator_id) === user),
+            'Campaign timing controls are unavailable.',404);
+        const read = async () => {
+            const game = await transition(id,{authorize});
+            return { revision:game.bop.revision, status:game.bop.status, clock:daily.status(game.bop) };
+        };
+        if (req.method === 'GET') return res.json(await read());
+        const {revision} = req.body;
+        requireRule(Number.isSafeInteger(revision) && revision >= 0,'Review the current campaign revision before saving.',409);
+        const apply = async () => {
+            const game = await transition(id,{authorize,revision,actor:user,action:'campaignTiming',
+                apply:(state,now) => adminCommand(state,{...req.body,action:'campaignTiming'},now,asAdmin)});
+            return { value:{revision:game.bop.revision,status:game.bop.status,clock:daily.status(game.bop)},
+                journal:{revision:game.bop.revision,round:game.bop.roundNumber} };
+        };
+        const value = asAdmin ? await operator(req,{action:'game:campaignTiming',subject:id,reason:req.body.reason,revision},apply)
+            : (await apply()).value;
+        res.json(value);
+    });
+}
 
 function admissionEndpoint(asAdmin) {
     return guarded(async (req,res) => {
@@ -441,4 +469,4 @@ const readNotifications = guarded(async (req, res) => {
     throw new GameError('The inbox changed. Refresh and try again.', 409);
 });
 
-module.exports = { admissionEndpoint, canControl, councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };
+module.exports = { timingEndpoint, admissionEndpoint, canControl, councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };

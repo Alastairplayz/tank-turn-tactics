@@ -62,7 +62,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             const stats = Object.fromEntries(fields.map(field => {
                 let value = unknown();
                 if (starting && alive || alive && ['hp', 'range'].includes(field)) {
-                    const initial = { hp: settings.startingHp, range: settings.baseRange, ap: settings.startingAp, wood: settings.startingWood ?? 0, metal: settings.startingMetal ?? 0 };
+                    const initial = { hp: settings.startingHp, range: settings.baseRange, ap: state.clockMode === 'daily' ? 0 : settings.startingAp, wood: settings.startingWood ?? 0, metal: settings.startingMetal ?? 0 };
                     value = exact(initial[field]);
                 }
                 if (!starting && (player._id === state.self || context && player.fictional) && Number.isSafeInteger(player[field])) {
@@ -143,7 +143,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             }
             case 'starting': {
                 require(actor?.alive, 'Select a living participant.');
-                for (const [field, value] of Object.entries({ ap: state.settings.startingAp, hp: state.settings.startingHp,
+                for (const [field, value] of Object.entries({ ap: state.clockMode === 'daily' ? 0 : state.settings.startingAp, hp: state.settings.startingHp,
                     range: state.settings.baseRange, wood: state.settings.startingWood ?? 0, metal: state.settings.startingMetal ?? 0 })) actor.stats[field] = { ...exact(value), ...now };
                 return { type: 'starting', actor: actor._id };
             }

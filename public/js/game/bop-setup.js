@@ -6,6 +6,13 @@
     const config = data.config;
     const fields = [...document.querySelectorAll('[data-rule]')];
     const schedule = sessionForm('setup-session');
+    const dailyConfig = () => ({mode:e('setup-daily-mode').value,apTime:e('setup-daily-time').value,schedule:schedule.read()});
+    function fillClock(game) {
+        e('setup-clock').value=game.clockMode;
+        e('setup-daily-mode').value=game.daily?.mode || 'always';
+        e('setup-daily-time').value=game.daily?.apTime || '19:00';
+        schedule.fill(game.daily?.schedule || game.sessionSchedule);
+    }
     const button = e('lobby-save');
     const text = (id,value) => { if (e(id)) e(id).textContent = value; };
     const mapData = template => ({ size:{width:template.width,height:template.height},terrainRows:template.terrainRows,
@@ -85,7 +92,12 @@
     }
     function review() {
         const { settings,duration,all } = collect();
-        schedule.show(clock() === 'session');
+        e('setup-daily').hidden = clock() !== 'daily';
+        schedule.show(['session','daily'].includes(clock()),clock() === 'session');
+        const interval = e('rule-roundInterval');
+        if (interval) interval.closest('.setup-field').hidden = clock() === 'daily';
+        const startingAp = e('rule-startingAp');
+        if (startingAp) startingAp.closest('.setup-field').hidden = clock() === 'daily';
         const label = all.roundInterval + (unit() || config.minuteMode ? ' min' : ' h');
         const diff = [...Object.entries(settings).map(([key,value]) => key + ' ' + (baseline[key] ?? '—') + ' → ' + value)];
         if (duration) diff.push('round duration → ' + label);
@@ -99,8 +111,8 @@
             const range = all.baseRange+i;
             return range + '→' + (range+1) + ': ' + bopRules.upgradePrice(all,range) + ' AP';
         }).join(' · ') : '');
-        text('setup-review', (clock() === 'manual' ? 'Manual clock' : clock() === 'session' ? 'Scheduled sessions · ' + label + ' per round' : 'Timed · ' + label)
-            + ' · ' + all.startingAp + ' AP initially, ' + all.apIncome + ' AP per round · Starting wood ' + all.startingWood + ' · Starting metal ' + all.startingMetal + ' · HP ' + all.startingHp + '/' + all.maxHp
+        text('setup-review', (clock() === 'daily' ? 'Daily campaign clock' : clock() === 'manual' ? 'Manual clock' : clock() === 'session' ? 'Scheduled sessions · ' + label + ' per round' : 'Timed · ' + label)
+            + (clock() === 'daily' ? ' · ' + all.apIncome + ' AP at first opening and each daily boundary' : ' · ' + all.startingAp + ' AP initially, ' + all.apIncome + ' AP per round') + ' · Starting wood ' + all.startingWood + ' · Starting metal ' + all.startingMetal + ' · HP ' + all.startingHp + '/' + all.maxHp
             + (config.economyVersion ? ' · Owned factories +' + all.production + '/round · Neutral allowance ' + all.neutralAllowance + ' each within ' + all.factoryCollectionRange + ' tiles' : '')
             + ' · Range ' + all.baseRange + '→' + all.maxRange + ' · ' + map.size.width + '×' + map.size.height
             + (game ? ' · Rules v' + game.settingsVersion : '')
@@ -246,8 +258,7 @@
             if (!dirty || force) {
                 baseline={...game.settings};
                 setFields(game.settings);
-                if (e('setup-clock')) e('setup-clock').value=game.clockMode || 'timed';
-                schedule.fill(game.sessionSchedule);
+                fillClock(game);
                 if (e('lobby-custom')) e('lobby-custom').checked=false;
                 map=game;mapPatch=undefined;presetPatch=undefined;
                 if (presetSelect) presetSelect.value=game.mapPreset || '';
@@ -290,10 +301,12 @@
     if(e('setup-preview-map'))e('setup-preview-map').onclick=()=>{if(previewMap())mark();};
     if(e('setup-clock'))e('setup-clock').onchange=mark;
     schedule.onChange(mark);
+    e('setup-daily-mode').onchange = e('setup-daily-time').onchange = mark;
     if(creating) {
+        schedule.fill({zone:Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'});
         e('setup-mode').onchange=()=>{
             if(mode()==='sandbox') { e('setup-role').value='controller'; e('setup-clock').value='manual'; }
-            else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='timed';
+            else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='daily';
             if(!browse()) {setFields(config.defaults);e('setup-map-json').value='';previewMap();}
             buttons();renderMap();review();
         };
@@ -308,7 +321,7 @@
             if(preset==='quick')setDuration(1);
             if (preset === 'demonstration') { presetPatch=undefined; presetSelect.value='riverlands-c'; e('setup-map-json').value = ''; previewMap(); }
             if(preset==='sandbox'||preset==='demonstration'){e('setup-role').value='controller';e('setup-clock').value='manual';}
-            else { e('setup-role').value='player'; e('setup-clock').value='timed'; }
+            else { e('setup-role').value='player'; e('setup-clock').value=preset==='quick'?'timed':'daily'; }
             buttons();renderMap();review();
         };
         if(mode()==='sandbox') {
@@ -327,14 +340,14 @@
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
                     clockMode:demo ? 'manual' : clock(), ...(demo ? { demonstration: e('demo-scenario').value } : {}), ...(clock() === 'session' && !demo ? { sessionSchedule: schedule.read() } : {}),
+                    ...(clock() === 'daily' && !demo ? { dailyConfig:dailyConfig() } : {}),
                     ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
                     playAsParticipant:!demo && e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
                 location.assign(result.url);
             }catch(error){ text('setup-feedback',error.message);busy=false;event.submitter.disabled=false; }
         };
     } else {
-        e('setup-clock').value=game.clockMode || 'timed';
-        schedule.fill(game.sessionSchedule);
+        fillClock(game);
         if (e('lobby-terminate')) e('lobby-terminate').onclick = async () => {
             const reason = e('lobby-termination-reason').value.trim();
             if (!reason) { text('setup-feedback', 'Enter a termination reason.'); return; }
@@ -358,7 +371,8 @@
                 const setup = {...payload,revision:editRevision,
                     ...(game.mode==='standard' && e('lobby-custom')?.checked ? {customize:true} : {}),
                     ...(clock()!==(game.clockMode || 'timed') ? {clockMode:clock()} : {}),
-                    ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {})};
+                    ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {}),
+                    ...(clock() === 'daily' ? { dailyConfig:dailyConfig() } : {})};
                 if (data.management) {
                     const reason = window.prompt('Reason for this administrative change');
                     if (!reason?.trim()) return;

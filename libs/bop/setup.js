@@ -7,6 +7,7 @@ const { adminCommand, changeSettings } = require('./admin');
 const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
 
 const council = require('./council');
+const daily = require('./daily_clock');
 const { presetMap } = require('./presets');
 
 function checkMap(state, map) {
@@ -19,7 +20,7 @@ function checkMap(state, map) {
 function lobbySettings(state, input) {
     requireRule(!state.demonstration, 'The demonstration preset has fixed lobby settings.', 409);
     requireRule(state.status === 'lobby', 'Settings are locked after the lobby starts.', 409);
-    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','mapPreset','customize','reset','clockMode','sessionSchedule'].includes(key)),
+    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','mapPreset','customize','reset','clockMode','sessionSchedule','dailyConfig'].includes(key)),
         'Unknown setup fields.');
     const { map, mapPreset, customize, reset, clockMode } = input;
     if (reset !== undefined) requireRule(reset === true, 'Confirm resetting the lobby defaults.');
@@ -28,7 +29,10 @@ function lobbySettings(state, input) {
 
     const mode = customize ? 'custom' : oldMode;
     const nextClock = clockMode ?? state.clockMode ?? 'timed';
-    requireRule(nextClock === 'timed' || mode === 'sandbox' && nextClock === 'manual' || mode !== 'standard' && nextClock === 'session', 'Choose a clock supported by this game mode.');
+    requireRule(nextClock === 'daily' || nextClock === 'timed' || mode === 'sandbox' && nextClock === 'manual' || mode !== 'standard' && nextClock === 'session', 'Choose a clock supported by this game mode.');
+    const previousDaily = state.dailyClock;
+    const dailyClock = nextClock === 'daily' ? input.dailyConfig ? daily.configuration(input.dailyConfig,Date.now()) : previousDaily : undefined;
+    requireRule(nextClock !== 'daily' || dailyClock, 'Configure daily campaign timing.');
     const previousSchedule = state.sessionSchedule;
     const schedule = nextClock === 'session' ? input.sessionSchedule === undefined ? previousSchedule : validateSchedule(input.sessionSchedule) : undefined;
     requireRule(nextClock !== 'session' || schedule && (mode === 'sandbox' || schedule.once.length || schedule.weekly.length),
@@ -44,7 +48,7 @@ function lobbySettings(state, input) {
     const changes = Object.fromEntries(Object.entries(next).filter(([name,value]) => state.settings[name] !== value));
     const old = Object.fromEntries(Object.keys(changes).map(name => [name,state.settings[name]]));
     if (!Object.keys(changes).length && newMap === state.map && mode === oldMode && nextClock === (state.clockMode || 'timed')
-        && JSON.stringify(schedule) === JSON.stringify(previousSchedule)) {
+        && JSON.stringify(schedule) === JSON.stringify(previousSchedule) && JSON.stringify(dailyClock) === JSON.stringify(previousDaily)) {
         return false;
     }
     const oldMap = newMap !== state.map ? { width: state.map.width, height: state.map.height } : undefined;
@@ -55,6 +59,8 @@ function lobbySettings(state, input) {
     else if (map !== undefined) delete state.mapPreset;
     state.mode = mode;
     if (clockMode !== undefined) state.clockMode = nextClock;
+    if (dailyClock) state.dailyClock = dailyClock;
+    else delete state.dailyClock;
     if (schedule) state.sessionSchedule = schedule;
     else delete state.sessionSchedule;
     state.settingsVersion++;
@@ -110,10 +116,10 @@ function reset(state, now) {
     const verifiedMap = makeMap({ ...snapshot.map, resourceSites: snapshot.map.factories });
     checkMap({ players: snapshot.players }, verifiedMap);
     const available = new Set(spawnCandidates(verifiedMap).map(key));
-    requireRule(['manual','timed','session'].includes(snapshot.clockMode) && snapshot.players.every(actor =>
+    requireRule(['manual','timed','session','daily'].includes(snapshot.clockMode) && snapshot.players.every(actor =>
         actor.position && available.delete(key(actor.position)) && Number.isSafeInteger(actor.hp)
         && actor.hp === snapshot.settings.startingHp && actor.range === snapshot.settings.baseRange
-        && actor.ap === snapshot.settings.startingAp && actor.wood === (snapshot.settings.startingWood ?? 0)
+        && actor.ap === (snapshot.clockMode === 'daily' ? 0 : snapshot.settings.startingAp) && actor.wood === (snapshot.settings.startingWood ?? 0)
         && actor.metal === (snapshot.settings.startingMetal ?? 0)),
         'The opening snapshot has invalid deployment or reserves.',409);
     validateSettings(snapshot.settings, {}, false, state.timingVersion, state.economyVersion);
@@ -121,7 +127,7 @@ function reset(state, now) {
     const names = new Map(state.players.map(actor => [actor.id,actor.name]));
     state.players = snapshot.players.map(actor => ({...actor,name:names.get(actor.id)}));
     Object.assign(state, { map: snapshot.map, settings: snapshot.settings, clockMode: snapshot.clockMode,
-        opening: snapshot.opening, sessionSchedule: snapshot.sessionSchedule, pending: {}, forts: [], loot: [], status: 'active', winner: null,
+        opening: snapshot.opening, sessionSchedule: snapshot.sessionSchedule, dailyClock:snapshot.dailyClock, pending: {}, forts: [], loot: [], status: 'active', winner: null,
         roundNumber: 0, startedAt: now, remainingMs: null, epoch: state.epoch + 1,
         settingsVersion: state.settingsVersion + 1 });
     if (snapshot.industry) state.industry = snapshot.industry;
@@ -138,7 +144,8 @@ function reset(state, now) {
     delete state.finishedAt;
     delete state.manualSession;
     state.sessionCheckAt = null;
-    if (state.clockMode === 'session') startSessionClock(state, now);
+    if (state.clockMode === 'daily') daily.initialize(state,now);
+    else if (state.clockMode === 'session') startSessionClock(state, now);
     else state.nextRoundAt = state.clockMode === 'timed' ? now + intervalMs(state) : null;
     const staging = stageDemonstration(state, now);
     return { old, new: { epoch: state.epoch, round: state.roundNumber, status: 'active' }, staging };
@@ -193,7 +200,7 @@ function sandboxControl(state,input,now) {
             break;
         }
         case 'clock': {
-            requireRule(['active','paused'].includes(state.status) && ['manual','timed','session'].includes(input.clockMode), 'Choose a clock mode in a running sandbox.');
+            requireRule(state.clockMode !== 'daily' && ['active','paused'].includes(state.status) && ['manual','timed','session'].includes(input.clockMode), 'Choose a clock mode in a running sandbox.');
             const old = { clockMode: state.clockMode, nextRoundAt: state.nextRoundAt, schedule: state.sessionSchedule, roundInterval: state.settings.roundInterval };
             const oldInterval = intervalMs(state);
             const remaining = state.clockMode === 'session'

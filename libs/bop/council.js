@@ -10,6 +10,8 @@ const limits = { awardRatio:[1,25],awardCap:[0,20],minorJurors:[1,25],majorJuror
     minorPercent:[1,99],majorPercent:[0,100],sessionRounds:[2,12],dropInterval:[2,24],dropLifetime:[1,12] };
 const config = c => ({ ...defaults,...c.rules });
 const billFor = (c,id) => ({ ...bills[id],...c.rules?.bills?.[id] });
+const eliminated = state => state.players.filter(player => player.hp === 0).map(player => player.id);
+const electorateFor = (state,window) => window.version === 2 ? eliminated(state) : window.electorate;
 const pool = (c,size) => c.policy.jury === false ? 0 : Math.min(config(c).awardCap,Math.floor(size/config(c).awardRatio));
 const actorId = /^[a-f0-9]{24}$/;
 const rewards = [
@@ -38,13 +40,13 @@ function initialize(state, options, seed = randomBytes(24).toString('hex')) {
 function open(state) {
     const c = state.council;
     if (!c?.policy.enabled || (c.activateAt || 0)>state.roundNumber) return;
-    const electorate = state.players.filter(p => p.hp === 0).map(p => p.id);
+    const electorate = eliminated(state);
     if (!c.jury) {
-        c.jury = { closes:state.roundNumber + 1, electorate, pool:pool(c,electorate.length) };
+        c.jury = { version:2, closes:state.roundNumber + 1, electorate, pool:pool(c,electorate.length) };
         if (c.jury.pool) result(state,{ type:'juryOpened', closes:c.jury.closes });
     }
     if (!c.session && c.policy.legislation !== false) {
-        c.session = { closes:state.roundNumber + config(c).sessionRounds, electorate, proposals:[], id:++c.sessionIndex };
+        c.session = { version:2, closes:state.roundNumber + config(c).sessionRounds, electorate, proposals:[], id:++c.sessionIndex };
         if (electorate.length >= config(c).minorJurors) result(state,{ type:'legislationOpened', closes:c.session.closes });
     }
 }
@@ -64,15 +66,17 @@ function credit(actor, resources) {
 function award(state) {
     const c = state.council;
     const living = new Set(state.players.filter(p => p.hp > 0).map(p => p.id));
+    const electorate = electorateFor(state,c.jury);
+    const available = c.jury.version === 2 ? pool(c,electorate.length) : c.jury.pool;
     const counts = new Map();
     for (const [juror, target] of Object.entries(c.secret.jury || {})) {
-        if (c.jury.electorate.includes(juror) && living.has(target)) counts.set(target, (counts.get(target) || 0) + 1);
+        if (electorate.includes(juror) && living.has(target)) counts.set(target, (counts.get(target) || 0) + 1);
     }
     const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
     const grants = [...counts].map(([actor, count]) => ({
-        actor, amount: Math.floor(count * c.jury.pool / total), remainder: count * c.jury.pool % total
+        actor, amount: Math.floor(count * available / total), remainder: count * available % total
     })).sort((a,b) => b.remainder - a.remainder);
-    let left = c.jury.pool - grants.reduce((sum, row) => sum + row.amount, 0);
+    let left = available - grants.reduce((sum, row) => sum + row.amount, 0);
     for (let index = 0; left && index < grants.length;) {
         const group = grants.filter(row => row.remainder === grants[index].remainder);
         if (!group[0].remainder || group.length > left) break;
@@ -87,7 +91,7 @@ function award(state) {
         player.ap += available;
         awards.find(row => row.actor === actor).amount = available;
     }
-    if (c.jury.pool) result(state, { type:'jury', awards:awards.filter(row => row.amount) });
+    if (available) result(state, { type:'jury', awards:awards.filter(row => row.amount) });
     delete c.secret.jury;
     delete c.jury;
 }
@@ -117,16 +121,19 @@ function schedule(state) {
 
 function enact(state) {
     const c = state.council;
-    const { electorate, proposals } = c.session;
-    const votes = Object.entries(c.secret.legislation || {});
+    const { proposals } = c.session;
+    const electorate = electorateFor(state,c.session);
+    const votes = Object.entries(c.secret.legislation || {}).filter(([juror,id]) => electorate.includes(juror)
+        && (c.session.version !== 2 || proposals.some(proposal => proposal.id === id)));
+    const turnout = c.session.version === 2 ? votes.length : electorate.length;
     const qualified = proposals.flatMap(proposal => {
         const bill = billFor(c,proposal.bill);
-        const support = votes.filter(([juror, id]) => electorate.includes(juror) && id === proposal.id).length;
+        const support = votes.filter(([, id]) => id === proposal.id).length;
         const { minimum, numerator, denominator, inclusive } = voteRule(c,proposal.bill);
-        const difference = support * denominator - electorate.length * numerator;
+        const difference = support * denominator - turnout * numerator;
         const enough = inclusive ? difference >= 0 : difference > 0;
         const targetValid = !proposal.target || state.players.some(p => p.id === proposal.target && p.hp > 0);
-        return c.policy.legislation !== false && !c.active && electorate.length >= minimum && enough && targetValid
+        return c.policy.legislation !== false && !c.active && electorate.length >= minimum && turnout > 0 && enough && targetValid
             && !c.disabled[proposal.bill] && (c.cooldowns[bill.group || proposal.bill] || 0) <= state.roundNumber
             && (proposal.bill !== 'shipment' || c.policy.events) ? [{ proposal, support }] : [];
     }).sort((a,b) => b.support - a.support);
@@ -238,10 +245,10 @@ function operate(state, actor, input) {
     if (action === 'proposal') {
         const session = c.session;
         const bill = Object.hasOwn(bills,input.bill) && billFor(c,input.bill);
-        check(!alive && session?.electorate.includes(actor.id) && bill && session.electorate.length >= voteRule(c,input.bill).minimum
+        check(!alive && session && electorateFor(state,session).includes(actor.id) && bill && electorateFor(state,session).length >= voteRule(c,input.bill).minimum
             && !c.disabled[input.bill] && (c.cooldowns[bill.group || input.bill] || 0) <= session.closes
             && !session.proposals.some(item => item.proposer === actor.id), 'This bill is not available to this juror.', 409);
-        const title = typeof input.title === 'string' ? input.title.trim() : '';
+        const title = session.version === 2 ? bill.name : typeof input.title === 'string' ? input.title.trim() : '';
         const argument = typeof input.argument === 'string' ? input.argument.trim() : '';
         check(title && title.length <= 80 && argument.length <= 600, 'Enter a title and an argument of up to 600 characters.');
         const targeted = input.bill === 'appropriation';
@@ -251,16 +258,16 @@ function operate(state, actor, input) {
         const proposal = { id, proposer:actor.id, bill:input.bill, title, argument,
             ...(targeted ? { target:input.target, material:input.material } : {}) };
         session.proposals.push(proposal);
-        return { details:{proposal:proposal.id,council:[{type:'proposalCreated',bill:proposal.bill,round:state.roundNumber}]},public:{} };
+        return { details:{proposal:proposal.id,council:[{type:'proposalCreated',bill:proposal.bill,closes:session.closes,round:state.roundNumber}]},public:{} };
     }
     const type = Object.hasOwn(ballotTypes,action) && ballotTypes[action];
     check(typeof type === 'string', 'Unknown council command.');
     const window = c[type === 'legislation' ? 'session' : type];
-    check(window?.electorate.includes(actor.id) && alive === (type === 'collective') && input.closes === window.closes,
+    check(window && electorateFor(state,window).includes(actor.id) && alive === (type === 'collective') && input.closes === window.closes,
         'This ballot is closed to this actor.', 409);
     const { choice } = input;
     const valid = type === 'collective' ? typeof choice === 'boolean' : type === 'jury'
-        ? c.jury.pool > 0 && state.players.some(p => p.id === choice && p.hp > 0)
+        ? (window.version === 2 ? pool(c,electorateFor(state,window).length) : window.pool) > 0 && state.players.some(p => p.id === choice && p.hp > 0)
         : window.proposals.some(proposal => proposal.id === choice);
     check(choice === null || valid, 'Invalid ballot choice.');
     (c.secret[type] ||= {})[actor.id] = choice;
@@ -461,13 +468,15 @@ function view(state, actor) {
     if (!c) return undefined;
     const id = actor?.id;
     const { jury, session, collective } = c;
+    const juryIds = jury && electorateFor(state,jury);
+    const sessionIds = session && electorateFor(state,session);
     return { policy:c.policy, rules:config(c), activateAt:c.activateAt, active:c.active, drop:c.drop, upcoming:c.upcoming, cooldowns:c.cooldowns, disabled:c.disabled,
         results:c.results, collectiveAfter:c.collectiveAfter,
         victory: victoryProgress(state),
         legislationRequirements:Object.fromEntries(Object.keys(bills).map(id=>[id,voteRule(c,id)])),
-        jury:jury && { closes:jury.closes, pool:jury.pool, size:jury.electorate.length, eligible:jury.electorate.includes(id), own:c.secret.jury?.[id] },
-        session:session && { closes:session.closes, size:session.electorate.length, proposals:session.proposals,
-            eligible:session.electorate.includes(id), own:c.secret.legislation?.[id] },
+        jury:jury && { closes:jury.closes, pool:jury.version === 2 ? pool(c,juryIds.length) : jury.pool, size:juryIds.length, eligible:juryIds.includes(id), own:juryIds.includes(id) ? c.secret.jury?.[id] : undefined },
+        session:session && { closes:session.closes, size:sessionIds.length, proposals:session.proposals, castVotes:session.version === 2,
+            eligible:sessionIds.includes(id), own:sessionIds.includes(id) ? c.secret.legislation?.[id] : undefined },
         collective:collective && { closes:collective.closes, eligible:collective.electorate.includes(id), own:c.secret.collective?.[id] },
         report:state.status === 'finished' && c.policy.stats ? c.stats : undefined };
 }
@@ -483,7 +492,8 @@ function validateSecret(state, secret) {
     check(c?.version === 1 && secret && Object.keys(secret).every(type => ['jury','legislation','collective'].includes(type)),
         'Invalid council backup.');
     for (const [type, votes] of Object.entries(secret)) {
-        const electorate = c[type === 'legislation' ? 'session' : type]?.electorate;
+        const window = c[type === 'legislation' ? 'session' : type];
+        const electorate = window && electorateFor(state,window);
         check(votes && typeof votes === 'object' && !Array.isArray(votes) && Object.entries(votes).every(([id, choice]) =>
             electorate?.includes(id) && (choice === null || (type === 'collective' ? typeof choice === 'boolean'
                 : actorId.test(choice) && (type === 'jury' ? state.players.some(p => p.id === choice)
@@ -497,7 +507,7 @@ function invalidateElectorate(state,id) {
     if (!c) return;
     cancelCollective(state);
     for (const [kind,window] of [['jury',c.jury],['legislation',c.session]]) {
-        if (!window?.electorate.includes(id)) continue;
+        if (!window || window.version !== 2 && !window.electorate.includes(id)) continue;
         window.electorate = window.electorate.filter(actor=>actor!==id);
         delete c.secret[kind]?.[id];
         if (kind === 'jury') window.pool = pool(c,window.electorate.length);

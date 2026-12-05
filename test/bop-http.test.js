@@ -603,8 +603,10 @@ test('scheduled play survives persisted catch-up and locks competitive timing fo
         createUser('session-' + name + '@example.test', 'integration-test-password', name === 'observer')));
     const [owner, player, admin] = [client(), client(), client()];
     await Promise.all([[owner, host], [player, guest], [admin, observer]].map(([request, account]) => signIn(request, account.email)));
-    const body = { zone: 'Asia/Singapore', duration: 120, weekly: [], once: [
-        { start: '2026-12-05T19:00' }, { start: '2026-12-06T19:00' }
+    const future = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0,10);
+    const [firstDate, nextDate] = [future(3),future(4)];
+    const body = { zone:'Asia/Singapore', duration:120, weekly:[], once:[
+        { start:firstDate + 'T19:00' }, { start:nextDate + 'T19:00' }
     ] };
     const create = await owner('/game', 'POST', { name: 'Scheduled fixture', mode: 'custom', clockMode: 'session',
         duration: { value: 30, unit: 'minutes' }, sessionSchedule: body });
@@ -620,10 +622,10 @@ test('scheduled play survives persisted catch-up and locks competitive timing fo
         confirm:true,setup:{sessionSchedule:{...body,duration:90}}})).status).toBe(200);
     expect((await owner(endpoint + '/setup', 'PATCH', { revision: 2, sessionSchedule: body })).status).toBe(409);
     expect((await owner(endpoint + '/setup', 'PATCH', { revision: 3, sessionSchedule: body })).status).toBe(200);
-    const beginning = clock.resolveLocal('2026-12-05T18:30', body.zone);
+    const beginning = clock.resolveLocal(firstDate + 'T18:30', body.zone);
     // Hold the wall clock constant in the disposable database, then race two fresh reads after both windows.
     await transition(id, { revision: 4, clock: () => beginning, action: 'start', apply: state => { start(state, beginning); } });
-    const ending = clock.resolveLocal('2026-12-06T22:00', body.zone);
+    const ending = clock.resolveLocal(nextDate + 'T22:00', body.zone);
     const settled = await Promise.all([1, 2, 3].map(() => transition(id, { clock: () => ending })));
     expect(settled.map(game => game.bop.roundNumber)).toEqual([8, 8, 8]);
     expect(settled[0].bop.players.map(actor => actor.ap)).toEqual([9, 9]);
@@ -880,6 +882,7 @@ test('private ballots remain revision-neutral, sealed across recovery and isolat
         const after = await Game.findById(id).lean();
         expect(after.bop.roundNumber).toBe(2);
         expect(after.bop.council.results.filter(event => event.type === 'jury')).toEqual([
+            {type:'jury',round:1,awards:[]},
             {type:'jury',round:2,awards:[{actor:ownVote.choice,amount:1}]}
         ]);
         const claims = await Promise.all(browsers.slice(0,2).map(browser =>
@@ -1022,4 +1025,75 @@ test('fictional sandbox controllers can save plans in a separate owned scope acr
     expect(reset.epoch).toBe(state.epoch+1);
     expect((await owner(plans+'/'+saved.id)).json().baseline.epoch).toBe(state.epoch);
     expect((await owner(plans,'POST',{name:'Invalid epoch',notes:'',baseline:{...baseline,epoch:999},commands:[]})).status).toBe(400);
+});
+
+test('daily campaign host and participating admin share revisioned timing without leaking ballot or plan data', async () => {
+    const { transition } = require('../libs/bop/store');
+    const { eliminate } = require('../libs/bop/actions');
+    const OperatorEvent = require('../models/OperatorEvent');
+    const [host,staff,juror] = await Promise.all(['daily-host','daily-staff','daily-juror'].map((name,index)=>
+        createUser(name+'@example.test','integration-test-password',index===1)));
+    const [owner,admin,member]=[client(),client(),client()];
+    await Promise.all([[owner,host],[admin,staff],[member,juror]].map(([request,account])=>signIn(request,account.email)));
+    const config={mode:'manual',apTime:'00:00',schedule:{zone:'UTC',duration:60,weekly:[],once:[]}};
+    const created=await owner('/game','POST',{name:'Daily shared commissioning',mode:'custom',clockMode:'daily',dailyConfig:config,settings:{apIncome:2}});
+    expect(created.status).toBe(302);
+    const id=created.location.split('=').at(-1), path='/game/'+id, adminPath='/admin/games/'+id;
+    const code=(await owner(path)).json().inviteCode;
+    await admin('/game/player','POST',{gameId:code,displayName:'Staff player'});
+    await member('/game/player','POST',{gameId:code,displayName:'Juror'});
+    let latest=(await owner(path)).json();
+    expect((await owner(path+'/start','PATCH',{revision:latest.revision})).status).toBe(204);
+    latest=(await owner(path)).json();
+    expect(latest.roundNumber).toBe(0);
+    expect(latest.players.find(actor=>actor.user_id===host.id).ap).toBe(0);
+    expect((await member(path+'/timing')).status).toBe(404);
+    expect((await owner(adminPath+'/timing')).status).toBe(403);
+    expect((await admin(adminPath+'/timing')).json().revision).toBe(latest.revision);
+    const open={operation:'open',reason:'Start session',revision:latest.revision,confirm:true};
+    expect((await owner(path+'/timing','POST',open,false)).status).toBe(403);
+    const both=await Promise.all([owner(path+'/timing','POST',open),admin(adminPath+'/timing','POST',open)]);
+    expect(both.map(result=>result.status).sort()).toEqual([200,409]);
+    latest=(await owner(path)).json();
+    expect(latest.roundNumber).toBe(1);
+    expect(latest.players.find(actor=>actor.user_id===host.id).ap).toBe(2);
+    const closed=await admin(adminPath+'/timing','POST',{...open,operation:'close',revision:latest.revision});
+    expect(closed.status).toBe(200);
+    expect(closed.json().clock.open).toBe(false);
+    expect(await OperatorEvent.countDocuments({subject:id,action:'game:campaignTiming',status:'applied'})).toBeGreaterThan(0);
+    expect((await owner(path+'/action','POST',{action:'upgrade',revision:closed.json().revision})).status).toBe(409);
+    await transition(id,{apply:state=>{
+        state.council.rules={awardRatio:1,minorJurors:1};
+        eliminate(state,state.players.find(actor=>actor.user===juror.id));
+        return {};
+    },action:'test:eliminate'});
+    latest=(await member(path)).json();
+    expect(latest.notifications).toEqual(expect.arrayContaining([expect.objectContaining({action:'juryOpened'})]));
+    const ballot={action:'juryVote',choice:(await owner(path)).json().players.find(actor=>actor.user_id===host.id)._id,
+        closes:latest.council.jury.closes,revision:latest.revision};
+    expect((await owner(path+'/council','POST',ballot)).status).toBe(409);
+    expect((await member(path+'/council','POST',ballot)).json().council.jury.own).toBe(ballot.choice);
+    expect((await admin(path+'/council')).json().council.jury).not.toHaveProperty('own');
+
+    const previous=process.env.BOP_BACKUP_KEY;
+    process.env.BOP_BACKUP_KEY='disposable-daily-backup-verification';
+    try {
+        const download=await admin(adminPath+'/backup');
+        expect(download.status).toBe(200);
+        const backup=download.json();
+        const restored=await admin('/backup/recover','POST',{backup,confirm:true,sourceRevision:latest.revision,reason:'Daily recovery verification'});
+        expect(restored.status).toBe(201);
+        const recovered=restored.json().url;
+        const recoveredId=recovered.split('/').at(-1);
+        const resume=await admin(recovered+'/control','POST',{action:'resume',confirm:true,reason:'Verify the restored date ledger',revision:latest.revision});
+        expect(resume.status).toBe(200);
+        const fresh=(await member('/game/'+recoveredId)).json();
+        expect(fresh.roundNumber).toBe(1);
+        expect(fresh.daily.lastCreditDate).toBe(latest.daily.lastCreditDate);
+        expect(fresh.council.jury.own).toBe(ballot.choice);
+        expect(fresh.daily.open).toBe(false);
+    } finally {
+        if (previous === undefined) delete process.env.BOP_BACKUP_KEY;
+        else process.env.BOP_BACKUP_KEY=previous;
+    }
 });

@@ -17,6 +17,9 @@
             <% if (game.bop.nextRoundAt) { %> · Next boundary <time datetime="<%= new Date(game.bop.nextRoundAt).toISOString() %>"><%= new Date(game.bop.nextRoundAt).toISOString() %></time><% } %>
         </p>
     </header>
+    <% if (playerView.daily && ['active','paused'].includes(game.bop.status)) { %>
+    <%- include('../../partials/game/campaign-timing.ejs', { endpoint:'/admin/games/'+game._id+'/timing', privileged:true }) %>
+    <% } %>
     <div class="bop-layout">
         <div>
             <div id="admin-map-tools" class="map-toolbar">
@@ -52,7 +55,7 @@
                 </details>
             <% } %>
             <% if (game.bop.status === 'active' || game.bop.status === 'paused') { %>
-                <% if (game.bop.status === 'active') { %>
+                <% if (game.bop.status === 'active' && !playerView.daily) { %>
                 <button type="button" data-admin="forceRound">Advance one round</button>
                 <% } %>
                 <button type="button" data-admin="<%= game.bop.status === 'active' ? 'pause' : 'resume' %>"><%= game.bop.status === 'active' ? 'Pause' : 'Resume' %></button>
@@ -95,7 +98,7 @@
             <%- include('../../partials/game/admin-commands.ejs', { adminGameId:game._id, adminRevision:game.bop.revision,
                 adminRound:game.bop.roundNumber, adminName:game.name,
                 available:[...(!game.bop.council ? ['councilInitialize'] : ['councilRules','councilOverride']),
-                    'clock','restoreActor','correction',...(game.bop.mode === 'sandbox' ? ['reset'] : [])] }) %>
+                    ...(playerView.daily ? [] : ['clock']),'restoreActor','correction',...(game.bop.mode === 'sandbox' ? ['reset'] : [])] }) %>
             <% } %>
             <button type="button" data-admin="delete">Delete game</button>
             </section>
@@ -137,6 +140,8 @@
 <script src="/js/game-engine/range-rules.js"></script>
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
+<script src="/js/game/bop-session-form.js"></script>
+<script src="/js/game/bop-campaign-clock.js"></script>
 <script src="/js/game/bop-admin.js"></script>
 <script src="/js/game/bop-council-controls.js"></script>
 <script src="/js/game/bop-admin-commands.js"></script>

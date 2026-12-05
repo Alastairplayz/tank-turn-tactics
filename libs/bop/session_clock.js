@@ -26,7 +26,7 @@ function localParts(at, zone) {
 function asUtc(p) { return Date.UTC(p.year, p.month - 1, p.day, p.hour || 0, p.minute || 0); }
 function dateKey(at) { return new Date(at).toISOString().slice(0, 10); }
 
-function resolveLocal(value, zone) {
+function resolveLocal(value, zone, daily = false) {
     const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(value);
     requireClock(match, 'Use a local date and time such as 2026-12-05T19:00.');
     const [year, month, date, hour, min] = match.slice(1).map(Number);
@@ -38,6 +38,21 @@ function resolveLocal(value, zone) {
         return asUtc(localParts(sample, zone)) - sample;
     }));
     const matches = [...offsets].map(offset => point - offset).filter(time => asUtc(localParts(time, zone)) === point);
+    if (daily) {
+        if (matches.length) return Math.min(...matches);
+        // A skipped wall time is credited at the first valid minute that day.
+        let first;
+        for (const offset of offsets) {
+            const sample = point - offset;
+            for (let time = sample - 180 * minute; time <= sample + 180 * minute; time += minute) {
+                const civil = asUtc(localParts(time, zone));
+                if (dateKey(civil) === dateKey(point) && civil >= point && (!first || civil < first.civil || civil === first.civil && time < first.time)) {
+                    first = {time,civil};
+                }
+            }
+        }
+        return first?.time;
+    }
     requireClock(matches.length === 1, 'Local time ' + value + ' is ambiguous or does not exist in ' + zone + '.');
     return matches[0];
 }
@@ -194,4 +209,4 @@ function openManualWindow(state, now, duration) {
     return state.manualSession;
 }
 
-module.exports = { validateSchedule, resolveLocal, view, measure, startSessionClock, reschedule, settleSession, openManualWindow };
+module.exports = { validateSchedule, resolveLocal, view, measure, startSessionClock, reschedule, settleSession, openManualWindow, windows, localParts, asUtc, dateKey };

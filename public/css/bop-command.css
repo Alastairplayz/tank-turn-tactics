@@ -91,3 +91,32 @@ body.bop-command, body.bop-observer-command {
     .bop-command .political-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .bop-command .political-tabs button { margin: 0; width: 100%; }
 }
+.campaign-clock-summary { padding: .55rem .75rem; border-inline-start: 3px solid #d1ae65; background: #26231d; color: #f0e1be; overflow-wrap: anywhere; }
+.campaign-timing > summary, .bill-catalog > summary { cursor: pointer; min-height: 44px; padding-block: .65rem; }
+.campaign-timing form { display: grid; gap: .5rem; }
+.campaign-timing form :is(fieldset, input, textarea, select) { min-width: 0; max-width: 100%; }
+.campaign-timing form fieldset { display: grid; gap: .55rem; }
+.campaign-timing form :is(button, input:not([type=checkbox]), select) { min-height: 44px; }
+.campaign-timing .political-choices { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; }
+.council-juror .workspace-tabs[aria-label="Live workspace"]:not(:has([data-live-tab="controls"])) { display: none; }
+.council-juror .juror-section { border-top: 1px solid #55534c; margin-block: 1rem; padding-block: .65rem; }
+.council-juror #juror-tile { padding: .65rem; border-inline-start: 3px solid #d1ae65; background: #24231f; }
+.bop-command .bill-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 15rem),1fr)); gap: .55rem; }
+@media (max-width: 850px) {
+    .council-juror #live-orders-anchor { order: 0; }
+}
+.campaign-clock-strip:not([hidden]) { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; background: #55534c; border: 1px solid #55534c; border-radius: .35rem; overflow: hidden; margin-block: .75rem; }
+.campaign-clock-strip > * { padding: .65rem .75rem; background: #1b1b1b; overflow-wrap: anywhere; }
+.campaign-clock-strip span { display: block; font-size: .82rem; color: #c6c1b5; }
+.campaign-clock-strip [data-clock-gate] { color: #edcb83; }
+.campaign-clock-strip p { grid-column: 1 / -1; margin: 0; color: #d4ccba; }
+.council-juror .bop-layout { grid-template-columns: minmax(0,1.08fr) minmax(0,1fr); }
+.council-juror .council-panel .juror-section { border: 1px solid #55534c; border-radius: .35rem; padding: .85rem; }
+.council-juror .juror-section > h3 { margin-top: 0; }
+.council-juror .juror-identity { font-size: .82rem; font-weight: 700; color: #edcb83; }
+.juror-candidates { display: grid; gap: .35rem; grid-template-columns: repeat(2,minmax(0,1fr)); margin-block: .55rem; }
+.juror-candidates button { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+    .campaign-clock-strip:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .campaign-clock-strip [data-clock-next] { grid-column: span 1; }
+}
