@@ -22,8 +22,9 @@ async function preparePortrait(buffer) {
 
 async function portraitOwners(game) {
     const ids = game.bop.players.map(player => player.user).filter(Boolean);
-    const accounts = await User.find({ _id: { $in: ids }, 'portrait.id': { $exists: true } }).select('_id').lean();
-    return new Set(accounts.map(account => String(account._id)));
+    const accounts = await User.collection.find({ _id: { $in: ids.map(id => new User.db.base.Types.ObjectId(id)) },
+        'portrait.id': { $type:'string' } }, { projection:{ 'portrait.id':1 } }).toArray();
+    return new Map(accounts.map(account => [String(account._id),account.portrait.id]));
 }
 
 module.exports = { preparePortrait, portraitOwners, MAX_UPLOAD };

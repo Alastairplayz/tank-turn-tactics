@@ -1,0 +1,67 @@
+{
+  "id": "crossford",
+  "width": 11,
+  "height": 11,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    "FFF..R..F..",
+    "FFFF.RFFFFF",
+    "FFF..B..F..",
+    ".F..RR..M..",
+    ".M..R..MMM.",
+    "MMM.RR..MF.",
+    ".MF..RR..F.",
+    ".FFF..R.FFF",
+    "FFFFFMBB.F.",
+    ".FFFMMMR.F.",
+    "..F..MRR..."
+  ],
+  "resourceSites": [
+    {
+      "x": 8,
+      "y": 1,
+      "resource": "wood"
+    },
+    {
+      "x": 2,
+      "y": 8,
+      "resource": "wood"
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "resource": "wood"
+    },
+    {
+      "x": 9,
+      "y": 7,
+      "resource": "metal"
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "resource": "metal"
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

@@ -13,6 +13,22 @@
     let baseline = game ? { ...game.settings } : { ...config.defaults };
     let map = game || mapData(data.map);
     let mapPatch;
+    const presetSelect = e('setup-map-preset');
+    const planned = document.createElement('input');
+    const presets = config.presets || [];
+    if (presetSelect) {
+        for (const item of presets) presetSelect.add(new Option(item.name + ' · ' + item.template.width + '×' + item.template.height + ' · ' + item.min + '–' + item.max, item.id));
+        presetSelect.value = game?.mapPreset || (creating ? 'riverlands-c' : '');
+        if (creating) {
+            planned.type = 'number';
+            planned.min = 2;
+            const label = document.createElement('label');
+            label.append('Planned participants (optional) ', planned);
+            presetSelect.parentElement.after(label);
+            planned.oninput = () => renderMap();
+        }
+    }
+    let presetPatch;
     let dirty = false;
     let editRevision = game?.revision;
     let selected;
@@ -74,6 +90,7 @@
         const diff = [...Object.entries(settings).map(([key,value]) => key + ' ' + (baseline[key] ?? '—') + ' → ' + value)];
         if (duration) diff.push('round duration → ' + label);
         if (mapPatch) diff.push('custom map');
+        if (presetPatch) diff.push('battlefield → ' + presets.find(item => item.id === presetPatch).name);
         if (game && clock() !== game.clockMode) diff.push('clock → ' + clock());
         const changedOnServer = game && dirty ? Object.entries(game.settings).filter(([key,value]) => baseline[key] !== value)
             .map(([key,value]) => key + ' ' + value) : [];
@@ -98,7 +115,16 @@
         const factories = new Set(map.factories.map(tileKey));
         const capacity = map.terrainRows.reduce((sum,row,y) => sum + [...row].filter((type,x) =>
             ['.','F'].includes(type) && !factories.has(tileKey({x,y}))).length,0);
-        const label = mapPatch ? 'Custom map preview' : 'Current map';
+        const chosen = presets.find(item => item.id === (presetPatch || (!mapPatch && (game?.mapPreset || (creating ? 'riverlands-c' : '')))));
+        const label = mapPatch ? 'Custom map preview' : chosen?.name ?? 'Current map';
+        const sandboxCount = creating && mode() === 'sandbox' ? (e('setup-preset').value === 'demonstration' ? 20
+            : e('setup-actors').value.split(/\r?\n/).filter(name => name.trim()).length + Number(e('setup-role').value === 'player')) : 0;
+        const count = game?.players.length ?? (planned.valueAsNumber || sandboxCount);
+        const recommended = count ? presets.find(item => count <= item.max) || presets.at(-1) : presets.find(item => item.id === 'riverlands-c');
+        const wood = map.factories.filter(site => site.resource === 'wood').length;
+        text('setup-map-advice', (count ? count + ' participants · ' : '') + (recommended ? 'Recommended ' + recommended.name : '')
+            + (count > 25 || chosen && count > chosen.max ? ' · High density for the selected map' : '')
+            + ' · ' + wood + ' wood / ' + (map.factories.length - wood) + ' metal');
         text('setup-map-count',label + ' · ' + map.size.width + '×' + map.size.height + ' · ' + capacity + ' eligible spawn tiles');
         drawBopMap(board,{ ...map, players:(game?.players || []).map(player => ({...player,alive:Boolean(player.position)})) }, {
             selected,onSelect: data.game?.controller ? tile => { selected=tile; text('lobby-spawn','Selected ' + coordinateLabel(tile));renderMap(); } : undefined
@@ -107,7 +133,11 @@
     function previewMap() {
         const raw = e('setup-map-json')?.value.trim();
         try {
-            if (!raw) { mapPatch=undefined; map=game || mapData(data.map); }
+            if (!raw) {
+                mapPatch = undefined;
+                const preset = presets.find(item => item.id === presetPatch);
+                map = preset ? mapData(preset.template) : game || mapData(data.map);
+            }
             else {
                 const next = JSON.parse(raw);
                 if (!Number.isInteger(next?.width) || !Number.isInteger(next?.height)
@@ -121,7 +151,7 @@
                         || !['.','F','M'].includes(next.terrainRows[site.y]?.[site.x]) || used.has(tileKey(site))) throw new Error('Factory sites must be unique valid land tiles.');
                     used.add(tileKey(site));
                 }
-                mapPatch=next; map=mapData(next);
+                mapPatch=next; presetPatch=undefined; if (presetSelect) presetSelect.value=''; map=mapData(next);
             }
             selected=null;
             text('setup-map-error','');
@@ -137,7 +167,10 @@
             e('ordinary-sandbox-actors').hidden = demo;
             e('create-advanced-rules').hidden = demo;
             e('setup-role').disabled = demo;
+            e('setup-council-policy').hidden = demo;
         }
+        if (presetSelect) presetSelect.disabled = demo || !editable();
+        if (creating) planned.disabled = demo;
         const clockSelect = e('setup-clock');
         if (creating) clockSelect.disabled = demo;
         clockSelect.querySelector('[value="manual"]').disabled = mode() !== 'sandbox';
@@ -163,6 +196,13 @@
         const rows = game.players.map(player => {
             const row = document.createElement('li');
             row.textContent = player.name + (player.fictional ? ' · fictional' : '') + (player.position ? ' · Spawn ' + coordinateLabel(player.position) : '');
+            if (player.portrait) {
+                const picture = document.createElement('img');
+                picture.src = player.portrait;
+                picture.alt = '';
+                picture.className = 'lobby-portrait';
+                row.prepend(picture);
+            }
             if (player.user_id && player.user_id === game.user_id) {
                 const rename = document.createElement('button');
                 rename.type='button'; rename.textContent='Rename';
@@ -195,15 +235,23 @@
             if(!response.ok) throw new Error('Could not refresh the lobby.');
             const latest=await response.json();
             if(latest.hasStarted) return location.reload();
-            if(!force && latest.revision===game.revision) return;
+            if (!force && latest.revision === game.revision) {
+                if (latest.players.some((player,index) => player.portrait !== game.players[index]?.portrait)) {
+                    game.players = latest.players;
+                    renderRoster();
+                }
+                return;
+            }
             game=latest;
+            window.dispatchEvent(new CustomEvent('bop-council-revision',{detail:game.revision}));
             if (!dirty || force) {
                 baseline={...game.settings};
                 setFields(game.settings);
                 if (e('setup-clock')) e('setup-clock').value=game.clockMode || 'timed';
                 schedule.fill(game.sessionSchedule);
                 if (e('lobby-custom')) e('lobby-custom').checked=false;
-                map=game;mapPatch=undefined;
+                map=game;mapPatch=undefined;presetPatch=undefined;
+                if (presetSelect) presetSelect.value=game.mapPreset || '';
                 if(e('setup-map-json'))e('setup-map-json').value='';
                 editRevision=game.revision;
             }
@@ -220,8 +268,16 @@
         if (e('setup-map-json') && !previewMap()) return null;
         const { settings,duration,invalid }=collect();
         if (invalid) { enterEdit(invalid);text('setup-feedback','Correct the highlighted rule.');return null; }
-        return browse() ? {settings,...(duration?{duration}:{}),...(mapPatch?{map:mapPatch}:{})} : {};
+        const mapChoice = presetPatch ? { mapPreset:presetPatch } : {};
+        return browse() ? {settings,...(duration?{duration}:{}),...(mapPatch?{map:mapPatch}:mapChoice)} : mapChoice;
     }
+    if (presetSelect) presetSelect.onchange = () => {
+        const value = presetSelect.value;
+        presetPatch = value && value !== game?.mapPreset ? value : undefined;
+        if (e('setup-map-json')) e('setup-map-json').value = '';
+        previewMap();
+        mark();
+    };
     fields.forEach(field => field.oninput=mark);
     if(e('setup-unit'))e('setup-unit').onchange=()=>{
         const input=e('rule-roundInterval');
@@ -237,25 +293,31 @@
     schedule.onChange(mark);
     if(creating) {
         e('setup-mode').onchange=()=>{
+            e('setup-council-enabled').checked=mode()==='standard';
             if(mode()==='sandbox') { e('setup-role').value='controller'; e('setup-clock').value='manual'; }
             else if (mode() === 'standard' || clock() === 'manual') e('setup-clock').value='timed';
             if(!browse()) {setFields(config.defaults);e('setup-map-json').value='';previewMap();}
-            buttons();review();
+            buttons();renderMap();review();
         };
-        e('setup-role').onchange=buttons;
+        e('setup-role').onchange=()=>{buttons();renderMap();};
+        e('setup-actors').oninput=renderMap;
         document.querySelectorAll('[data-duration]').forEach(click=>click.onclick=()=>{setDuration(Number(click.dataset.duration));mark();});
         e('setup-preset').onchange=()=>{
             const preset=e('setup-preset').value;
             if(!preset)return;
             e('setup-mode').value=preset==='quick'?'custom':preset==='demonstration'?'sandbox':preset;
             setFields(config.defaults);
+            e('setup-council-enabled').checked=mode()==='standard';
             if(preset==='quick')setDuration(1);
-            if (preset === 'demonstration') { e('setup-map-json').value = ''; previewMap(); }
+            if (preset === 'demonstration') { presetPatch=undefined; presetSelect.value='riverlands-c'; e('setup-map-json').value = ''; previewMap(); }
             if(preset==='sandbox'||preset==='demonstration'){e('setup-role').value='controller';e('setup-clock').value='manual';}
             else { e('setup-role').value='player'; e('setup-clock').value='timed'; }
-            buttons();review();
+            buttons();renderMap();review();
         };
-        if(mode()==='sandbox')e('setup-role').value='controller';
+        if(mode()==='sandbox') {
+            e('setup-role').value='controller';
+            e('setup-council-enabled').checked=false;
+        }
         e('game-setup-form').onsubmit=async event=>{
             event.preventDefault();
             if(busy)return;
@@ -268,6 +330,8 @@
                 const sandbox=mode()==='sandbox';
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
+                    ...(!demo ? { councilPolicy:Object.fromEntries(['enabled','events','collective','stats']
+                        .map(field => [field,e('setup-council-'+field).checked])) } : {}),
                     clockMode:demo ? 'manual' : clock(), ...(demo ? { demonstration: e('demo-scenario').value } : {}), ...(clock() === 'session' && !demo ? { sessionSchedule: schedule.read() } : {}),
                     ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
                     playAsParticipant:!demo && e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
@@ -330,6 +394,7 @@
             }catch(error){text('setup-feedback',error.message);await poll();}
         });
         renderRoster();
+        window.addEventListener('bop-portrait-change',() => poll());
         setInterval(()=>{if(!busy)poll();},3000);
         window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
     }

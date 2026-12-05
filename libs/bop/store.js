@@ -4,12 +4,14 @@ const { record, settleRounds } = require('./lifecycle');
 
 const VERSION = 'bop-002';
 
-async function transition(gameId, { authorize, actor, action, apply, revision, clock = Date.now } = {}) {
+async function transition(gameId, { authorize, actor, action, apply, revision, privateWrite = false, clock = Date.now } = {}) {
     for (let attempt = 0; attempt < 12; attempt++) {
         const game = await Game.findOne({ _id: gameId, ruleset: VERSION }).lean();
         if (!game) throw new GameError('Game unavailable.', 404);
         const state = game.bop;
         state.pending ||= {};
+        const councilSequence = state.council?.sequence;
+        const previousStatus = state.status;
         if (authorize) authorize(state, game);
         const now = clock();
 
@@ -21,15 +23,17 @@ async function transition(gameId, { authorize, actor, action, apply, revision, c
                 throw new GameError('The game changed. Refresh and try again.', 409);
             }
             if (!apply) return game;
-            const previousStatus = state.status;
             const event = apply(state, now, game);
-            if (previousStatus !== 'finished' && state.status === 'finished') state.finishedAt = now;
             if (event === false) return game;
-            record(state, now, actor, action, event?.details || {}, event?.public);
+            if (!privateWrite) record(state, now, actor, action, event?.details || {}, event?.public);
         }
 
-        const before = state.revision++;
-        const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before };
+        if (previousStatus !== 'finished' && state.status === 'finished') state.finishedAt = now;
+        const before = state.revision;
+        if (!due && privateWrite) state.council.sequence++;
+        else state.revision++;
+        const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before,
+            ...(councilSequence === undefined ? {} : { 'bop.council.sequence':councilSequence }) };
         const result = await Game.updateOne(match, { $set: {
             bop: state, hasStarted: Number.isSafeInteger(state.startedAt),
             startedAt: state.startedAt === null ? null : new Date(state.startedAt),

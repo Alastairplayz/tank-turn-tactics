@@ -16,6 +16,8 @@
     const self = () => controller ? game.players.find(player => player._id === actorId) || game.players[0]
         : game.players.find(player => player.user_id === game.user_id);
     const endpoint = '/game/' + game._id + (controller ? '/sandbox' : '');
+    const rules = () => game.effectiveSettings || game.settings;
+    const world = () => game.effectiveSettings ? { ...game, settings:rules() } : game;
     const { inRange } = rangeRules;
     const { same } = bopPath;
     let selected = self().position || { x: 0, y: 0 };
@@ -32,6 +34,10 @@
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
     const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
     const targetModes = ['attack', 'transferBundle'];
+    const councilElement = section.querySelector('[data-live-pane="council"]');
+    const renderCouncil = councilElement && councilPanel(councilElement, () => game, self, endpoint, controller,
+        tile => locatePosition(tile,true), () => refresh(true));
+    let juror = false;
     const inbox = commandInbox(() => game, self, controller, position => locatePosition(position, true));
     let dismissedOutcome;
     const hasDraft = () => steps.length > 0 || queued !== null || targetModes.includes(mode);
@@ -59,7 +65,7 @@
         if (!self().position || !requested) return null;
         if (mode === 'move') {
             if (!steps.length) return null;
-            const trace = bopPath.trace(game, self().position, steps, self());
+            const trace = bopPath.trace(world(), self().position, steps, self());
             return trace.error ? { cost: {}, reason: 'Step ' + (trace.index + 1) + ': ' + trace.error }
                 : { action: mode, title: 'Move to ' + coordinateLabel(steps.at(-1)), path: steps, trace,
                     steps: steps.map((step, i) => ({ ...step, cost: trace.costs[i] })), cost: { ap: trace.ap, wood: trace.wood } };
@@ -80,12 +86,15 @@
             return { ...args, amount: quantity, cost: { ap: quantity * game.settings.attackCost } };
         }
         const amounts = bopRules.bundleAmounts(Object.fromEntries(['ap','wood','metal'].map(field => [field, amount('live-send-' + field)])));
+        if (game.council?.active?.bill === 'embargo' && (amounts?.wood || amounts?.metal)) {
+            return { ...args, reason:'The materials embargo allows AP-only transfers.' };
+        }
         return amounts ? { ...args, amounts, cost: amounts } : { ...args, reason: 'Enter at least one positive whole transfer amount.' };
     }
 
     function secondary() {
         const player = self();
-        const settings = game.settings;
+        const settings = rules();
         const site = siteAt();
         const on = same(player.position, selected);
         const ownFort = game.forts.some(fort => same(fort, player.position));
@@ -109,6 +118,9 @@
         if (on && site) results.push(site.operational ? ['demolishFactory', 'Demolish factory', { ap: settings.demolishFactoryAp }, '']
             : ['rebuildFactory', 'Rebuild factory', { ap: settings.rebuildFactoryAp, wood: settings.rebuildFactoryWood,
                 metal: settings.rebuildFactoryMetal }, '']);
+        const drop = game.council?.drop;
+        if (drop && !drop.claimed && game.roundNumber >= drop.arrival && same(drop.tile,selected)
+            && inRange(self().position,drop.tile,1)) results.push(['collectDrop','Collect supply drop',{},'']);
         if (on && game.loot.some(cache => same(cache, selected))) results.push(['collectLoot', 'Collect loot', {}, '']);
         return results.map(([action, title, cost, reason]) => ({ action, title, cost, reason,
             target: ['demolishBridge', 'collectFactory', 'demolishFactory', 'rebuildFactory'].includes(action) ? selected : undefined }));
@@ -130,14 +142,15 @@
     function showTab(value) {
         section.querySelectorAll('[data-live-pane]').forEach(pane => { pane.hidden = pane.dataset.livePane !== value; });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
+        if (value === 'council') renderCouncil?.();
     }
     function appendStep(tile) {
         if (stateReason() || !self().position) return false;
-        const before = bopPath.trace(game, self().position, steps);
+        const before = bopPath.trace(world(), self().position, steps);
         if (before.error) { write('action-status', 'The board changed. Trim or clear the invalid route.'); return false; }
         const built = steps.some(step => step.buildBridge && same(step, tile));
         const candidate = { ...tile, buildBridge: !built && terrain(tile) === 'R' && e('build-cross').checked };
-        const trace = bopPath.trace(game, self().position, [...steps, candidate]);
+        const trace = bopPath.trace(world(), self().position, [...steps, candidate]);
         if (trace.error) { write('action-status', trace.error); return false; }
         steps.push(candidate);
         selected = tile;
@@ -157,7 +170,7 @@
 
     function selectActor(id) {
         if (!controller || busy || id === actorId) return false;
-        const actor = game.players.find(player => player._id === id && player.alive);
+        const actor = game.players.find(player => player._id === id && (player.alive || game.council?.policy.enabled && player.fictional));
         if (!actor || !confirmActorSwitch(hasDraft())) return false;
         actorId = id;
         clearOrder();
@@ -221,7 +234,11 @@
         section.querySelectorAll('[data-live-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode)));
     }
     const revisedIndustry = () => game.economyVersion === bopRules.INDUSTRY_VERSION;
-    const nextOwnedRate = () => game.pending.production ?? game.settings.production;
+    const nextOwnedRate = () => {
+        const active = game.council?.active;
+        return bopRules.effectiveSettings({ ...game.settings, ...game.pending },
+            active && active.expires > game.roundNumber + 1 ? active : undefined).production;
+    };
     const allowance = site => bopRules.allowance(game.industry, game.roundNumber, game.settings, site, self()._id);
     function factoryInfo() {
         const site = siteAt();
@@ -230,12 +247,12 @@
         if (revisedIndustry()) {
             const type = factoryName(site.resource);
             if (!site.operational) return type + ' · Disabled';
-            if (!site.owner) return type + ' · Neutral · Radius ' + bopRules.collectionRange(game.settings)
+            if (!site.owner) return type + ' · Neutral · Radius ' + bopRules.collectionRange(rules())
                 + ' · Personal allowance ' + allowance(site) + ' remaining · ' + (collectionReason(site) || stateReason() || 'Available now');
             return type + ' · ' + owner + (site.owner === self()._id ? ' · Automatic +' + nextOwnedRate() + ' per round · ' + nextProduction() : '');
         }
         return factoryName(site.resource) + ' · ' + (site.operational ? owner : 'Disabled')
-            + (site.operational && site.owner ? ' · Production ' + game.settings.production + ' per round' : '')
+            + (site.operational && site.owner ? ' · Production ' + rules().production + ' per round' : '')
             + (site.stored === undefined ? '' : ' · Factory stock ' + site.stored + '/' + game.settings.storageCap)
             + (site.owner === self()._id ? ' · ' + (collectionReason(site) || 'Collect for free') : '')
             + (site.operational && site.owner ? ' · ' + (game.nextRoundAt
@@ -245,7 +262,7 @@
     function details() {
         const player = self();
         const tile = occupant();
-        const terrainCost = bopRules.stepCost(game.settings, terrain(selected));
+        const terrainCost = bopRules.stepCost(rules(), terrain(selected));
         const cache = game.loot.find(item => same(item,selected));
         const defeated = game.players.filter(player => !player.alive && same(selected, player.position)).map(player => player.name);
         const info = [coordinateLabel(selected), bopTerrain[terrain(selected)], terrainCost.ap + ' AP to enter', tile?.name, factoryInfo(), defeated.length && 'Eliminated: ' + defeated.join(', '),
@@ -276,7 +293,7 @@
     function collectionReason(site) {
         if (!site.operational) return 'Disabled';
         if (revisedIndustry() && site.owner !== null) return 'Automatic delivery';
-        const range = bopRules.collectionRange(game.settings);
+        const range = bopRules.collectionRange(rules());
         if (!self().position || !inRange(self().position, site, range)) return 'Outside collection radius of ' + range + ' tiles';
         if (revisedIndustry()) return allowance(site) ? '' : game.industry?.paid?.[tileKey(site)] === self()._id
             ? 'Already received this round’s owned payout' : 'Already collected this round';
@@ -288,7 +305,7 @@
         const list = e('industry-sites');
         const revised = revisedIndustry();
         const neutral = revised ? game.factories.filter(site => site.operational && site.owner === null && self().position
-            && inRange(self().position, site, bopRules.collectionRange(game.settings))) : [];
+            && inRange(self().position, site, bopRules.collectionRange(rules()))) : [];
         if (revised) {
             const rate = nextOwnedRate();
             const totals = ['wood', 'metal'].map(field => (self().alive ? owned.filter(site => site.operational && site.resource === field).length * rate : 0) + ' ' + field);
@@ -339,15 +356,16 @@
         const winner = survivors.find(actor => actor._id === game.winner);
         let title, marker;
         if (game.status === 'terminated') title = 'Terminated';
-        else if (game.status === 'finished') title = controller ? 'Game completed' : winner?._id === player._id
+        else if (game.status === 'finished') title = game.winners?.includes(player._id) ? 'Collective victory' : controller ? 'Game completed' : winner?._id === player._id
             ? 'Victory' : !player.alive ? 'Defeat' : 'Game completed';
-        else if (!controller && !player.alive) title = 'Defeat';
+        else if (!controller && !player.alive && !juror) title = 'Defeat';
         if (title) marker = (game.epoch || 0) + ':' + game.status + ':' + title;
         banner.hidden = !title || dismissedOutcome === marker;
         if (banner.hidden) return;
         const duration = (game.termination?.at ?? game.finishedAt) - new Date(game.startedAt).getTime();
         write('outcome-title', title);
-        write('outcome-detail', [game.termination?.reason, winner && 'Winner: ' + winner.name, 'Round ' + game.roundNumber,
+        write('outcome-detail', [game.termination?.reason, winner && 'Winner: ' + winner.name,
+            game.winners && 'Collective victory: ' + game.winners.map(id => game.players.find(actor => actor._id === id)?.name).join(', '), 'Round ' + game.roundNumber,
             duration >= 0 && 'Duration ' + Math.floor(duration / 60000) + ' min',
             'Survivors: ' + (survivors.map(actor => actor.name).join(', ') || 'None'),
             game.status === 'active' && 'The game continues.'].filter(Boolean).join(' · '));
@@ -451,10 +469,21 @@
 
     function draw() {
         const player = self();
+        window.dispatchEvent(new CustomEvent('bop-council-revision',{detail:game.revision}));
+        const nextJuror = Boolean(game.council?.policy.enabled && !player.alive);
+        const before = juror;
+        juror = nextJuror;
+        section.classList.toggle('council-juror', juror);
+        for (const tab of section.querySelectorAll('[data-live-tab="orders"], [data-live-tab="industry"]')) tab.hidden = juror;
+        if (juror !== before) {
+            clearOrder();
+            showTab(juror ? 'council' : 'orders');
+        }
+        renderCouncil?.();
         const lights = game.factories.filter(site => (e('live-factories').checked || same(site, selected))
             && (!revisedIndustry() || site.operational && !site.owner));
         const plan = order();
-        const affordable = mode === 'move' && player.alive ? bopPath.affordable(game, player.position, player) : new Set();
+        const affordable = mode === 'move' && player.alive ? bopPath.affordable(world(), player.position, player) : new Set();
         const pending = plan?.steps && player.position ? {
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : null;
@@ -462,7 +491,7 @@
             selected: lockedTarget()?.position || selected, actor: player._id, onSelect: select, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
             highlight: tile => {
                 const classes = [];
-                if (lights.some(site => inRange(site, tile, bopRules.collectionRange(game.settings)))) classes.push('collection');
+                if (lights.some(site => inRange(site, tile, bopRules.collectionRange(rules())))) classes.push('collection');
                 const factory = siteAt(tile);
                 if (factory && player.alive && (revisedIndustry() ? !stateReason() && !collectionReason(factory)
                     : factory.owner === player._id && factory.stored > 0)) classes.push('collect-ready');
@@ -506,7 +535,12 @@
                 if (JSON.stringify(game.notifications) !== JSON.stringify(latest.notifications)) {
                     game.notifications = latest.notifications;
                     inbox.draw();
-        updateDirectory(game.players);
+                }
+                if (latest.players.some((player,index) => player.portrait !== game.players[index]?.portrait)) {
+                    game.players = game.players.map((player,index) => ({ ...player, portrait:latest.players[index]?.portrait }));
+                    publish();
+                    if (!section.hidden) draw();
+                    document.dispatchEvent(new Event('bop-portraits'));
                 }
                 return;
             }
@@ -640,21 +674,6 @@
         updateSandbox(true);
     }
 
-    async function portrait(method) {
-        const image = e('live-portrait').files[0];
-        if (method === 'PUT' && !image) return write('action-status', 'Choose a PNG, JPEG or WebP first.');
-        if (method === 'DELETE' && !confirm('Remove your account portrait?')) return;
-        try {
-            const response = await sessionRequest('/user/portrait', {
-                method, ...(method === 'PUT' ? { body: image, headers: { 'Content-Type': image.type || 'application/octet-stream' } } : {})
-            });
-            if (!response.ok) throw new Error(await response.text());
-            await refresh(true);
-            write('action-status', method === 'PUT' ? 'Portrait saved.' : 'Portrait removed.');
-        } catch (error) { write('action-status', error.message); }
-    }
-    e('live-upload').onclick = () => portrait('PUT');
-    e('live-remove-portrait').onclick = () => portrait('DELETE');
     const recording = e('demo-recording');
     if (recording) recording.onclick = () => {
         const hidden = section.classList.toggle('recording-demo');
@@ -663,8 +682,10 @@
         if (hidden && !section.querySelector('[data-live-pane="controls"]').hidden) showTab('orders');
     };
     boardControls(board, e('live-map-tools'), () => game.size, () => self().position);
+    window.addEventListener('bop-portrait-change', () => refresh());
     draw();
     publish();
+    window.addEventListener('bop-council-refresh',() => refresh(true));
     setInterval(() => { if (!busy) refresh(); }, 3000);
     setInterval(() => { if (!section.hidden) clock(); }, 1000);
 })();

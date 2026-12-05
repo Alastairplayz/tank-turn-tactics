@@ -3,6 +3,7 @@
 <link rel="stylesheet" href="/css/bop-command.css">
 <body class="bop-command">
 <main class="bop-page">
+<%- include('../../partials/game/profile.ejs') %>
     <header><a href="/admin/games/<%= gameId %>">Observer dashboard</a>
         <a href="/admin/games/<%= gameId %>/plans/<%= plan.id %>?format=json">Export JSON</a>
         <h1><%= gameName %> · <%= plan.name %></h1>

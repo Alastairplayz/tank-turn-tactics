@@ -1,5 +1,6 @@
 const Game = require('../models/GameModel');
 const User = require('../models/UserModel');
+const council = require('../libs/bop/council');
 const { portraitOwners } = require('../libs/bop/portraits');
 const { removeGame } = require('../libs/bop/game_cleanup');
 const { notificationView } = require('../libs/bop/notifications');
@@ -45,6 +46,8 @@ function observerOnly(req, user, enrolled = true) {
     };
 }
 
+const { presets, presetMap } = require('../libs/bop/presets');
+
 function parseMap(map) {
     if (typeof map !== 'string') return map;
     if (!map.trim()) return undefined;
@@ -72,13 +75,21 @@ async function create(req, res) {
     const controllerOnly = sandbox && req.body.playAsParticipant !== true;
     const name = playerName(req.body.name);
     const settings = unitsToSettings({ timingVersion: 2 }, req.body.settings ?? {}, req.body.duration);
-    const map = parseMap(req.body.map);
+    const { mapPreset } = req.body;
+    requireRule(mapPreset === undefined || req.body.map === undefined, 'Choose one map source.');
+    const map = mapPreset === undefined ? parseMap(req.body.map) : presetMap(mapPreset);
     const demo = req.body.demonstration === undefined ? null : scenario(req.body.demonstration);
     if (demo) requireRule(sandbox && controllerOnly && !observer && clockMode === 'manual' && !map && !Object.keys(settings).length,
         'Use the fixed controller-only Riverlands demonstration preset.');
-    requireRule(mode !== 'standard' || (!Object.keys(settings).length && !map), 'Choose Custom to change the standard rules or map.');
+    requireRule(mode !== 'standard' || (!Object.keys(settings).length && req.body.map === undefined), 'Choose Custom to change the standard rules or map.');
     const state = newState({ creator: user, name: controllerOnly || observer ? 'Controller' : playerName(req.body.displayName, 'Participant'),
-        mode, map, settings, observer, clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
+        mode, map: mapPreset === undefined ? map : { ...map, resourceSites: map.factories }, settings, observer,
+        clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
+    if (mapPreset !== undefined || !map) state.mapPreset = mapPreset ?? 'riverlands-c';
+    if (!demo || ['political','endgame'].includes(demo.name)) {
+        const options = council.policy(demo ? {} : req.body.councilPolicy, mode === 'standard' || Boolean(demo));
+        council.initialize(state, options, demo ? 'riverlands-' + demo.name : undefined);
+    }
     if (sandbox) {
         const names = demo ? demoRoster : req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
         requireRule(Array.isArray(names) && names.length <= spawnCandidates(state.map).length, 'Enter a valid fictional roster for this map.');
@@ -170,7 +181,7 @@ function formConfig(game = {}) {
     const timing = game.timingVersion ?? (game.ruleset ? undefined : 2);
     const economyVersion = game.ruleset ? game.economyVersion : INDUSTRY_VERSION;
     const defaults = defaultsFor(timing, economyVersion);
-    return { defaults, economyVersion, limits: Object.fromEntries(Object.keys(defaults).map(key =>
+    return { defaults, economyVersion, presets, limits: Object.fromEntries(Object.keys(defaults).map(key =>
         [key, boundsFor(key, timing, economyVersion)])), timing, minuteMode: game.minuteMode === true };
 }
 
@@ -211,7 +222,7 @@ const action = guarded(async (req, res) => {
     const user = String(req.user.id);
     const name = req.body.action;
     requireRule(typeof name === 'string', 'Choose an action.');
-    if (name === 'collectAllFactories') requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0,
+    if (name === 'collectAllFactories' || name === 'collectDrop') requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0,
         'A current revision is required.', 409);
     requireRule(!Object.hasOwn(req.body,'actor'), 'Participant orders cannot specify an acting player.');
     const game = await transition(gameId(req), { authorize: playerOnly(user), actor: user, action: name,
@@ -242,13 +253,13 @@ const adminPage = guarded(async (req, res) => {
     const game = await getObserved(req);
 
     if (game.bop.status === 'lobby') {
-        const view = bopGame(game,null);
+        const view = bopGame(game,null,await portraitOwners(game));
         return res.render('pages/game/bop-lobby', { game:view, isCreator:true, setupConfig:formConfig(view), observer:true });
     }
     if (game.bop.status === 'terminated' && !game.hasStarted) {
         return res.render('pages/game/terminated-lobby', { game: bopGame(game, null), observer: true });
     }
-    res.render('pages/admin/bop', { game, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: LOCKED_ACTIVE,
+    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(game.bop) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: LOCKED_ACTIVE,
         setupConfig: formConfig({ ...game.bop, ruleset: VERSION }) });
 });
 
@@ -258,7 +269,7 @@ const edit = guarded(async (req, res) => {
     requireRule(typeof name === 'string', 'Choose an admin action.');
     const game = await transition(gameId(req), { authorize: observerOnly(req, user), actor: user, action: name,
         revision: req.body.revision, apply: (state, now) => {
-            if (['forceRound', 'terminate'].includes(name) || state.clockMode === 'session' && ['pause','resume'].includes(name)) requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0, 'A current revision is required.', 409);
+            if ((typeof name === 'string' && name.startsWith('council')) || ['forceRound', 'terminate'].includes(name) || state.clockMode === 'session' && ['pause','resume'].includes(name)) requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0, 'A current revision is required.', 409);
             if (state.mode && state.status === 'lobby' && ['map','settings'].includes(name)) throw new GameError('Use the shared lobby settings editor.');
             return adminCommand(state, req.body, now);
         } });
@@ -296,11 +307,39 @@ const portrait = guarded(async (req, res) => {
     const target = game.bop.players.find(player => player.id === req.params.playerId);
     if (!target?.user) return res.sendStatus(404);
     const account = await User.findById(target.user).select('+portrait');
-    if (!account?.portrait?.raster) return res.sendStatus(404);
+    if (!account?.portrait?.raster || req.query.v !== undefined && req.query.v !== account.portrait.id) return res.sendStatus(404);
     res.set('X-Content-Type-Options', 'nosniff').type('webp').send(Buffer.from(account.portrait.raster));
 });
 
-const observerLobbyData = guarded(async (req,res) => res.json(bopGame(await getObserved(req), null)));
+const observerLobbyData = guarded(async (req,res) => {
+    const game = await getObserved(req);
+    res.json(bopGame(game,null,await portraitOwners(game)));
+});
+
+function councilActor(req, state, sandbox) {
+    if (!sandbox) return participant(state, String(req.user.id));
+    const actor = state.players.find(player => player.id === (req.method === 'GET' ? req.query.actor : req.body.actor));
+    requireRule(actor?.fictional === true && actor.user === null, 'Choose a fictional actor for council testing.', 403);
+    return actor;
+}
+
+function councilEndpoint(sandbox) {
+    return guarded(async (req,res) => {
+        const user = String(req.user.id);
+        const authorize = sandbox ? controllerOnly(req) : playerOnly(user);
+        const writing = req.method === 'POST';
+        const action = writing ? req.body.action : undefined;
+        if (writing) {
+            requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0, 'Review the current council state.', 409);
+            requireRule(sandbox || !Object.hasOwn(req.body,'actor'), 'Council commands use the signed-in participant.', 403);
+        }
+        const game = await transition(gameId(req), { authorize, actor:user, action:'council:' + action,
+            revision:writing ? req.body.revision : undefined, privateWrite:council.privateActions.has(action),
+            apply:writing ? (state) => council.operate(state, councilActor(req,state,sandbox), req.body) : undefined });
+        const actor = councilActor(req,game.bop,sandbox);
+        res.json({ revision:game.bop.revision, council:council.view(game.bop,actor) });
+    });
+}
 
 const readNotifications = guarded(async (req, res) => {
     const id = gameId(req);
@@ -330,4 +369,4 @@ const readNotifications = guarded(async (req, res) => {
     throw new GameError('The inbox changed. Refresh and try again.', 409);
 });
 
-module.exports = { readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };
+module.exports = { councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };

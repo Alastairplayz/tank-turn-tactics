@@ -2,9 +2,11 @@ const { randomBytes, randomInt } = require('crypto');
 const { GameError, makeMap, sampleSpawns, spawnCandidates, key } = require('./map');
 const { validateSettings, defaultsFor, TIMING_VERSION } = require('./settings');
 
-const { INDUSTRY_VERSION, factoryPayouts } = require('../../public/js/game-engine/bop-rules');
+const { INDUSTRY_VERSION, factoryPayouts, effectiveSettings } = require('../../public/js/game-engine/bop-rules');
 const { deliver } = require('./notifications');
 const { startSessionClock, settleSession } = require('./session_clock');
+
+const council = require('./council');
 
 const AUDIT_LIMIT = 200;
 const AUDIT_BYTES = 1024 * 1024;
@@ -81,12 +83,13 @@ function start(state, now) {
     }
     state.status = 'active';
     state.startedAt = now;
+    council.open(state);
     if (state.clockMode === 'session') startSessionClock(state, now);
     else state.nextRoundAt = state.clockMode === 'manual' ? null : now + intervalMs(state);
     if (state.mode === 'sandbox') {
         state.epoch = 1;
         state.sandboxOpening = JSON.parse(JSON.stringify({
-            map: state.map, players: state.players, settings: state.settings, economyVersion: state.economyVersion, industry: state.industry, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening
+            map: state.map, players: state.players, settings: state.settings, economyVersion: state.economyVersion, industry: state.industry, clockMode: state.clockMode, sessionSchedule: state.sessionSchedule, opening: state.opening, councilPolicy: state.council?.policy, councilSeed: state.council?.seed
         }));
     }
     return state.players.map(({ id, position }) => ({ id, position }));
@@ -127,9 +130,38 @@ function sandboxPositions(state) {
 }
 
 function accrueRounds(state, count) {
+    if (!state.council?.policy.enabled) return accrueBase(state, count);
+    if (state.status !== 'active' || !Number.isSafeInteger(count) || count < 1
+        || !Number.isSafeInteger(state.roundNumber + count)) throw new GameError('Advance a positive number of rounds in an active game.');
+    const from = state.roundNumber + 1;
+    const industryIncome = Object.create(null);
+    const effective = { ...state.pending };
+    let apIncome = 0;
+    for (let index = 0; index < count && state.status === 'active'; index++) {
+        state.roundNumber++;
+        council.boundary(state);
+        if (state.status !== 'active') break;
+        state.roundNumber--;
+        const details = accrueBase(state, 1, state.council.active);
+        apIncome = details.apIncome;
+        for (const actor of state.players.filter(player => player.hp > 0)) {
+            council.stat(state, actor, { survival:1 });
+        }
+        for (const [actor, amounts] of Object.entries(details.industryIncome || {})) {
+            const totals = industryIncome[actor] ||= { wood:0, metal:0 };
+            totals.wood += amounts.wood;
+            totals.metal += amounts.metal;
+        }
+    }
+    return { from, to:state.roundNumber, apIncome, effective, industryIncome,
+        council:state.council.results.filter(event => event.round >= from) };
+}
+
+function accrueBase(state, count, law) {
     if (state.status !== 'active' || !Number.isSafeInteger(count) || count < 1) throw new GameError('Advance a positive number of rounds in an active game.');
     const effective = { ...state.pending };
-    const settings = { ...state.settings, ...effective };
+    const base = { ...state.settings, ...effective };
+    const settings = effectiveSettings(base, law);
     const round = state.roundNumber + count;
     const gain = count * settings.apIncome;
     if (!Number.isSafeInteger(round) || !Number.isSafeInteger(gain)
@@ -143,7 +175,7 @@ function accrueRounds(state, count) {
         !Number.isSafeInteger(amount) || !Number.isSafeInteger(player[resource] + amount)))) {
         throw new GameError('Factory income would exceed the supported integer range.');
     }
-    state.settings = settings;
+    state.settings = base;
     state.pending = {};
     const from = state.roundNumber + 1;
     state.roundNumber = round;
@@ -164,9 +196,10 @@ function settleRounds(state, now) {
     const firstBoundary = state.nextRoundAt;
     const interval = (state.pending?.roundInterval ?? state.settings.roundInterval)
         * (state.timingVersion === TIMING_VERSION || state.minuteMode ? 60000 : 3600000);
-    const count = 1 + Math.floor((now - firstBoundary) / interval);
+    const elapsed = 1 + Math.floor((now - firstBoundary) / interval);
+    const count = state.council?.policy.enabled ? Math.min(elapsed, 128) : elapsed;
     const details = accrueRounds(state, count);
-    state.nextRoundAt = firstBoundary + count * interval;
+    state.nextRoundAt = state.status === 'active' ? firstBoundary + count * interval : null;
     record(state, now, null, 'rounds', { ...details, firstBoundary, nextBoundary: state.nextRoundAt });
     return true;
 }
@@ -174,6 +207,7 @@ function settleRounds(state, now) {
 function finishIfNeeded(state) {
     const remaining = state.players.filter(player => player.hp > 0);
     if (remaining.length > 1) return;
+    council.cancelCollective(state);
     state.status = 'finished';
     state.winner = remaining[0]?.id || null;
     state.nextRoundAt = null;

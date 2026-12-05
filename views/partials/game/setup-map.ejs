@@ -1,8 +1,18 @@
     <details class="setup-group" <%= typeof mapOpen !== 'undefined' && mapOpen ? 'open' : '' %>>
         <summary>Map and deployment</summary>
         <p id="setup-map-count"></p>
+        <% if (editable) { %><label>Built-in battlefield
+            <select id="setup-map-preset"><option value="">Keep current battlefield</option></select>
+        </label><% } %>
+        <p id="setup-map-advice" role="status"></p>
         <div class="bop-grid-scroll setup-map-scroll"><div id="setup-map" class="bop-map" aria-label="Setup map preview"></div></div>
         <% if (editable && (typeof mapEditable === 'undefined' || mapEditable)) { %><label>Custom map JSON <textarea id="setup-map-json" rows="4" placeholder="Leave blank to retain the current map"></textarea></label>
         <button type="button" id="setup-preview-map">Preview custom map</button><% } %>
+        <p class="bop-legend" aria-label="Terrain legend">
+            <% for (const terrain of ['plains','forest','mountain','river','bridge']) { %>
+                <span><i class="terrain-chip <%= terrain %>" aria-hidden="true"></i> <%= terrain %></span>
+            <% } %>
+            <span>Wood mill · Metal factory</span>
+        </p>
         <p class="error" id="setup-map-error" role="status"></p>
     </details>

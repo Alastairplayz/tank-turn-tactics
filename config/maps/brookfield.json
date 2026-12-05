@@ -1,0 +1,55 @@
+{
+  "id": "brookfield",
+  "width": 9,
+  "height": 9,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    ".F..R..F.",
+    "FFF.R..F.",
+    ".F..B.FFF",
+    ".M..RR.M.",
+    "MMM..RMMM",
+    ".M..RR.M.",
+    ".F..B..F.",
+    "FFFRR.FFF",
+    ".F.R...F."
+  ],
+  "resourceSites": [
+    {
+      "x": 6,
+      "y": 8,
+      "resource": "wood"
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "resource": "wood"
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "resource": "metal"
+    },
+    {
+      "x": 6,
+      "y": 2,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

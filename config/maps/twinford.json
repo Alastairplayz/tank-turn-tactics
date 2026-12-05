@@ -1,0 +1,101 @@
+{
+  "id": "twinford",
+  "width": 15,
+  "height": 15,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    ".FFF...R..M.F..",
+    "FFFFF..R.MMMFF.",
+    ".FFF.M.RR.MFFFF",
+    "..F..M..B..FFF.",
+    "....MMM.RR..F..",
+    ".F...M...R..M..",
+    "FFF..M..RR.MMM.",
+    "FFF....BB..FM..",
+    "FFFF...R..FFF..",
+    "FFFM..RR.FFFFF.",
+    "FFMMM.R...FFF..",
+    ".F.M.BB....F.F.",
+    "...F.R..M....F.",
+    ".FFFFRRMMM..FFF",
+    "...F..R.M....F."
+  ],
+  "resourceSites": [
+    {
+      "x": 13,
+      "y": 5,
+      "resource": "wood"
+    },
+    {
+      "x": 2,
+      "y": 5,
+      "resource": "wood"
+    },
+    {
+      "x": 1,
+      "y": 12,
+      "resource": "wood"
+    },
+    {
+      "x": 11,
+      "y": 2,
+      "resource": "wood"
+    },
+    {
+      "x": 11,
+      "y": 12,
+      "resource": "wood"
+    },
+    {
+      "x": 8,
+      "y": 8,
+      "resource": "wood"
+    },
+    {
+      "x": 13,
+      "y": 8,
+      "resource": "metal"
+    },
+    {
+      "x": 14,
+      "y": 2,
+      "resource": "metal"
+    },
+    {
+      "x": 6,
+      "y": 12,
+      "resource": "metal"
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "resource": "metal"
+    },
+    {
+      "x": 0,
+      "y": 11,
+      "resource": "metal"
+    },
+    {
+      "x": 6,
+      "y": 3,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

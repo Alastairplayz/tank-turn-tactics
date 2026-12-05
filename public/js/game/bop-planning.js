@@ -5,7 +5,9 @@
     const readonly = Boolean(e('saved-plan-data'));
     const engine = bopPlanner;
     const { fields, bounds, forecast } = bopEstimates;
-    const { same, key, trace } = bopPath;
+    const { same, key } = bopPath;
+    const effective = () => bopRules.effectiveSettings(view.settings,view.law);
+    const trace = (state,from,path,reserves) => bopPath.trace({ ...state, settings:effective() },from,path,reserves);
     let live = e('bop-data') ? JSON.parse(e('bop-data').textContent) : null;
     const endpoint = live && '/game/' + live._id + '/plans';
     let plan;
@@ -294,7 +296,7 @@
             overlay: drawArrows(order, result),
             highlight: tile => {
                 const classes = [];
-                if (factories.some(site => rangeRules.inRange(site, tile, bopRules.collectionRange(view.settings)))) classes.push('collection');
+                if (factories.some(site => rangeRules.inRange(site, tile, bopRules.collectionRange(effective())))) classes.push('collection');
                 if (view.annotations[key(tile)]) classes.push('annotation');
                 if (view.annotations[key(tile)]?.kind === 'suspectedFort') classes.push('suspected');
                 if (!origins || same(origins, tile)) return classes.join(' ');
@@ -496,8 +498,8 @@
             const prices = document.createElement('p');
             prices.textContent = (engine.effectiveBounds(view, player)?.join('–') || '?') + ' effective · cap ' + view.settings.maxRange
                 + (current && current[0] < view.settings.maxRange ? ' · Possible upgrade price '
-                    + bopRules.upgradePrice(view.settings, current[0]) + '–'
-                    + bopRules.upgradePrice(view.settings, Math.min(current[1], view.settings.maxRange - 1)) + ' AP' : '');
+                    + bopRules.upgradePrice(effective(), current[0]) + '–'
+                    + bopRules.upgradePrice(effective(), Math.min(current[1], view.settings.maxRange - 1)) + ' AP' : '');
             inputs.push(prices, actionButton('Preview paid upgrade for acting player', () => {
                 pending = { type: 'upgrade', actor: actorId };
                 switchTab('orders');
@@ -528,7 +530,7 @@
             const owner = engine.find(view, factory.owner)?.name || 'Neutral';
             const info = document.createElement('p');
             info.textContent = factory.resource + ' factory · ' + owner + ' · ' + (factory.operational ? 'operational' : 'disabled')
-                + (view.economyVersion ? (factory.owner ? ' · Automatic income +' + view.settings.production + ' per round' : ' · Personal neutral collection') : ' · Stock ' + describe(factory.stock));
+                + (view.economyVersion ? (factory.owner ? ' · Automatic income +' + effective().production + ' per round' : ' · Personal neutral collection') : ' · Stock ' + describe(factory.stock));
             blocks.push(info);
         }
         const note = view.annotations[key(selected)];
@@ -783,6 +785,7 @@
                 + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
         }
     });
+    document.addEventListener('bop-portraits', () => { if (plan && !root.hidden) render(false); });
     e('planning-toggle').onclick = async () => {
         root.hidden = !root.hidden;
         e('live-workspace').hidden = !root.hidden;

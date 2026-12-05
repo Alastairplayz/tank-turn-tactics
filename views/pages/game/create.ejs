@@ -22,10 +22,17 @@
             <label>Demonstration scenario <select id="demo-scenario">
                 <option value="opening">Opening</option><option value="industrial">Industrial midgame</option>
                 <option value="offensive">Coordinated offensive</option>
-                <option disabled>Political crisis · requires Task 005.2</option><option disabled>Endgame · requires Task 005.2</option>
+                <option value="political">Political crisis</option><option value="endgame">Endgame</option>
             </select></label>
             <p>Creates a separate controller-only Riverlands C sandbox with 20 fictional actors and manual rounds.</p>
         </div>
+        <fieldset id="setup-council-policy">
+            <legend>Council and events</legend>
+            <label><input type="checkbox" id="setup-council-enabled" checked> Enable Council</label>
+            <label><input type="checkbox" id="setup-council-events" checked> Supply drops</label>
+            <label><input type="checkbox" id="setup-council-collective" checked> Collective victory</label>
+            <label><input type="checkbox" id="setup-council-stats"> Publish aggregate statistics after the game</label>
+        </fieldset>
         <div id="sandbox-create" hidden>
             <p>Sandbox controllers can see exact test state, act for any test actor, edit reserves and reset the game. Invited players are warned before entry.</p>
             <p><label><input type="checkbox" id="sandbox-ack"> I understand the sandbox controller powers</label></p>

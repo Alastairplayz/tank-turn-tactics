@@ -89,6 +89,8 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
             const stock = factory && actor && factory.owner === actor ? factory.stored : undefined;
             const features = [
                 factory && factoryName(factory.resource),
+                state.council?.drop && !state.council.drop.claimed && sameBopTile(state.council.drop.tile,position) && 'Supply drop',
+                state.council?.upcoming && sameBopTile(state.council.upcoming.tile,position) && 'Scheduled supply drop',
                 forts.has(key) && 'fortification',
                 loot.has(key) && 'loot',
                 ...(casualties.length ? ['Eliminated: ' + casualties.map(unit => unit.name).join(', ')] : []),
@@ -157,6 +159,8 @@ function drawBopMap(container, state, { selected, actor, highlight = () => '', o
                 building.append(factorySymbol(factory.resource));
                 tile.append(building);
             }
+            const activeDrop = state.council?.drop;
+            if (activeDrop && !activeDrop.claimed && sameBopTile(activeDrop.tile, position)) tile.classList.add('supply-drop');
             const markers = [forts.has(key) && '◇', loot.has(key) && '▣', stock > 0 && (stock >= state.settings?.storageCap ? '■' : '•')].filter(Boolean);
             if (markers.length) {
                 const mark = document.createElement('small');

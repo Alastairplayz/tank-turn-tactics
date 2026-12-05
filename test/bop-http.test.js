@@ -714,10 +714,10 @@ test('flagship presets start and reset deterministic controller-only states thro
         createUser('flagship-' + role + '@example.test','integration-test-password')));
     const control = client(), ordinary = client();
     await Promise.all([signIn(control, owner.email), signIn(ordinary, stranger.email)]);
-    const invalid = { name:'Invalid demo', mode:'sandbox', confirmSandbox:true, demonstration:'political' };
+    const invalid = { name:'Invalid demo', mode:'sandbox', confirmSandbox:true, demonstration:'unknown-scenario' };
     expect((await control('/game','POST',invalid)).status).toBe(400);
     expect((await control('/game','POST',{ ...invalid, mode:'standard', demonstration:'opening' })).status).toBe(400);
-    for (const demonstration of ['opening','industrial','offensive']) {
+    for (const demonstration of ['opening','industrial','offensive','political','endgame']) {
         const created = await control('/game','POST', { name:'Flagship ' + demonstration, mode:'sandbox', confirmSandbox:true, demonstration });
         expect(created.status).toBe(302);
         const id = created.location.split('=').at(-1);
@@ -743,6 +743,8 @@ test('flagship presets start and reset deterministic controller-only states thro
             expect(initial.terrainRows[0][9]).toBe('B');
             expect(initial.roundNumber).toBe(1);
         }
+        if (demonstration === 'political') expect(initial.council.session.proposals[0].bill).toBe('embargo');
+        if (demonstration === 'endgame') expect(initial.council.collective.closes).toBe(3);
         const state = view => ({ board:view.terrainRows,factories:view.factories,forts:view.forts,round:view.roundNumber,players:view.players,industry:view.industry });
         let current = initial;
         for (let attempt=0;attempt<2;attempt++) {
@@ -779,4 +781,108 @@ test('public onboarding preserves the original video and distinguishes defaults 
     expect(rules.status).toBe(200);
     expect(rules.text).toContain('Standard rules reference');
     expect(rules.text).toContain('within 3 tiles');
+});
+
+test('built-in Standard maps keep default rules, require lobby authority and use revision-checked saves', async () => {
+    const [host, member] = await Promise.all(['map-host','map-member'].map(name => createUser(name+'@example.test','integration-test-password')));
+    const owner = client(), other = client();
+    await Promise.all([signIn(owner,host.email), signIn(other,member.email)]);
+    const create = data => owner('/game','POST',{name:'Preset review',mode:'standard',...data});
+    expect((await create({ mapPreset:'unlisted' })).status).toBe(400);
+    const template = require('../config/maps/twinford.json');
+    expect((await create({ map:template })).status).toBe(400);
+    expect((await create({ map:template,mapPreset:'twinford' })).status).toBe(400);
+    const created = await create({ mapPreset:'twinford' });
+    expect(created.status).toBe(302);
+    const path = '/game/' + created.location.split('=').at(-1);
+    const initial = (await owner(path)).json();
+    expect(initial).toMatchObject({ mapPreset:'twinford', size:{width:15,height:15}, settings:{baseRange:3,production:2},
+        terrainRows:template.terrainRows, council:{policy:{ enabled:true }} });
+    await other('/game/player','POST',{gameId:initial.inviteCode,displayName:'Fictional member'});
+    const current = (await owner(path)).json();
+    const patch = { mapPreset:'longwater',revision:current.revision };
+    expect((await other(path + '/setup','PATCH',patch)).status).toBe(403);
+    expect((await owner(path + '/setup','PATCH',{ ...patch, revision:initial.revision })).status).toBe(409);
+    expect((await owner(path + '/setup','PATCH',patch)).status).toBe(200);
+    const updated = (await owner(path)).json();
+    expect(updated.mapPreset).toBe('longwater');
+    expect(updated.settings).toEqual(initial.settings);
+    expect(updated.players).toHaveLength(2);
+    expect((await owner(path + '/start','PATCH',{revision:updated.revision})).status).toBe(204);
+    expect((await owner(path + '/setup','PATCH',{ ...patch, revision:updated.revision+1 })).status).toBe(409);
+});
+
+test('private ballots remain revision-neutral, sealed across recovery and isolated to the eligible actor', async () => {
+    const council = require('../libs/bop/council');
+    const { accrueRounds } = require('../libs/bop/lifecycle');
+    const { eliminate } = require('../libs/bop/actions');
+    const priorKey = process.env.BOP_BACKUP_KEY;
+    process.env.BOP_BACKUP_KEY = 'disposable-council-backup';
+    try {
+        const people = await Promise.all(Array.from({length:5},(_,index) => createUser('council-'+index+'@example.test','integration-test-password')));
+        const observer = await createUser('council-observer@example.test','integration-test-password',true);
+        const browsers = people.map(() => client());
+        const staff = client();
+        await Promise.all([...people.map((user,index) => signIn(browsers[index],user.email)), signIn(staff,observer.email)]);
+        const state = newState({ mode:'custom', creator:people[0].id, name:'Survivor A', economyVersion:2 });
+        people.slice(1).forEach((user,index) => join(state,user.id,'Fictional '+index));
+        council.initialize(state,council.policy({},true));
+        start(state,Date.now());
+        state.observers.push(observer.id);
+        state.players.slice(2).forEach(actor => eliminate(state,actor));
+        accrueRounds(state,1);
+        state.players[0].position = {x:0,y:0};
+        state.players[1].position = {x:0,y:1};
+        state.council.drop = { id:99,arrival:1,expires:4,tile:{x:0,y:0},reward:{ap:3} };
+        const game = await Game.createWithInviteCode({ name:'Council recovery',creator_id:people[0].id,ruleset:VERSION,
+            size:{width:17,height:17}, hasStarted:true,startedAt:new Date(state.startedAt),bop:state });
+        const path = '/game/'+game.id;
+        const councilPath = path + '/council';
+        const ownVote = { action:'juryVote', closes:2,choice:state.players[0].id,revision:0 };
+        expect((await browsers[0](councilPath,'POST',ownVote)).status).toBe(409);
+        expect((await browsers[2](councilPath,'POST',ownVote,false)).status).toBe(403);
+        expect((await staff(councilPath)).status).toBe(404);
+        const submitted = await Promise.all(browsers.slice(2).map(browser => browser(councilPath,'POST',ownVote)));
+        expect(submitted.map(response => response.status)).toEqual([200,200,200]);
+        expect(submitted[0].json()).toMatchObject({revision:0,council:{jury:{own:ownVote.choice}}});
+        expect((await browsers[1](path)).json().council.jury).not.toHaveProperty('own');
+        const html = await staff('/admin/games/'+game.id);
+        expect(html.status).toBe(200);
+        expect(html.text).not.toContain('"secret"');
+        expect(html.text).not.toContain('"sequence"');
+        expect((await staff('/admin/games/'+game.id+'/history')).json()).toEqual([]);
+        const file = (await staff('/admin/games/'+game.id+'/backup')).json();
+        expect(file.payload.state.council).toHaveProperty('seal');
+        expect(file.payload.state.council).not.toHaveProperty('secret');
+        expect(file.payload.state.council).not.toHaveProperty('seed');
+        await staff('/backup/recover');
+        const restored = await staff('/backup/recover','POST',{backup:file,confirm:true,sourceRevision:0});
+        expect(restored.status).toBe(201);
+        const id = restored.json().url.split('/').at(-1);
+        const copy = await Game.findById(id).lean();
+        expect(copy.bop.status).toBe('paused');
+        expect(copy.bop.council.secret.jury).toEqual(Object.fromEntries(state.players.slice(2).map(actor => [actor.id,ownVote.choice])));
+        const control = '/admin/games/'+id+'/control';
+        expect((await staff(control,'POST',{action:'resume',reason:'Restore drill',revision:0})).status).toBe(200);
+        const advances = await Promise.all([staff(control,'POST',{action:'forceRound',reason:'Round drill',revision:1,confirm:true}),
+            staff(control,'POST',{action:'forceRound',reason:'Round drill',revision:1,confirm:true})]);
+        expect(advances.map(response => response.status).sort()).toEqual([200,409]);
+        const after = await Game.findById(id).lean();
+        expect(after.bop.roundNumber).toBe(2);
+        expect(after.bop.council.results.filter(event => event.type === 'jury')).toEqual([
+            {type:'jury',round:2,awards:[{actor:ownVote.choice,amount:1}]}
+        ]);
+        const claims = await Promise.all(browsers.slice(0,2).map(browser =>
+            browser(path+'/action','POST',{ action:'collectDrop',revision:0 })));
+        expect(claims.map(response => response.status).sort()).toEqual([200,409]);
+        const outsider = (await browsers[2](path)).json();
+        expect(outsider.council.drop.claimed).toBe(true);
+        expect(outsider.publicLog).toEqual([]);
+        expect(outsider.notifications).toEqual([]);
+        const claimant = claims.find(response => response.status === 200).json();
+        expect(claimant.notifications[0]).toMatchObject({action:'collectDrop',amounts:{ap:3}});
+    } finally {
+        if (priorKey === undefined) delete process.env.BOP_BACKUP_KEY;
+        else process.env.BOP_BACKUP_KEY = priorKey;
+    }
 });

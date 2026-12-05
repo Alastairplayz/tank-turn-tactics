@@ -1,0 +1,89 @@
+{
+  "id": "timber-reach",
+  "width": 13,
+  "height": 13,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    ".F..M...R.F..",
+    "FFFMMM..RFFFF",
+    "FFFFM..BB.F..",
+    "FFF....R..M..",
+    ".FM...RR.MMM.",
+    ".MMM..R...M..",
+    "..MFFBB...F..",
+    ".FFFFR...FFF.",
+    "..FFFR..FFFFF",
+    "...F.RR..FFF.",
+    ".F....BB..F..",
+    "FFFF..MRR....",
+    ".F.....MR...."
+  ],
+  "resourceSites": [
+    {
+      "x": 10,
+      "y": 2,
+      "resource": "wood"
+    },
+    {
+      "x": 5,
+      "y": 3,
+      "resource": "wood"
+    },
+    {
+      "x": 11,
+      "y": 7,
+      "resource": "wood"
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "resource": "wood"
+    },
+    {
+      "x": 5,
+      "y": 10,
+      "resource": "wood"
+    },
+    {
+      "x": 8,
+      "y": 6,
+      "resource": "metal"
+    },
+    {
+      "x": 2,
+      "y": 11,
+      "resource": "metal"
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "resource": "metal"
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "resource": "metal"
+    },
+    {
+      "x": 11,
+      "y": 9,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

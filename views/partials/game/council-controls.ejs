@@ -1,0 +1,30 @@
+<details class="bop-panel" data-council-control data-url="<%= controlUrl %>" data-revision="<%= councilRevision %>">
+    <summary>Council controls <%= sandboxControl ? '· fictional sandbox' : '' %></summary>
+    <p>Policy changes apply immediately. Individual ballots remain private.</p>
+    <form>
+        <label>Reason <input name="reason" required maxlength="300"></label>
+        <div class="setup-grid">
+            <% for (const [key,label] of [['enabled','Enable Council'],['events','Supply drops'],['collective','Collective victory'],['stats','Publish postgame statistics']]) { %>
+                <% if (key !== 'stats' || councilLobby) { %><label><input type="checkbox" name="<%= key %>" <%= councilPolicy[key] ? 'checked' : '' %>> <%= label %></label><% } %>
+            <% } %>
+        </div>
+        <button type="submit" value="councilPolicy">Save council policy</button>
+        <label>Bill <select name="bill"></select></label>
+        <button type="submit" value="disableBill">Disable bill</button>
+        <button type="submit" value="enableBill">Enable bill</button>
+        <label>Cancel <select name="target"><option value="legislation">Legislative session</option><option value="collective">Collective vote</option><option value="law">Temporary law</option><option value="drop">Supply drop</option></select></label>
+        <button type="submit" value="councilCancel">Confirm cancellation</button>
+        <button type="submit" value="councilShipment">Queue shipment</button>
+        <% if (sandboxControl) { %>
+        <fieldset><legend>Fictional test fixtures</legend>
+            <label>Eliminations <select name="eliminations"><% for (const n of [0,2,3,5,6,8,9,12,21]) { %><option><%= n %></option><% } %></select></label>
+            <button type="submit" value="councilFixture">Reset and stage eliminations</button>
+            <label>Drop column (zero-based) <input name="x" type="number" min="0"></label>
+            <label>Drop row (zero-based) <input name="y" type="number" min="0"></label>
+            <label>Reward table entry <input name="reward" type="number" min="0" max="5" value="0"></label>
+            <button type="submit" value="councilDropFixture">Schedule test drop</button>
+        </fieldset>
+        <% } %>
+    </form>
+    <p role="status"></p>
+</details>
