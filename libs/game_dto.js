@@ -109,7 +109,7 @@ function bopGame(game, viewer, portraits = new Set()) {
     }) : [];
 
     return { ...listing(game, players), user_id: viewer, inviteCode: game.inviteCode,
-        economyVersion: state.economyVersion,
+        economyVersion: state.economyVersion, mapPreset: state.mapPreset,
         demonstration: state.demonstration && { name: state.demonstration.name, title: state.demonstration.title, version: state.demonstration.version },
         industry: state.economyVersion === INDUSTRY_VERSION && self ? {
             round: state.roundNumber, claims: { [self.id]: state.industry?.claims?.[self.id] || {} },

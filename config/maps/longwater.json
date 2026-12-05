@@ -1,0 +1,145 @@
+{
+  "id": "longwater",
+  "width": 19,
+  "height": 19,
+  "coordinateConvention": "zero-based x from left, y from top; terrainRows[y][x]",
+  "terrainLegend": {
+    ".": "plains",
+    "F": "forest",
+    "M": "mountain",
+    "R": "river",
+    "B": "bridge"
+  },
+  "terrainRows": [
+    "..F......R....F..M.",
+    "FFFFF....R..FFFFMMM",
+    "FFFFFM..RR.FFFFFFM.",
+    "FFFFFM..B...FFFFF..",
+    "..F.MMMRR...M.FF...",
+    ".....M.R..MMMMMFF..",
+    "...F.M.RR...M.FFF..",
+    ".FFFFF..RR...FFFFF.",
+    "FFFFFFF..BB...FFF..",
+    ".FFFFF....R...FMF..",
+    "...F......RR...M...",
+    ".....M.....R..MMM..",
+    "..FMMMMM..RRF..M...",
+    ".FFF.M...BBFFFFM...",
+    ".FFF.....RFFFFFF.F.",
+    "FFFFF...RRFFFFF..F.",
+    ".FFF....R.M.F...FFF",
+    ".FFF..FBBMMMM....F.",
+    "..F.FFFRF.M......F."
+  ],
+  "resourceSites": [
+    {
+      "x": 6,
+      "y": 9,
+      "resource": "wood"
+    },
+    {
+      "x": 16,
+      "y": 18,
+      "resource": "wood"
+    },
+    {
+      "x": 5,
+      "y": 17,
+      "resource": "wood"
+    },
+    {
+      "x": 1,
+      "y": 10,
+      "resource": "wood"
+    },
+    {
+      "x": 10,
+      "y": 1,
+      "resource": "wood"
+    },
+    {
+      "x": 13,
+      "y": 9,
+      "resource": "wood"
+    },
+    {
+      "x": 2,
+      "y": 5,
+      "resource": "wood"
+    },
+    {
+      "x": 16,
+      "y": 4,
+      "resource": "wood"
+    },
+    {
+      "x": 2,
+      "y": 16,
+      "resource": "wood"
+    },
+    {
+      "x": 9,
+      "y": 16,
+      "resource": "wood"
+    },
+    {
+      "x": 0,
+      "y": 1,
+      "resource": "metal"
+    },
+    {
+      "x": 4,
+      "y": 11,
+      "resource": "metal"
+    },
+    {
+      "x": 14,
+      "y": 7,
+      "resource": "metal"
+    },
+    {
+      "x": 7,
+      "y": 2,
+      "resource": "metal"
+    },
+    {
+      "x": 14,
+      "y": 14,
+      "resource": "metal"
+    },
+    {
+      "x": 10,
+      "y": 7,
+      "resource": "metal"
+    },
+    {
+      "x": 15,
+      "y": 1,
+      "resource": "metal"
+    },
+    {
+      "x": 3,
+      "y": 9,
+      "resource": "metal"
+    },
+    {
+      "x": 14,
+      "y": 18,
+      "resource": "metal"
+    },
+    {
+      "x": 18,
+      "y": 11,
+      "resource": "metal"
+    }
+  ],
+  "spawnRules": {
+    "eligibleTerrain": [
+      "plains",
+      "forest"
+    ],
+    "excludeResourceSites": true,
+    "uniqueTiles": true,
+    "randomWithoutReplacement": true
+  }
+}

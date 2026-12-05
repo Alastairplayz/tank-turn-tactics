@@ -45,6 +45,8 @@ function observerOnly(req, user, enrolled = true) {
     };
 }
 
+const { presets, presetMap } = require('../libs/bop/presets');
+
 function parseMap(map) {
     if (typeof map !== 'string') return map;
     if (!map.trim()) return undefined;
@@ -72,13 +74,17 @@ async function create(req, res) {
     const controllerOnly = sandbox && req.body.playAsParticipant !== true;
     const name = playerName(req.body.name);
     const settings = unitsToSettings({ timingVersion: 2 }, req.body.settings ?? {}, req.body.duration);
-    const map = parseMap(req.body.map);
+    const { mapPreset } = req.body;
+    requireRule(mapPreset === undefined || req.body.map === undefined, 'Choose one map source.');
+    const map = mapPreset === undefined ? parseMap(req.body.map) : presetMap(mapPreset);
     const demo = req.body.demonstration === undefined ? null : scenario(req.body.demonstration);
     if (demo) requireRule(sandbox && controllerOnly && !observer && clockMode === 'manual' && !map && !Object.keys(settings).length,
         'Use the fixed controller-only Riverlands demonstration preset.');
-    requireRule(mode !== 'standard' || (!Object.keys(settings).length && !map), 'Choose Custom to change the standard rules or map.');
+    requireRule(mode !== 'standard' || (!Object.keys(settings).length && req.body.map === undefined), 'Choose Custom to change the standard rules or map.');
     const state = newState({ creator: user, name: controllerOnly || observer ? 'Controller' : playerName(req.body.displayName, 'Participant'),
-        mode, map, settings, observer, clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
+        mode, map: mapPreset === undefined ? map : { ...map, resourceSites: map.factories }, settings, observer,
+        clockMode, sessionSchedule, controllerOnly, economyVersion: INDUSTRY_VERSION });
+    if (mapPreset !== undefined || !map) state.mapPreset = mapPreset ?? 'riverlands-c';
     if (sandbox) {
         const names = demo ? demoRoster : req.body.actors ?? ['Aster', 'Birch', 'Cedar', 'Dune'];
         requireRule(Array.isArray(names) && names.length <= spawnCandidates(state.map).length, 'Enter a valid fictional roster for this map.');
@@ -170,7 +176,7 @@ function formConfig(game = {}) {
     const timing = game.timingVersion ?? (game.ruleset ? undefined : 2);
     const economyVersion = game.ruleset ? game.economyVersion : INDUSTRY_VERSION;
     const defaults = defaultsFor(timing, economyVersion);
-    return { defaults, economyVersion, limits: Object.fromEntries(Object.keys(defaults).map(key =>
+    return { defaults, economyVersion, presets, limits: Object.fromEntries(Object.keys(defaults).map(key =>
         [key, boundsFor(key, timing, economyVersion)])), timing, minuteMode: game.minuteMode === true };
 }
 

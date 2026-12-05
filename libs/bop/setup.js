@@ -6,6 +6,8 @@ const { stageDemonstration } = require('./demo');
 const { adminCommand, changeSettings } = require('./admin');
 const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
 
+const { presetMap } = require('./presets');
+
 function checkMap(state, map) {
     const eligible = new Set(spawnCandidates(map).map(key));
     if (eligible.size < state.players.length || state.players.some(player => player.spawn && !eligible.has(key(player.spawn)))) {
@@ -16,9 +18,9 @@ function checkMap(state, map) {
 function lobbySettings(state, input) {
     requireRule(!state.demonstration, 'The demonstration preset has fixed lobby settings.', 409);
     requireRule(state.status === 'lobby', 'Settings are locked after the lobby starts.', 409);
-    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','customize','reset','clockMode','sessionSchedule'].includes(key)),
+    requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','mapPreset','customize','reset','clockMode','sessionSchedule'].includes(key)),
         'Unknown setup fields.');
-    const { map, customize, reset, clockMode } = input;
+    const { map, mapPreset, customize, reset, clockMode } = input;
     if (reset !== undefined) requireRule(reset === true, 'Confirm resetting the lobby defaults.');
     const oldMode = state.mode || 'standard';
     if (customize !== undefined) requireRule(customize === true && oldMode !== 'sandbox', 'Only a standard lobby can switch to Custom.');
@@ -31,7 +33,8 @@ function lobbySettings(state, input) {
     requireRule(nextClock !== 'session' || schedule && (mode === 'sandbox' || schedule.once.length || schedule.weekly.length),
         'Add at least one scheduled window for a Custom game.');
     const patch = unitsToSettings(state, input.settings === undefined ? {} : input.settings, input.duration);
-    const newMap = map === undefined ? state.map : makeMap(map);
+    requireRule(mapPreset === undefined || map === undefined, 'Choose one map source.');
+    const newMap = mapPreset !== undefined ? presetMap(mapPreset) : map === undefined ? state.map : makeMap(map);
     checkMap(state, newMap);
     requireRule(mode !== 'standard' || (!Object.keys(patch).length && map === undefined),
         'Switch this lobby to Custom before changing rules or map.');
@@ -47,6 +50,8 @@ function lobbySettings(state, input) {
     const previousClock = state.clockMode || 'timed';
     state.settings = next;
     state.map = newMap;
+    if (mapPreset !== undefined) state.mapPreset = mapPreset;
+    else if (map !== undefined) delete state.mapPreset;
     state.mode = mode;
     if (clockMode !== undefined) state.clockMode = nextClock;
     if (schedule) state.sessionSchedule = schedule;
