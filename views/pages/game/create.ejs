@@ -12,17 +12,25 @@
                 <option value="standard">Standard</option><option value="custom">Custom</option>
                 <option value="sandbox" <%= sandbox ? 'selected' : '' %>>Sandbox · experimental</option>
             </select></label>
-            <label>Preset <select id="setup-preset"><option value="">Choose preset</option><option value="standard">Standard · 24 hours</option><option value="quick">Quick test · 1 minute</option><option value="sandbox">Quick sandbox · manual clock</option></select></label>
+            <label>Preset <select id="setup-preset"><option value="">Choose preset</option><option value="standard">Standard · 24 hours</option><option value="quick">Quick test · 1 minute</option><option value="sandbox">Quick sandbox · manual clock</option><option value="demonstration">Flagship Demonstration</option></select></label>
             <label>Role <select id="setup-role"><option value="player">Participant</option><option value="controller" hidden>Sandbox controller only</option>
                 <% if (isAdmin) { %><option value="observer">Administrator observer</option><% } %>
             </select></label>
             <label id="setup-player-name">Display name <input id="displayName" maxlength="80" autocomplete="nickname"></label>
         </div>
+        <div id="demo-scenarios" hidden>
+            <label>Demonstration scenario <select id="demo-scenario">
+                <option value="opening">Opening</option><option value="industrial">Industrial midgame</option>
+                <option value="offensive">Coordinated offensive</option>
+                <option disabled>Political crisis · requires Task 005.2</option><option disabled>Endgame · requires Task 005.2</option>
+            </select></label>
+            <p>Creates a separate controller-only Riverlands C sandbox with 20 fictional actors and manual rounds.</p>
+        </div>
         <div id="sandbox-create" hidden>
             <p>Sandbox controllers can see exact test state, act for any test actor, edit reserves and reset the game. Invited players are warned before entry.</p>
             <p><label><input type="checkbox" id="sandbox-ack"> I understand the sandbox controller powers</label></p>
             <div class="setup-grid">
-            <label>Fictional actors, one per line <textarea id="setup-actors" rows="4">Aster
+            <label id="ordinary-sandbox-actors">Fictional actors, one per line <textarea id="setup-actors" rows="4">Aster
 Birch
 Cedar
 Dune</textarea></label></div>
@@ -32,7 +40,7 @@ Dune</textarea></label></div>
         <p id="setup-review"></p>
         <p id="setup-feedback" role="status"></p>
         <button type="submit" class="shell-primary">Create lobby</button>
-        <details class="setup-group"><summary>Advanced rules</summary>
+        <details class="setup-group" id="create-advanced-rules"><summary>Advanced rules</summary>
             <div id="setup-quick-durations" class="mode-buttons">
                 <button type="button" data-duration="1">1 minute</button><button type="button" data-duration="5">5 minutes</button><button type="button" data-duration="1440">24 hours</button>
             </div>

@@ -1,3 +1,5 @@
+.bop-command .context-links a { display: inline; margin: 0; }
+.recording-demo .sandbox-clock-strip,.recording-demo [data-live-tab="controls"] { display: none; }
 body.bop-command, body.bop-observer-command {
     background: linear-gradient(#121212e8, #121212ed), #121212 url('../assets/gridwallpaper.jpg') center / cover fixed;
     color: #eeebe4;

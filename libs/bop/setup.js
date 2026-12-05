@@ -2,6 +2,7 @@ const { GameError, makeMap, spawnCandidates, key, position } = require('./map');
 const { newPlayer, playerName, findPlayer, accrueRounds, intervalMs } = require('./lifecycle');
 const { validateSettings, unitsToSettings, defaultsFor } = require('./settings');
 const { requireRule, eliminate } = require('./actions');
+const { stageDemonstration } = require('./demo');
 const { adminCommand, changeSettings } = require('./admin');
 const { validateSchedule, measure, startSessionClock, openManualWindow } = require('./session_clock');
 
@@ -13,6 +14,7 @@ function checkMap(state, map) {
 }
 
 function lobbySettings(state, input) {
+    requireRule(!state.demonstration, 'The demonstration preset has fixed lobby settings.', 409);
     requireRule(state.status === 'lobby', 'Settings are locked after the lobby starts.', 409);
     requireRule(input && Object.keys(input).every(key => ['revision','settings','duration','map','customize','reset','clockMode','sessionSchedule'].includes(key)),
         'Unknown setup fields.');
@@ -64,6 +66,7 @@ function addFictional(state, name) {
 }
 
 function roster(state,input) {
+    requireRule(!state.demonstration, 'The demonstration preset has fixed deployments and roster.', 409);
     requireRule(state.status === 'lobby', 'The sandbox roster is locked after start.', 409);
     if (input.action === 'addActor') return { actorId: addFictional(state,input.name) };
     const actor = findPlayer(state,input.target);
@@ -123,7 +126,8 @@ function reset(state, now) {
     state.sessionCheckAt = null;
     if (state.clockMode === 'session') startSessionClock(state, now);
     else state.nextRoundAt = state.clockMode === 'timed' ? now + intervalMs(state) : null;
-    return { old, new: { epoch: state.epoch, round: 0, status: 'active' } };
+    const staging = stageDemonstration(state, now);
+    return { old, new: { epoch: state.epoch, round: state.roundNumber, status: 'active' }, staging };
 }
 
 function setReserves(state,input) {

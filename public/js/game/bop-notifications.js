@@ -1,4 +1,4 @@
-function commandInbox(getGame, self, controller) {
+function commandInbox(getGame, self, controller, locate) {
     const menu = document.getElementById('game-notifications');
     const list = document.getElementById('notification-list');
     const total = document.getElementById('unread-count');
@@ -14,7 +14,7 @@ function commandInbox(getGame, self, controller) {
             case 'transfer': return name + ' sent ' + Object.entries(entry.amounts).filter(([, value]) => value)
                 .map(([field, value]) => value + ' ' + field.toUpperCase()).join(', ');
             case 'captureFactory': case 'loseFactory': return (entry.action === 'captureFactory' ? 'Captured ' : 'Lost ')
-                + entry.resource + ' factory at ' + coordinateLabel(entry);
+                + factoryName(entry.resource) + ' at ' + coordinateLabel(entry);
             case 'rounds': return 'Rounds credited: ' + (entry.from === entry.to ? entry.to : entry.from + '–' + entry.to)
                 + (entry.amounts ? ' · Factory income: ' + entry.amounts.wood + ' wood, ' + entry.amounts.metal + ' metal' : '');
             case 'pause': return 'Administrator paused the game';
@@ -57,6 +57,13 @@ function commandInbox(getGame, self, controller) {
             text.textContent = (entry.epoch ? 'Test ' + entry.epoch + ' · ' : '') + 'R' + entry.round + ' · '
                 + new Date(entry.timestamp).toLocaleString() + ' · ' + message(entry);
             row.append(text);
+            if (locate && ['captureFactory', 'loseFactory'].includes(entry.action)) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = 'Locate ' + coordinateLabel(entry);
+                button.onclick = () => locate({ x: entry.x, y: entry.y });
+                row.append(button);
+            }
             if (entry.unread) {
                 row.className = 'unread-notice';
                 if (!controller) {

@@ -131,11 +131,19 @@
         } catch(error) { text('setup-map-error',error.message); return false; }
     }
     function buttons() {
+        const demo = creating && e('setup-preset').value === 'demonstration' && mode() === 'sandbox';
+        if (creating) {
+            e('demo-scenarios').hidden = !demo;
+            e('ordinary-sandbox-actors').hidden = demo;
+            e('create-advanced-rules').hidden = demo;
+            e('setup-role').disabled = demo;
+        }
         const clockSelect = e('setup-clock');
+        if (creating) clockSelect.disabled = demo;
         clockSelect.querySelector('[value="manual"]').disabled = mode() !== 'sandbox';
         clockSelect.querySelector('[value="session"]').disabled = mode() === 'standard';
-        fields.forEach(field => field.disabled = !editable() || !browse());
-        for (const id of ['setup-unit','setup-map-json','setup-preview-map']) if (e(id)) e(id).disabled = !editable() || !browse();
+        fields.forEach(field => field.disabled = demo || !editable() || !browse());
+        for (const id of ['setup-unit','setup-map-json','setup-preview-map']) if (e(id)) e(id).disabled = demo || !editable() || !browse();
         if (e('setup-quick-durations')) e('setup-quick-durations').hidden = !browse();
         if (e('lobby-custom-row')) e('lobby-custom-row').hidden = game.mode !== 'standard';
         if (creating) {
@@ -239,10 +247,11 @@
         e('setup-preset').onchange=()=>{
             const preset=e('setup-preset').value;
             if(!preset)return;
-            e('setup-mode').value=preset==='quick'?'custom':preset;
+            e('setup-mode').value=preset==='quick'?'custom':preset==='demonstration'?'sandbox':preset;
             setFields(config.defaults);
             if(preset==='quick')setDuration(1);
-            if(preset==='sandbox'){e('setup-role').value='controller';e('setup-clock').value='manual';}
+            if (preset === 'demonstration') { e('setup-map-json').value = ''; previewMap(); }
+            if(preset==='sandbox'||preset==='demonstration'){e('setup-role').value='controller';e('setup-clock').value='manual';}
             else { e('setup-role').value='player'; e('setup-clock').value='timed'; }
             buttons();review();
         };
@@ -250,7 +259,8 @@
         e('game-setup-form').onsubmit=async event=>{
             event.preventDefault();
             if(busy)return;
-            const payload=submitPayload();
+            const demo = creating && e('setup-preset').value === 'demonstration' && mode() === 'sandbox';
+            const payload=demo ? {} : submitPayload();
             if(!payload)return;
             busy=true;
             event.submitter.disabled=true;
@@ -258,9 +268,9 @@
                 const sandbox=mode()==='sandbox';
                 const result=await request(endpoint,'POST',{...payload,mode:mode(), name:e('gameName').value, displayName:e('displayName').value,
                     observer:e('setup-role').value==='observer',
-                    clockMode:clock(), ...(clock() === 'session' ? { sessionSchedule: schedule.read() } : {}),
+                    clockMode:demo ? 'manual' : clock(), ...(demo ? { demonstration: e('demo-scenario').value } : {}), ...(clock() === 'session' && !demo ? { sessionSchedule: schedule.read() } : {}),
                     ...(sandbox?{confirmSandbox:e('sandbox-ack').checked,
-                    playAsParticipant:e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
+                    playAsParticipant:!demo && e('setup-role').value==='player',actors:e('setup-actors').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean)}:{})});
                 location.assign(result.url);
             }catch(error){ text('setup-feedback',error.message);busy=false;event.submitter.disabled=false; }
         };
