@@ -31,7 +31,7 @@ function deliver(state, event) {
         send(otherActor(state, event), { action: 'captureFactory', x: site.x, y: site.y, resource: site.resource });
         send(site.previousOwner, { action: 'loseFactory', x: site.x, y: site.y, resource: site.resource });
     }
-    const kind = action === 'sandbox:advance' || action === 'forceRound' ? 'rounds' : action;
+    const kind = ['sandbox:advance','sandbox:testBoundary','forceRound'].includes(action) ? 'rounds' : action;
     if (['rounds', 'pause', 'resume', 'terminate', 'settings'].includes(kind)) {
         for (const player of state.players) if (player.user || state.mode === 'sandbox') send(player.id, {
             action: kind, from: kind === 'rounds' ? details.from : undefined,

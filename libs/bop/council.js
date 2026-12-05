@@ -119,6 +119,20 @@ function schedule(state) {
     result(state, { type:'dropAnnounced', drop:c.upcoming });
 }
 
+function applyBill(state, proposal) {
+    const c = state.council;
+    const { duration, cooldown, group, changes, range } = billFor(c,proposal.bill);
+    if (duration) c.active = { bill:proposal.bill,expires:state.roundNumber+duration,
+        ...(c.rules?.bills?.[proposal.bill] ? { modifier:{ ...(changes ? {changes} : {}), ...(range === undefined ? {} : {range}) } } : {}) };
+    if (proposal.bill === 'appropriation') {
+        const actor = state.players.find(p => p.id === proposal.target);
+        actor[proposal.material] += Math.min(4, Number.MAX_SAFE_INTEGER - actor[proposal.material]);
+    }
+    if (proposal.bill === 'shipment') c.shipments = (c.shipments || 0) + 1;
+    c.cooldowns[group || proposal.bill] = state.roundNumber + duration + cooldown;
+    result(state, { type:'enacted', bill:proposal.bill, expires:duration ? c.active.expires : undefined });
+}
+
 function enact(state) {
     const c = state.council;
     const { proposals } = c.session;
@@ -139,17 +153,7 @@ function enact(state) {
     }).sort((a,b) => b.support - a.support);
     const first = qualified[0];
     if (first && first.support !== qualified[1]?.support) {
-        const { proposal } = first;
-        const { duration, cooldown, group, changes, range } = billFor(c,proposal.bill);
-        if (duration) c.active = { bill:proposal.bill,expires:state.roundNumber+duration,
-            ...(c.rules?.bills?.[proposal.bill] ? { modifier:{ ...(changes ? {changes} : {}), ...(range === undefined ? {} : {range}) } } : {}) };
-        if (proposal.bill === 'appropriation') {
-            const actor = state.players.find(p => p.id === proposal.target);
-            actor[proposal.material] += Math.min(4, Number.MAX_SAFE_INTEGER - actor[proposal.material]);
-        }
-        if (proposal.bill === 'shipment') c.shipments = (c.shipments || 0) + 1;
-        c.cooldowns[group || proposal.bill] = state.roundNumber + duration + cooldown;
-        result(state, { type:'enacted', bill:proposal.bill, expires:c.active?.expires });
+        applyBill(state,first.proposal);
     } else if (proposals.length) result(state, { type:'legislationClosed' });
     delete c.session;
     delete c.secret.legislation;
@@ -272,6 +276,67 @@ function operate(state, actor, input) {
     check(choice === null || valid, 'Invalid ballot choice.');
     (c.secret[type] ||= {})[actor.id] = choice;
     return {};
+}
+
+function sandboxPolitics(state, input) {
+    const c = state.council;
+    check(c?.policy.enabled && !(c.activateAt > state.roundNumber), 'Enable Council before testing politics.',409);
+    const previous = new Set(c.results);
+    const { operation } = input;
+    if (operation === 'expire') {
+        check(c.active,'No temporary law is active.',409);
+        const { bill } = c.active;
+        delete c.active;
+        result(state,{type:'expired',bill});
+    } else if (operation === 'clear') {
+        delete c.active;
+        delete c.jury;
+        delete c.session;
+        c.cooldowns = {};
+        cancelCollective(state);
+        c.secret = {};
+        open(state);
+        result(state,{type:'testPoliticsCleared'});
+    } else {
+        const bill = Object.hasOwn(bills,input.bill) && billFor(c,input.bill);
+        check(bill && c.policy.legislation !== false && !c.disabled[input.bill]
+            && (input.bill !== 'shipment' || c.policy.events), 'Choose an enabled bill.');
+        const target = input.bill === 'appropriation' ? input.target : undefined;
+        const material = input.bill === 'appropriation' ? input.material : undefined;
+        check(input.bill !== 'appropriation' || state.players.some(actor=>actor.id===target && actor.hp>0)
+            && ['wood','metal'].includes(material), 'Choose a living recipient and material.');
+        if (operation === 'apply') {
+            // A mechanic test may replace a temporary law. One-time bills leave it alone.
+            applyBill(state,{bill:input.bill,target,material});
+        } else {
+            check(operation === 'stage' || operation === 'stageVotes','Choose a political test action.');
+            const jurors = state.players.filter(actor=>actor.hp===0);
+            const minimum = voteRule(c,input.bill).minimum;
+            check(jurors.length >= minimum,'This bill needs at least ' + minimum + ' eliminated actors.');
+            const counts = operation === 'stageVotes' ? [input.support,input.opposition,input.abstain] : [0,0,0];
+            check(counts.every(count=>Number.isSafeInteger(count) && count>=0)
+                && counts.reduce((sum,count)=>sum+count,0)<=jurors.length,'Vote counts cannot exceed the eliminated roster.');
+            const [support,opposition,abstain] = counts;
+            const rival = opposition && Object.keys(bills).find(id=>id!==input.bill && bills[id].duration
+                && voteRule(c,id).minimum<=jurors.length && !c.disabled[id]
+                && (c.cooldowns[bills[id].group || id] || 0)<=state.roundNumber+config(c).sessionRounds);
+            check(!opposition || rival && jurors.length>1,'No competing bill is available for this test.');
+            check((c.cooldowns[bill.group || input.bill] || 0)<=state.roundNumber+config(c).sessionRounds,
+                'The selected bill is on cooldown at the ballot deadline.');
+            delete c.session;
+            delete c.secret.legislation;
+            open(state);
+            const { closes, proposals } = c.session;
+            operate(state,jurors[0],{action:'proposal',bill:input.bill,target,material,argument:'Sandbox test proposal'});
+            if (rival) operate(state,jurors[1],{action:'proposal',bill:rival,argument:'Competing sandbox test proposal'});
+            for (const [index,actor] of jurors.slice(0,support+opposition+abstain).entries()) {
+                const choice = index<support ? proposals[0].id : index<support+opposition ? proposals[1].id : null;
+                operate(state,actor,{action:'billVote',closes,choice});
+            }
+        }
+    }
+    const added = c.results.filter(event=>!previous.has(event));
+    return {operation,...(input.bill ? {bill:input.bill} : {}),council:added};
 }
 
 function administer(state, input) {
@@ -523,4 +588,4 @@ function invalidateElectorate(state,id) {
 
 const privateActions = new Set(Object.keys(ballotTypes));
 module.exports = { policy, initialize, open, boundary, operate, administer, collect, cancelCollective, stat, view,
-    forObserver, validateSecret, privateActions, invalidateElectorate };
+    forObserver, validateSecret, privateActions, invalidateElectorate, sandboxPolitics };
