@@ -1,4 +1,6 @@
 const Game = require('../models/GameModel');
+const { createHash } = require('crypto');
+const { councilBills } = require('../public/js/game-engine/bop-rules');
 const User = require('../models/UserModel');
 const { currentAdmin, operator, confirmed } = require('../libs/account_policy');
 const admission = require('../libs/bop/admission');
@@ -141,16 +143,24 @@ async function readSandbox(req, id) {
 }
 
 const sandboxRead = guarded(async (req,res) => res.json(await readSandbox(req,gameId(req))));
+function orderIntent(body, user, actor) {
+    if (body.orderId===undefined) return;
+    requireRule(typeof body.orderId==='string' && /^[0-9a-f-]{36}$/.test(body.orderId),'Invalid order receipt.');
+    const {orderId,revision,...order} = body;
+    return {owner:user+(actor ? ':'+actor : ''),id:orderId,
+        hash:createHash('sha256').update(JSON.stringify(order)).digest('hex')};
+}
+
 const sandboxAction = guarded(async (req,res) => {
     const user = String(req.user.id);
     const game = await transition(gameId(req), { authorize: controllerOnly(req), actor: user, action: req.body.action,
-        revision: req.body.revision, apply: (state, now) => {
+        revision: req.body.revision, intent:orderIntent(req.body,user,req.body.actor), apply: (state, now) => {
             revisionRequired(state,req.body);
             const actor = findPlayer(state,req.body.actor);
             const result = performAs(state, actor, req.body, now);
             return { ...result, details: { ...result.details, actingId: actor.id } };
         } });
-    res.json(sandboxGame(game,user,await portraitOwners(game)));
+    res.json({...sandboxGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
 });
 const sandboxEdit = guarded(async (req,res) => {
     const user = String(req.user.id);
@@ -222,15 +232,12 @@ const action = guarded(async (req, res) => {
     const user = String(req.user.id);
     const name = req.body.action;
     requireRule(typeof name === 'string', 'Choose an action.');
-    if (name === 'collectAllFactories' || name === 'collectDrop') requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision >= 0,
-        'A current revision is required.', 409);
     requireRule(!Object.hasOwn(req.body,'actor'), 'Participant orders cannot specify an acting player.');
-    const game = await transition(gameId(req), { authorize: playerOnly(user), actor: user, action: name,
-        revision: req.body.revision, apply: (state, now) => {
-            if (name === 'collectFactory' && state.economyVersion === INDUSTRY_VERSION) revisionRequired(state, req.body);
+    const game = await transition(gameId(req), { authorize: state=>{ playerOnly(user)(state); requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision>=0,'A current revision is required.',409); }, actor: user, action: name,
+        revision: req.body.revision, intent:orderIntent(req.body,user), apply: (state, now) => {
             return perform(state, user, req.body, now);
         } });
-    res.json(bopGame(game, user, await portraitOwners(game)));
+    res.json({...bopGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
 });
 
 const enroll = guarded(async (req, res) => {
@@ -278,15 +285,19 @@ function timingEndpoint(asAdmin) {
             return { revision:game.bop.revision, status:game.bop.status, clock:daily.status(game.bop) };
         };
         if (req.method === 'GET') return res.json(await read());
-        const {revision} = req.body;
+        const {revision,operation} = req.body;
+        const reasons = {open:'Manual gameplay opening',close:'Manual gameplay closure',
+            duration:'Timed gameplay opening',automatic:'Resume configured gameplay schedule',configure:'Campaign schedule updated'};
+        requireRule(Object.hasOwn(reasons,operation),'Choose a timing action.');
+        const reason = reasons[operation];
         requireRule(Number.isSafeInteger(revision) && revision >= 0,'Review the current campaign revision before saving.',409);
         const apply = async () => {
             const game = await transition(id,{authorize,revision,actor:user,action:'campaignTiming',
-                apply:(state,now) => adminCommand(state,{...req.body,action:'campaignTiming'},now,asAdmin)});
+                apply:(state,now) => adminCommand(state,{...req.body,reason,confirm:true,action:'campaignTiming'},now,asAdmin)});
             return { value:{revision:game.bop.revision,status:game.bop.status,clock:daily.status(game.bop)},
                 journal:{revision:game.bop.revision,round:game.bop.roundNumber} };
         };
-        const value = asAdmin ? await operator(req,{action:'game:campaignTiming',subject:id,reason:req.body.reason,revision},apply)
+        const value = asAdmin ? await operator(req,{action:'game:campaignTiming',subject:id,reason,revision},apply)
             : (await apply()).value;
         res.json(value);
     });
@@ -307,7 +318,7 @@ function admissionEndpoint(asAdmin) {
                     .map(player=>({user:player.user,name:player.name})) });
         }
         const { revision,action } = req.body;
-        const reason = confirmed(req.body);
+        const reason = action==='accept' ? 'Lobby admission approved' : confirmed(req.body);
         requireRule(Number.isSafeInteger(revision) && revision>=0,'A current revision is required.',409);
         const apply = async () => {
             if (asAdmin) await currentAdmin(req);
@@ -330,7 +341,8 @@ const edit = guarded(async (req, res) => {
     const { action:name, revision, gameName } = req.body;
     requireRule(typeof name === 'string' && /^[a-zA-Z]{1,30}$/.test(name), 'Choose an admin action.');
     requireRule(Number.isSafeInteger(revision) && revision >= 0, 'A current revision is required.',409);
-    const reason = confirmed(req.body);
+    const routine = {start:'Campaign started',pause:'Campaign clock suspended',resume:'Campaign clock resumed'};
+    const reason = Object.hasOwn(routine,name) ? routine[name] : confirmed(req.body);
     const game = await operator(req,{action:'game:'+name,subject:id,reason,revision},async()=>{
         await currentAdmin(req);
         let details;
@@ -435,7 +447,11 @@ function councilEndpoint(sandbox) {
         }
         const game = await transition(gameId(req), { authorize, actor:user, action:'council:' + action,
             revision:writing ? req.body.revision : undefined, privateWrite:council.privateActions.has(action),
-            apply:writing ? (state) => council.operate(state, councilActor(req,state,sandbox), req.body) : undefined });
+            apply:writing ? state => {
+                const input = action==='proposal' ? {...req.body,argument:undefined,
+                    title:Object.hasOwn(councilBills,req.body.bill) ? councilBills[req.body.bill].name : ''} : req.body;
+                return council.operate(state,councilActor(req,state,sandbox),input);
+            } : undefined });
         const actor = councilActor(req,game.bop,sandbox);
         res.json({ revision:game.bop.revision, council:council.view(game.bop,actor) });
     });
@@ -464,7 +480,7 @@ const readNotifications = guarded(async (req, res) => {
             ids: entries.filter(item => item.version > through && ids.has(item.id)).map(item => item.id) };
         const result = await Game.updateOne({ _id: id, deletion: { $exists: false }, 'bop.players.user': user,
             [path + '.version']: previous?.version ?? { $exists: false } }, { $set: { [path]: next } });
-        if (result.nModified) return res.json(notificationView(game.bop, { [self.id]: next }, self.id));
+        if (result.modifiedCount) return res.json(notificationView(game.bop, { [self.id]: next }, self.id));
     }
     throw new GameError('The inbox changed. Refresh and try again.', 409);
 });

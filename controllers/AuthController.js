@@ -1,13 +1,16 @@
 const { hashPassword } = require("../libs/password_utils.js");
 const { normalizeInvitation, invitationUrl } = require('../libs/invitations.js');
+const { canonicalEmail, passwordAccepted, registrationEnabled } = require("../libs/identity");
 const SitePolicy = require('../models/SitePolicy');
 const User = require("../models/UserModel.js");
 
 async function createUser(email, password, admin=false) {
+    const address = canonicalEmail(email);
+    if (!address || !passwordAccepted(password,true)) throw new TypeError('Invalid account credentials.');
     const saltHash = await hashPassword(password);
 
     return await new User({
-        email: email,
+        email: address,
         hash: saltHash.hash,
         salt: saltHash.salt,
         admin
@@ -33,10 +36,10 @@ module.exports.register = async function (req, res, next) {
     let user;
     try {
         const policy = await SitePolicy.findById('public').select('registrationEnabled').lean();
-        if (policy?.registrationEnabled === false) return res.status(403).send('Registration is currently closed.');
+        if (!registrationEnabled(policy)) return res.status(403).send('Registration is currently closed.');
         user = await createUser(email, password);
     } catch (error) {
-        console.error(error);
+        if (error.code !== 11000 && !(error instanceof TypeError)) return next(error);
         return res.redirect(invitationUrl('/register', invitation, 'true'));
     }
 
@@ -45,11 +48,13 @@ module.exports.register = async function (req, res, next) {
 }
 
 module.exports.logout = function (req, res, next) {
-    req.logout();
-    req.session.destroy(error => {
+    req.logout(error => {
+        if (error) return next(error);
+        req.session.destroy(error => {
         if (error) return next(error);
         res.clearCookie('connect.sid');
-        res.redirect('/login');
+            res.redirect('/login');
+        });
     });
 };
 

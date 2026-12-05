@@ -1,6 +1,8 @@
 const User = require('../models/UserModel');
 const OperatorEvent = require('../models/OperatorEvent');
 const { GameError } = require('./bop/map');
+const { take } = require('./rate_limit');
+const { passwordAccepted } = require('./identity');
 const { validPassword } = require('./password_utils');
 
 function status(account, now = new Date()) {
@@ -34,7 +36,10 @@ async function currentAdmin(req, recent = false) {
 async function reauthenticate(req) {
     await currentAdmin(req);
     const password = req.body.password;
-    if (typeof password !== 'string' || !password || Buffer.byteLength(password)>512) throw new GameError('Enter your own password.');
+    if (!await take('reauth-network',req.ip,30,900000) || !await take('reauth-account',req.user.id,8,900000)) {
+        throw new GameError('Too many requests. Try again later.',429);
+    }
+    if (!passwordAccepted(password)) throw new GameError('Password verification failed.',403);
     const account = await User.findById(req.user.id).select('hash salt').lean();
     if (!account || !await validPassword(password,account.hash,account.salt)) throw new GameError('Password verification failed.',403);
     await currentAdmin(req);
@@ -60,4 +65,9 @@ function confirmed(input) {
     return reason;
 }
 
-module.exports = { status, enabledCondition, versionCondition, currentAdmin, reauthenticate, operator, confirmed };
+function reconcileOperatorEvents(now = Date.now()) {
+    return OperatorEvent.updateMany({status:'pending',updatedAt:{$lt:new Date(now-15*60000)}},
+        {$set:{status:'unknown'}});
+}
+
+module.exports = { reconcileOperatorEvents, status, enabledCondition, versionCondition, currentAdmin, reauthenticate, operator, confirmed };

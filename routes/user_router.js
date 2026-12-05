@@ -1,4 +1,5 @@
 const express = require('express');
+const { quota } = require('../libs/rate_limit');
 const { randomBytes } = require('crypto');
 const { guarded, authenticate } = require('../controllers/BopController');
 const User = require('../models/UserModel');
@@ -17,7 +18,7 @@ router.get('/portrait/image', guarded(async (req,res) => {
     if (!account?.portrait?.raster || req.query.v !== account.portrait.id) return res.sendStatus(404);
     res.set('X-Content-Type-Options','nosniff').type('webp').send(Buffer.from(account.portrait.raster));
 }));
-router.put('/portrait', express.raw({ type: ['image/png', 'image/jpeg', 'image/webp', 'application/octet-stream'], limit: MAX_UPLOAD }),
+router.put('/portrait', quota('portrait-write',12,3600000), express.raw({ type: ['image/png', 'image/jpeg', 'image/webp', 'application/octet-stream'], limit: MAX_UPLOAD }),
     guarded(async (req, res) => {
         const raster = await preparePortrait(req.body);
         await User.updateOne({ _id: req.user.id }, { $set: { portrait: { id: randomBytes(12).toString('hex'), raster } } });

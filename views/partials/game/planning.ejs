@@ -6,15 +6,19 @@
         <p id="plan-drop-advisory" role="status"></p>
         <div id="plan-acting-card" class="acting-card"></div>
         <% if (!readonlyPlan) { %>
+        <nav id="plan-branches" class="workspace-tabs" aria-label="Plan branches"></nav>
         <div class="plan-tools">
-            <label>Saved plan <select id="plan-select"><option value="">Choose a saved plan</option></select></label>
-            <button type="button" id="plan-new">New snapshot</button>
             <button type="button" id="plan-save">Save</button>
-            <button type="button" id="plan-duplicate">Duplicate</button>
-            <button type="button" id="plan-delete">Delete</button>
-            <button type="button" id="plan-advance">Advance 1 round</button>
             <button type="button" id="plan-undo">Undo</button>
-            <button type="button" id="plan-redo">Redo</button>
+            <button type="button" id="plan-advance">Next round</button>
+            <details>
+                <summary>More plan actions</summary>
+                <label>Saved plans <select id="plan-select"><option value="">Choose a saved plan</option></select></label>
+                <button type="button" id="plan-new">New snapshot</button>
+                <button type="button" id="plan-duplicate">Duplicate</button>
+                <button type="button" id="plan-delete">Delete</button>
+                <button type="button" id="plan-redo">Redo</button>
+            </details>
         </div>
         <% } %>
         <details>

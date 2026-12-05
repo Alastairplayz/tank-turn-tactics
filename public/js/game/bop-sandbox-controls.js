@@ -148,7 +148,7 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
             button.disabled = isBusy() || Boolean(unavailable[action]);
             if (action === 'testBoundary') button.disabled ||= game.status!=='active' || !['manual','daily'].includes(game.clockMode)
                 || game.clockMode==='daily' && !game.daily?.openedAt || button.dataset.operation==='ballot' && !game.council?.session;
-            if (action === 'testPolitics' || action === 'testRoster') button.disabled ||= game.status!=='active';
+            if (['testPolitics','testRoster','quickTest'].includes(action)) button.disabled ||= game.status!=='active';
             if (action === 'clock') button.disabled ||= game.clockMode==='daily';
         }
         for (const button of grants) button.disabled = isBusy() || unavailable.grantAp;
@@ -197,7 +197,7 @@ function sandboxControls({ getGame, getActor, getTile, isBusy, request, choose, 
         }
         const prompt = kind === 'reset' ? 'Reset to the opening? A new test epoch starts and saved plans stay separate.'
             : kind === 'clock' ? 'Apply clock mode? Timed mode starts a fresh deadline.' : 'Apply this sandbox test intervention?';
-        if (kind !== 'grantAp' && kind !== 'advance' && !confirm(prompt)) return;
+        if (!['grantAp','advance','quickTest','testBoundary'].includes(kind) && !confirm(prompt)) return;
         const result = await request(payload, kind);
         if (kind !== 'reserves') return;
         if (result === 'ok') {

@@ -4,7 +4,7 @@ const { validateSettings, defaultsFor, TIMING_VERSION } = require('./settings');
 
 const { INDUSTRY_VERSION, factoryPayouts, effectiveSettings } = require('../../public/js/game-engine/bop-rules');
 const { deliver } = require('./notifications');
-const { startSessionClock, settleSession } = require('./session_clock');
+const { startSessionClock, settleSession, hasOpening } = require('./session_clock');
 
 const council = require('./council');
 const daily = require('./daily_clock');
@@ -64,6 +64,10 @@ function intervalMs(state) {
 function start(state, now) {
     if (state.status !== 'lobby') throw new GameError('This game has already started.', 409);
     if (state.players.length < 2) throw new GameError('At least two participants are needed to start.', 409);
+    if (state.clockMode==='session' && state.mode!=='sandbox' && !hasOpening(state.sessionSchedule,now)
+        || state.clockMode==='daily' && state.dailyClock.mode==='scheduled' && !hasOpening(state.dailyClock.schedule,now)) {
+        throw new GameError('The schedule has no current or future opening. Edit timing before starting.',409);
+    }
     const positions = state.mode === 'sandbox' ? sandboxPositions(state) : sampleSpawns(state.map, state.players.length);
     state.players.forEach((player, i) => {
         Object.assign(player, {

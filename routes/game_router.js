@@ -1,4 +1,6 @@
 const router = require('express').Router();
+const { legacyWritesEnabled } = require('../libs/legacy_policy');
+const { quota } = require('../libs/rate_limit');
 const Game = require('../models/GameModel');
 const Player = require('../models/PlayerModel');
 const Bop = require('../controllers/BopController');
@@ -12,7 +14,7 @@ router.post('/player', guarded(gameController.joinGameRequest));
 router.use(authenticate);
 
 router.get('/all', isAdmin, guarded(gameController.getAllGamesRequest));
-router.post('/', guarded(Bop.create));
+router.post('/', quota('game-create',8,3600000), guarded(Bop.create));
 router.get('/user', guarded(gameController.getUserGamesRequest));
 router.patch('/:gameId/archive', guarded(gameController.archiveGameRequest));
 router.patch('/:gameId/notifications', Bop.readNotifications);
@@ -46,6 +48,7 @@ router.patch('/:gameId/start', guarded(async (req, res) => {
     }
     if (String(game.creator_id) !== String(req.user.id)) return res.sendStatus(403);
     if (game.hasStarted) return res.status(409).send('This game has already started.');
+    if (!legacyWritesEnabled()) return res.status(409).send('This legacy campaign is available for review.');
     return gameController.startGameRequest(req, res);
 }));
 

@@ -27,6 +27,7 @@
     let queued = null;
     let requested = false;
     let busy = false;
+    let unknownOrder;
     let fetching = false;
     let updateSandbox;
     const amount = id => e(id).value === '' ? NaN : e(id).valueAsNumber;
@@ -38,6 +39,7 @@
     const politics = politicalWorkspace({councilPanel:councilElement,victoryPanel:section.querySelector('[data-live-pane="victory"]'),
         getGame:()=>game,getActor:self,endpoint,controller,refresh:()=>refresh(true)});
     let juror = false;
+    let currentPane = 'orders';
     const inbox = commandInbox(() => game,self,controller,(position,pane='council',politicalSection) => {
         if (section.hidden) e('planning-toggle')?.click();
         if (position) locatePosition(position,true);
@@ -94,7 +96,9 @@
             if (!Number.isSafeInteger(quantity) || quantity < 1) return { ...args, reason: 'Enter a positive whole attack amount.' };
             return { ...args, amount: quantity, cost: { ap: quantity * game.settings.attackCost } };
         }
-        const amounts = bopRules.bundleAmounts(Object.fromEntries(['ap','wood','metal'].map(field => [field, amount('live-send-' + field)])));
+        const embargo = game.council?.active?.bill==='embargo';
+        const amounts = bopRules.bundleAmounts(Object.fromEntries(['ap','wood','metal'].map(field =>
+            [field,embargo && field!=='ap' ? 0 : amount('live-send-'+field)])));
         if (game.council?.active?.bill === 'embargo' && (amounts?.wood || amounts?.metal)) {
             return { ...args, reason:'The materials embargo allows AP-only transfers.' };
         }
@@ -160,10 +164,9 @@
     function locatePosition(position, inspect) {
         if (section.hidden) { write('notifications-status', 'Return to Live to locate this tile.'); return; }
         if (juror) { selected = position; draw(); centerBoardTile(board,selected); return; }
-        if (busy || (hasDraft() && !window.confirm('Discard the pending order to locate this tile?'))) return;
-        clearOrder();
+        if (busy) return;
         selected = position;
-        showTab(inspect ? 'details' : 'orders');
+        if (inspect) showTab('orders');
         if (inspect && matchMedia('(max-width: 850px)').matches) e('live-orders-anchor').classList.add('live-mobile-review');
         draw();
         centerBoardTile(board, selected);
@@ -173,8 +176,9 @@
 
     function showTab(value) {
         if (juror || value === 'victory') value = 'council';
+        currentPane=value;
         section.querySelectorAll('[data-live-pane]').forEach(pane => {
-            pane.hidden = pane.dataset.livePane !== value && !(value === 'council' && !juror && pane.dataset.livePane === 'victory');
+            pane.hidden = pane.dataset.livePane !== value && !(value === 'council' && politics.canShowVictory() && pane.dataset.livePane === 'victory');
         });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
         if (value === 'council' || value === 'victory') syncPolitics();
@@ -271,9 +275,7 @@
     }
     const revisedIndustry = () => game.economyVersion === bopRules.INDUSTRY_VERSION;
     const nextOwnedRate = () => {
-        const active = game.council?.active;
-        return bopRules.effectiveSettings({ ...game.settings, ...game.pending },
-            active && active.expires > game.roundNumber + 1 ? active : undefined).production;
+        return rules().production;
     };
     const allowance = site => bopRules.allowance(game.industry, game.roundNumber, game.settings, site, self()._id);
     function factoryInfo() {
@@ -285,7 +287,7 @@
             if (!site.operational) return type + ' · Disabled';
             if (!site.owner) return type + ' · Neutral · Radius ' + bopRules.collectionRange(rules())
                 + ' · Personal allowance ' + allowance(site) + ' remaining · ' + (collectionReason(site) || stateReason() || 'Available now');
-            return type + ' · ' + owner + (site.owner === self()._id ? ' · Automatic +' + nextOwnedRate() + ' per round · ' + nextProduction() : '');
+            return type + ' · ' + owner + (site.owner === self()._id ? ' · Current rate +' + nextOwnedRate() + ' per round · ' + nextProduction() : '');
         }
         return factoryName(site.resource) + ' · ' + (site.operational ? owner : 'Disabled')
             + (site.operational && site.owner ? ' · Production ' + rules().production + ' per round' : '')
@@ -306,7 +308,20 @@
             game.forts.some(fort => same(fort, selected)) && 'Detected fortification',
             cache && (cache.wood === undefined ? 'Loot cache' : 'Loot · ' + cache.wood + ' wood, ' + cache.metal + ' metal')];
         write('tile-details', info.filter(Boolean).join(' · '));
-        write('live-inspector', info.filter(Boolean).join(' · ') + (!controller && tile && tile !== player ? ' · Opponent reserves, HP and range unknown.' : ''));
+        const targets = e('context-target-actions');
+        targets.replaceChildren();
+        if (tile && tile!==player && !hasDraft()) {
+            for (const [kind,label] of [['attack','Attack'],['transferBundle','Give']]) {
+                const button = document.createElement('button');
+                button.type='button';
+                const range = kind==='attack' ? player.effectiveRange : game.settings.transferRange;
+                const reason = stateReason() || (!inRange(player.position,tile.position,range) ? 'Out of range' : '');
+                button.textContent = label + (reason ? ' · '+reason : '');
+                button.disabled=Boolean(reason);
+                button.onclick = ()=>setMode(kind);
+                targets.append(button);
+            }
+        }
         const act = e('live-act-selected');
         if (act) {
             act.hidden = !tile || tile._id === player._id;
@@ -323,6 +338,7 @@
 
     function nextProduction() {
         if (game.status !== 'active') return 'Production suspended';
+        if (game.daily && !game.daily.openedAt) return 'First production at first opening';
         if (game.nextRoundAt) return 'Next production ' + new Date(game.nextRoundAt).toLocaleString();
         return game.clockMode === 'manual' ? 'Next manual round' : 'Next accruing session round';
     }
@@ -346,37 +362,30 @@
         if (revised) {
             const rate = nextOwnedRate();
             const totals = ['wood', 'metal'].map(field => (self().alive ? owned.filter(site => site.operational && site.resource === field).length * rate : 0) + ' ' + field);
-            write('industry-income', 'Owned income per round: ' + totals.join(' · ') + ' · ' + nextProduction());
+            const eligible = ['wood','metal'].map(field=>neutral.filter(site=>site.resource===field && !collectionReason(site)
+                && !stateReason()).reduce((sum,site)=>sum+allowance(site),0)+' '+field);
+            write('industry-income','Owned income at current rate: '+totals.join(' · ')+' · '+nextProduction()
+                +' · Neutral eligible now: '+eligible.join(' · '));
         }
-        const stage = (action, target, title) => {
-            if (hasDraft() && !window.confirm('Discard the pending order and prepare collection?')) return;
-            clearOrder();
-            queued = { action, target, title, cost: {} };
-            showTab('orders');
-            draw();
-        };
+        const collectNow = (action,target,title,drop) => submit({action,target,title,drop,cost:{}},true);
         const all = e('industry-all');
         all.disabled = Boolean(stateReason()) || !(revised ? neutral : owned).some(site => !collectionReason(site));
-        all.onclick = () => stage('collectAllFactories', undefined, revised ? 'Collect all available neutral materials' : 'Collect all available stock');
+        all.onclick = () => collectNow('collectAllFactories', undefined, revised ? 'Collect all available neutral materials' : 'Collect all available stock');
         const rows = [...owned, ...neutral].map(site => {
             const row = document.createElement('li');
             const locate = document.createElement('button');
             locate.type = 'button';
             locate.textContent = 'Locate ' + coordinateLabel(site);
             locate.onclick = () => {
-                if (hasDraft() && !window.confirm('Discard the pending order and locate this factory?')) return;
-                clearOrder();
-                selected = { x: site.x, y: site.y };
-                draw();
-                board.querySelector('[data-key="' + tileKey(site) + '"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                locatePosition({x:site.x,y:site.y},true);
             };
             const collect = document.createElement('button');
             collect.type = 'button';
             const reason = collectionReason(site);
             collect.textContent = reason || 'Collect free';
             collect.disabled = Boolean(stateReason() || reason);
-            collect.onclick = () => stage('collectFactory', { x: site.x, y: site.y }, 'Collect ' + coordinateLabel(site));
-            const summary = revised ? (site.owner ? ' · Automatic +' + nextOwnedRate() + ' per round'
+            collect.onclick = () => collectNow('collectFactory', { x: site.x, y: site.y }, 'Collect ' + coordinateLabel(site));
+            const summary = revised ? (site.owner ? ' · Current rate +' + nextOwnedRate() + ' per round'
                 : ' · Neutral · ' + allowance(site) + ' personal allowance left') : ' · Stock ' + site.stored + '/' + game.settings.storageCap;
             row.append(factorySymbol(site.resource), ' ' + site.resource + summary, locate);
             if (!revised || !site.owner) row.append(collect);
@@ -392,7 +401,12 @@
             locate.type = 'button';
             locate.textContent = 'Inspect ' + coordinateLabel(drop.tile);
             locate.onclick = () => locatePosition(drop.tile,true);
-            row.append(describeDrop(drop) + ' ',locate);
+            const collect = document.createElement('button');
+            collect.type='button';
+            collect.textContent='Collect drop';
+            collect.disabled=Boolean(stateReason() || dropReason(drop));
+            collect.onclick=()=>collectNow('collectDrop',undefined,'Collect supply drop',drop.id);
+            row.append(describeDrop(drop) + ' ',locate,collect);
             return row;
         });
         supply.replaceChildren(...items);
@@ -434,7 +448,11 @@
         const change = e('live-change-target');
         change.hidden = !targetModes.includes(mode) || !targetId;
         change.disabled = busy;
-        for (const input of e('action-options').querySelectorAll('input')) input.disabled = busy;
+        const embargo = game.council?.active?.bill==='embargo';
+        e('give-restriction').hidden=!embargo;
+        for (const input of e('action-options').querySelectorAll('input')) {
+            input.disabled = busy || embargo && ['live-send-wood','live-send-metal'].includes(input.id);
+        }
         const current = order();
         const reason = stateReason() || current?.reason || (current ? affordability(current.cost) : '');
         const before = current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
@@ -471,7 +489,10 @@
             button.textContent = item.title + ' · ' + price(item.cost) + (disabled ? ' · ' + disabled : '');
             button.disabled = Boolean(disabled);
             button.dataset.action = item.action;
-            button.onclick = () => { clearOrder(); queued = item; orders(); };
+            button.onclick = () => {
+                if (['collectFactory','collectDrop'].includes(item.action)) submit(item,true);
+                else { clearOrder(); queued=item; orders(); }
+            };
             return button;
         });
         const destructive = actions.filter(button => button.dataset.action.startsWith('demolish'));
@@ -587,7 +608,10 @@
 
     function publish() { document.dispatchEvent(new CustomEvent('bop-live', { detail: game })); }
     function syncPolitics(force = false) {
-        politics.sync(force).then(() => inbox.draw());
+        const victory=section.querySelector('[data-live-pane="victory"]');
+        const visible=()=>{victory.hidden=currentPane!=='council' || !politics.canShowVictory();};
+        visible();
+        politics.sync(force).then(()=>{visible();inbox.draw();});
         inbox.draw();
     }
 
@@ -628,29 +652,38 @@
                     document.dispatchEvent(new Event('bop-portraits'));
                 }
                 syncPolitics(true);
-                return;
+                return true;
             }
             game = latest;
             syncPolitics(true);
             updateSandbox?.(false);
             publish();
             if (!section.hidden) draw();
+            return true;
         } catch (error) { syncStatus(navigator.onLine ? 'Reconnecting…' : 'Offline'); }
         finally { fetching = false; }
     }
 
-    async function submit(current) {
+    async function submit(current, collection = false) {
         if (stateReason() || !current?.action || current.reason || affordability(current.cost)) return;
         const submittedActor = actorId;
+        const orderId = crypto.randomUUID();
+        const before = Object.fromEntries(['ap','wood','metal'].map(field=>[field,self()[field]]));
         busy = true;
+        if (unknownOrder) {
+            busy=false;
+            write('action-status','Check the previous order receipt before sending another order.');
+            return;
+        }
         orders();
         updateSandbox?.(false);
         try {
             const { action, target, path, amount, amounts, drop } = current;
             const response = await sessionRequest(endpoint + '/action', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, target, path, amount, amounts, drop, revision: game.revision, ...(controller ? { actor: submittedActor } : {}) })
+                body: JSON.stringify({ action, target, path, amount, amounts, drop, orderId, revision: game.revision, ...(controller ? { actor: submittedActor } : {}) })
             });
+            if (response.status>=500) throw new Error('Unknown order outcome');
             if (!response.ok) {
                 write('action-status', (await response.text()) + ' Review the updated order and confirm again.');
                 await refresh(true);
@@ -658,15 +691,21 @@
             }
             game = await response.json();
             syncClock(game);
-            selected = self().position || selected;
-            e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
-            write('live-mobile-result', current.title + ' completed.');
-            if (action === 'transferBundle') for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0;
-            clearOrder();
-            write('action-status', current.title + ' completed.');
+            if (!collection) {
+                selected=self().position || selected;
+                e('live-orders-anchor').classList.remove('live-mobile-review','live-mobile-target');
+                if (action==='transferBundle') for (const field of ['ap','wood','metal']) e('live-send-'+field).value=0;
+                clearOrder();
+            }
+            const gain = collection && Object.fromEntries(Object.entries(before).map(([field,value])=>[field,self()[field]-value]));
+            const result = current.title + ' completed' + (gain ? ' · '+price(gain) : '') + '.';
+            write('live-mobile-result',result);
+            write('action-status',result);
             publish();
         } catch (error) {
-            write('action-status', 'The request could not be confirmed. Review state before trying again.');
+            unknownOrder={id:orderId,title:current.title,collection};
+            e('check-order-result').hidden=false;
+            write('action-status','The order result is unknown. Check its receipt before submitting another order.');
             await refresh(true);
         } finally {
             busy = false;
@@ -674,6 +713,20 @@
         }
     }
 
+    e('check-order-result').onclick = async () => {
+        if (!unknownOrder || busy) return;
+        if (!await refresh(true)) {
+            write('action-status','The live state could not be checked. Try the receipt check again.');
+            return;
+        }
+        const receipt = game.recentOrders?.find(entry=>entry.id===unknownOrder.id);
+        if (receipt && !unknownOrder.collection) clearOrder();
+        write('action-status',receipt ? unknownOrder.title + ' completed at revision ' + receipt.revision + '.'
+            : 'No receipt was found. Review the refreshed board and reserves before sending a new order.');
+        unknownOrder=undefined;
+        e('check-order-result').hidden=true;
+        draw();
+    };
     section.querySelectorAll('[data-live-tab]').forEach(button => { button.onclick = () => showTab(button.dataset.liveTab); });
     section.querySelectorAll('[data-live-mode]').forEach(button => { button.onclick = () => setMode(button.dataset.liveMode); });
     section.querySelectorAll('[data-live-jump]').forEach(button => { button.onclick = () => {
@@ -769,6 +822,10 @@
                     }
                     if (['reset','testFirstOpening','settings','clock'].includes(kind)) updateSandbox(true);
                     const subject = game.players.find(player => player._id === payload.target);
+                    if (kind==='quickTest' && payload.operation!=='law') {
+                        const actor=game.players.find(player=>!player.alive);
+                        if (actor && selectActor(actor._id)) showTab('council');
+                    }
                     feedback(kind === 'testFirstOpening' ? 'Round zero is ready. Use Host timing to open the first session.'
                         : kind === 'reset' ? 'Opening restored · test epoch ' + game.epoch
                         : kind === 'grantAp' ? 'Granted ' + payload.amount + ' AP to ' + subject?.name + '.' : 'Test intervention recorded.');
@@ -800,6 +857,8 @@
     const recording = e('demo-recording');
     if (recording) recording.onclick = () => {
         const hidden = e('sandbox-console-open').hidden = !e('sandbox-console-open').hidden;
+        const quick = document.querySelector('.sandbox-quick');
+        if (quick) quick.hidden=hidden;
         recording.textContent = hidden ? 'Show test controls' : 'Hide test controls';
         recording.setAttribute('aria-pressed', String(hidden));
     };

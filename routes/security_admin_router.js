@@ -2,6 +2,7 @@ const router = require('express').Router();
 const User = require('../models/UserModel');
 const Game = require('../models/GameModel');
 const OperatorEvent = require('../models/OperatorEvent');
+const { registrationEnabled } = require('../libs/identity');
 const SitePolicy = require('../models/SitePolicy');
 const { isAdmin } = require('../middlewares/auth_middleware');
 const { guarded } = require('../controllers/BopController');
@@ -66,7 +67,7 @@ router.get('/accounts', guarded(async (req,res) => {
         {$group:{_id:'$bop.players.user',total:{$sum:1},active:{$sum:{$cond:[{$eq:['$bop.status','active']},1,0]}}}}
     ]);
     const byId = new Map(participation.map(row=>[row._id,row]));
-    res.json({ page,limit,matched,asOf:now,registrationEnabled:settings?.registrationEnabled !== false,
+    res.json({ page,limit,matched,asOf:now,registrationEnabled:registrationEnabled(settings),
         counts:{total,enabled,suspended,banned,admins,created7,created30,activeCampaignAccounts:activeUsers[0]?.total ?? 0},
         accounts:rows.map(row=>{
             const id = String(row._id);
@@ -115,7 +116,7 @@ router.post('/registration', guarded(async (req,res) => {
     await operator(req,{action:'registrationPolicy',subject:'public',reason},async()=>{
         await currentAdmin(req,true);
         const previous = await SitePolicy.findOneAndUpdate({_id:'public'},{$set:{registrationEnabled:enabled}},{upsert:true}).lean();
-        return { journal:{ before:previous?.registrationEnabled !== false,after:enabled } };
+        return { journal:{ before:registrationEnabled(previous),after:enabled } };
     });
     res.sendStatus(204);
 }));
@@ -150,7 +151,7 @@ router.post('/accounts/:accountId', guarded(async (req,res) => {
             ...(Object.keys(unset).length ? {$unset:unset} : {}),
             ...(action === 'removePortrait' ? {} : {$inc:{sessionVersion:1}})
         });
-        if (!result.n) throw new GameError('Account changed. Refresh and confirm again.',409);
+        if (!result.matchedCount) throw new GameError('Account changed. Refresh and confirm again.',409);
         return { journal:{ before:status(account,at),after:set.accountStatus || status(account,at),
             ...(set.suspendedUntil ? {until:set.suspendedUntil} : {}) } };
     });

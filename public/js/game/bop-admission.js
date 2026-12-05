@@ -13,8 +13,9 @@
         return node;
     }
     async function update(input) {
-        const reason = window.prompt('Reason for this roster or admission change');
-        if (!current || !reason?.trim() || !window.confirm('Confirm this lobby change?')) return;
+        if (!current) return;
+        const reason = input.action==='accept' ? undefined : window.prompt('Reason for this roster or admission change');
+        if (input.action!=='accept' && (!reason?.trim() || !window.confirm('Confirm this lobby change?'))) return;
         try {
             const response = await sessionRequest(url,{method:'POST',headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({...input,reason,confirm:true,revision:current.revision})});

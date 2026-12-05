@@ -3,6 +3,7 @@
 <link rel="stylesheet" href="/css/game.css"/>
 
 <body>
+<% if (typeof legacyReadOnly !== 'undefined' && legacyReadOnly) { %><p role="status">Legacy campaign · read-only archive</p><% } %>
 
 <div id="statsPanel">
     <span id="deathMessage"></span>

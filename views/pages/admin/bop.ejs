@@ -14,6 +14,8 @@
             · <%= game.bop.players.filter(p => p.hp > 0).length %> surviving · AP income <%= game.bop.settings.apIncome %>
             <% if (game.bop.pending?.apIncome !== undefined) { %> → <%= game.bop.pending.apIncome %> next round<% } %>
             · Settings version <%= game.bop.settingsVersion %>
+            · <%= game.bop.players.filter(p => p.hp === 0).length %> eliminated
+            <% if (game.bop.council?.active) { %> · Active law <%= game.bop.council.active.bill %> until R<%= game.bop.council.active.expires %><% } %>
             <% if (game.bop.nextRoundAt) { %> · Next boundary <time datetime="<%= new Date(game.bop.nextRoundAt).toISOString() %>"><%= new Date(game.bop.nextRoundAt).toISOString() %></time><% } %>
         </p>
     </header>
@@ -32,7 +34,7 @@
             <div class="bop-grid-scroll command-map-scroll"><div id="admin-map" class="bop-map" aria-label="Observer map"></div></div>
             <p id="admin-tile"></p>
             <section class="bop-panel">
-                <h2>Participant reserves</h2>
+                <h2>Overview · Participants</h2>
                 <label>Find participant <input type="search" id="admin-filter"></label>
                 <label>Sort <select id="admin-sort"><option value="name">Name</option><option value="hp">HP</option><option value="ap">AP</option><option value="range">Range</option><option value="wood">Wood</option><option value="metal">Metal</option><option value="range">Permanent range</option></select></label>
                 <div id="admin-players"></div>
@@ -40,7 +42,7 @@
         </div>
         <aside>
             <nav class="workspace-tabs" aria-label="Observer controls">
-                <% for (const tab of ['Player', 'Rules', 'Plans', 'Audit']) { %><button type="button" data-observer-tab="<%= tab %>" aria-pressed="<%= tab === 'Player' %>"><%= tab %></button><% } %>
+                <% for (const tab of ['Player', 'Rules', 'Plans', 'Audit']) { %><button type="button" data-observer-tab="<%= tab %>" aria-pressed="<%= tab === 'Player' %>"><%= ({Player:'Interventions',Rules:'Timing & settings',Plans:'Saved plans',Audit:'Audit & recovery'})[tab] %></button><% } %>
             </nav>
             <p><label>Reason <input id="admin-reason" maxlength="300"></label></p>
             <p id="admin-status" role="status"></p>
@@ -71,6 +73,20 @@
                     <button type="button" data-admin="adjust">Apply change</button>
                     <% if (!game.bop.council?.policy.enabled) { %><button type="button" data-admin="jury">Award jury AP</button><% } %>
                 </fieldset>
+                <% if (game.bop.players.some(player => player.hp===0)) { %>
+                <details><summary>Restore an eliminated participant</summary>
+                    <label>Participant <select id="restore-target">
+                        <% for (const actor of game.bop.players.filter(player=>player.hp===0)) { %><option value="<%= actor.id %>"><%= actor.name %></option><% } %>
+                    </select></label>
+                    <p>Choose an unoccupied land tile on the map. Its coordinate is shown above.</p>
+                    <div class="setup-grid">
+                        <% for (const [field,label,initial] of [['hp','HP',1],['ap','AP',0],['wood','Wood',0],['metal','Metal',0],['range','Range',1]]) { %>
+                        <label><%= label %> <input type="number" min="<%= ['hp','range'].includes(field) ? 1 : 0 %>" id="restore-<%= field %>" value="<%= initial %>"></label>
+                        <% } %>
+                    </div>
+                    <button type="button" data-admin="restoreActor">Review restoration</button>
+                </details>
+                <% } %>
                 <fieldset>
                     <legend>Correct selected map tile</legend>
                     <label>Correction <select id="correction-kind">

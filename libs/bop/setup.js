@@ -133,6 +133,7 @@ function reset(state, now, skipStaging = false) {
     if (snapshot.industry) state.industry = snapshot.industry;
     else delete state.industry;
     delete state.winners;
+    delete state.orderReceipts;
     if (state.council || snapshot.councilPolicy) {
         const current = state.council;
         council.initialize(state,current?.policy || snapshot.councilPolicy,snapshot.councilSeed || current?.seed);
@@ -208,7 +209,8 @@ function sandboxControl(state,input,now) {
     requireRule(state.mode === 'sandbox', 'Sandbox only.',404);
     requireRule(state.status !== 'terminated' || input.action === 'reset', 'Only restoring the sandbox opening is allowed after termination.', 409);
     requireRule(input.confirm === true, 'Confirm the test intervention.');
-    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    const reason = ['advance','grantAp','quickTest','testBoundary','testRoster','testPolitics'].includes(input.action)
+        ? 'Sandbox playtest' : typeof input.reason === 'string' ? input.reason.trim() : '';
     requireRule(reason.length && reason.length <= 300, 'Enter a reason of up to 300 characters.');
     let details;
     switch(input.action) {
@@ -222,6 +224,26 @@ function sandboxControl(state,input,now) {
             break;
         }
         case 'reset': details = reset(state,now); break;
+        case 'quickTest': {
+            isolatedSandbox(state);
+            requireRule(state.status==='active' && state.council?.policy.enabled,'Use an active fictional sandbox with Council enabled.',409);
+            const operation = input.operation;
+            requireRule(['jury','proposal','law'].includes(operation),'Choose a quick test.');
+            if (operation==='law') {
+                details=council.sandboxPolitics(state,{operation:'apply',bill:'industry'});
+                break;
+            }
+            const minimum = operation==='jury' ? state.council.rules?.awardRatio ?? 3 : state.council.rules?.minorJurors ?? 3;
+            const eliminated = state.players.filter(actor=>actor.hp===0).length;
+            testRoster(state,{operation:'stage',count:Math.max(eliminated,minimum),reason},now);
+            if (operation==='proposal') details=council.sandboxPolitics(state,{operation:'stage',bill:'medical'});
+            else {
+                council.administer(state,{action:'councilOverride',operation:'reopen',window:'jury'});
+                details={operation};
+            }
+            details.actorId=state.players.find(actor=>actor.hp===0)?.id;
+            break;
+        }
         case 'testRoster':
             isolatedSandbox(state);
             details = testRoster(state,input,now);

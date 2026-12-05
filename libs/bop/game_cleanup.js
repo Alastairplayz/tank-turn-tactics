@@ -53,7 +53,7 @@ async function removeGame(id, user, administrator, { confirm, revision, reason }
             deletion: { by: user, reason: ['observer','admin'].includes(kind) ? reason.trim() : undefined },
             'bop.nextRoundAt': null
         } }, session ? { session } : {});
-        if (result.nModified !== 1) throw new GameError('The game changed. Refresh and confirm again.', 409);
+        if (result.modifiedCount !== 1) throw new GameError('The game changed. Refresh and confirm again.', 409);
         await finishDeletion(id, session);
     };
 

@@ -74,6 +74,7 @@ function createPlayerObject(name, game, user) {
  * @param res
  */
 
+const { legacyWritesEnabled } = require('../libs/legacy_policy');
 module.exports.joinGameRequest = async function (req, res) {
     const { gameId, displayName } = req.body;
     const reference = normalizeInvitation(gameId);
@@ -111,7 +112,8 @@ module.exports.joinGameRequest = async function (req, res) {
             return res.redirect(playUrl);
         }
 
-        const playerData = createPlayerObject(playerName(displayName, req.user.email), game, req.user);
+        if (!legacyWritesEnabled()) return res.redirect(invitationUrl('/join',reference,'unavailable'));
+        const playerData = createPlayerObject(playerName(displayName, 'Participant'), game, req.user);
         if (game.hasStarted) {
             if (!game.allowAlwaysJoin || players.filter(player => player.health > 0).length <= 1) {
                 return res.redirect(invitationUrl('/join', reference, 'gameStarted'));
@@ -136,7 +138,7 @@ module.exports.joinGameRequest = async function (req, res) {
 
         return res.redirect(playUrl);
     } catch (error) {
-        console.error(error);
+        console.error('[game] Invitation request failed.');
         return res.redirect(invitationUrl('/join', reference, 'server'));
     }
 }

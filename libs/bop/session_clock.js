@@ -135,6 +135,11 @@ function windows(state, from, to) {
         .filter(window => window.end > from && window.start <= to).sort((a, b) => a.start - b.start);
 }
 
+function hasOpening(schedule, now) {
+    return Boolean(schedule && (windows({sessionSchedule:schedule},now,now+8*day).length
+        || schedule.once.some(window=>window.end>now)));
+}
+
 function roundInterval(state) { return state.settings.roundInterval * minute; }
 
 function measure(state, now) {
@@ -209,4 +214,4 @@ function openManualWindow(state, now, duration) {
     return state.manualSession;
 }
 
-module.exports = { validateSchedule, resolveLocal, view, measure, startSessionClock, reschedule, settleSession, openManualWindow, windows, localParts, asUtc, dateKey };
+module.exports = { validateSchedule, resolveLocal, view, measure, startSessionClock, reschedule, settleSession, openManualWindow, windows, hasOpening, localParts, asUtc, dateKey };

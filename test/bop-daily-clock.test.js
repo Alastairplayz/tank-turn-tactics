@@ -104,3 +104,19 @@ test('daily credits occur once through both DST transitions', () => {
     settleRounds(fall,at('11-07T07:00'));
     expect(fall.roundNumber).toBe(2);
 });
+
+test('an expired finite lobby schedule must be replaced before Start', ()=>{
+    const created=Date.UTC(2035,1,3,18);
+    const schedule={zone:'UTC',duration:60,weekly:[],once:[{start:'2035-02-03T19:00'}]};
+    const {validateSchedule}=require('../libs/bop/session_clock');
+    const {newState,join,start}=require('../libs/bop/lifecycle');
+    const daily=require('../libs/bop/daily_clock');
+    for (const [clockMode,clock] of [['session',{sessionSchedule:validateSchedule(schedule,created)}],
+        ['daily',{dailyClock:daily.configuration({mode:'scheduled',apTime:'19:00',schedule},created)}]]) {
+        const state=newState({mode:'custom',creator:'host',name:'Host',clockMode,...clock});
+        join(state,'member','Member');
+        expect(()=>start(state,created+86400000)).toThrow('no current or future opening');
+        expect(state.status).toBe('lobby');
+        expect(()=>start(state,created)).not.toThrow();
+    }
+});

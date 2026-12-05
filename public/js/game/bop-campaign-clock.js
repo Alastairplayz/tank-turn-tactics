@@ -35,6 +35,34 @@ for (const panel of document.querySelectorAll('[data-timing-endpoint]')) {
     let busy = false;
     let inFlight = false;
 
+    const simple = form.querySelector('[data-simple-weekly]');
+    const days = [...form.querySelectorAll('[data-weekday]')];
+    const weeklyTime = form.querySelector('[data-weekly-time]');
+    const weeklyHelp = form.querySelector('[data-weekly-help]');
+    function showSchedule() {
+        const scheduled=form.elements.mode.value==='scheduled';
+        simple.hidden=!scheduled;
+        schedule.show(scheduled);
+    }
+    function fillWeekly() {
+        const windows=schedule.read().weekly;
+        const times=new Set(windows.map(window=>window.time));
+        for (const day of days) day.checked=times.size<=1 && windows.some(window=>window.day===day.dataset.weekday);
+        if (times.size===1) weeklyTime.value=[...times][0];
+        weeklyHelp.textContent=times.size<=1 ? 'Dated windows are managed under Session timing.'
+            : 'Advanced weekly windows stay in place until you explicitly replace them.';
+    }
+    form.querySelector('[data-use-weekly]').onclick=()=>{
+        const selected=days.filter(day=>day.checked);
+        if (!weeklyTime.value || !selected.length) { weeklyHelp.textContent='Choose a start and at least one day.'; return; }
+        const existing=schedule.read().weekly;
+        if (new Set(existing.map(window=>window.time)).size>1
+            && !confirm('Replace all advanced weekly windows with the selected days? Dated windows will remain.')) return;
+        form.elements.weekly.value=selected.map(day=>day.dataset.weekday+' '+weeklyTime.value).join('\n');
+        dirty=true;
+        weeklyHelp.textContent='Weekly selection is ready. Save schedule to apply it.';
+    };
+
     function accept(data) {
         showCampaignClock(summary,data.clock);
         for (const button of form.querySelectorAll('[value="open"],[value="close"],[value="duration"]')) {
@@ -46,7 +74,8 @@ for (const panel of document.querySelectorAll('[data-timing-endpoint]')) {
         form.elements.apTime.value = data.clock.apTime;
         form.elements.campaignZone.value = data.clock.zone;
         schedule.fill(data.clock.schedule);
-        schedule.show(data.clock.mode === 'scheduled');
+        fillWeekly();
+        showSchedule();
     }
 
     async function refresh() {
@@ -62,7 +91,7 @@ for (const panel of document.querySelectorAll('[data-timing-endpoint]')) {
 
     form.addEventListener('input',() => {
         dirty = true;
-        schedule.show(form.elements.mode.value === 'scheduled');
+        showSchedule();
     });
     panel.addEventListener('toggle',refresh);
     setInterval(refresh,3000);
@@ -70,7 +99,7 @@ for (const panel of document.querySelectorAll('[data-timing-endpoint]')) {
         event.preventDefault();
         if (busy || revision === undefined) return;
         const operation = event.submitter.value;
-        const input = {operation,revision,reason:form.elements.reason.value.trim(),confirm:form.elements.confirm.checked};
+        const input = {operation,revision};
         if (operation === 'duration') input.minutes = form.elements.minutes.valueAsNumber;
         if (operation === 'configure') input.config = {
             mode:form.elements.mode.value, apTime:form.elements.apTime.value, schedule:{...schedule.read(),zone:form.elements.campaignZone.value.trim()}
@@ -88,8 +117,6 @@ for (const panel of document.querySelectorAll('[data-timing-endpoint]')) {
                 throw new Error((await response.text()) + ' Review the clock status before confirming again.');
             }
             if (!response.ok) throw new Error(await response.text());
-            form.elements.confirm.checked = false;
-            form.elements.reason.value = '';
             dirty = false;
             accept(await response.json());
             feedback.textContent = 'Campaign timing saved.';

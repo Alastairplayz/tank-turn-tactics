@@ -16,7 +16,8 @@
                     ['terminated', 'This game has been terminated and is closed to new participants.'],
                     ['unavailable', 'There are no open tiles for new participants in this game.'],
                     ['observer', 'An observer cannot join this game as a participant.'],
-                    ['pending', 'Your request is pending review. Return with this invitation after approval.'],
+                    ['pending', 'Your request is pending review. This page checks for approval automatically.'],
+                    ['denied', 'Your last request is no longer pending. Contact the host before trying again.'],
                     ['blocked', 'This account cannot rejoin the lobby unless the host restores access.'],
                     ['name', 'Enter a display name of up to 80 characters.'],
                     ['sandbox', 'Acknowledge the sandbox controller powers before joining.'],
@@ -26,6 +27,14 @@
             %>
             <% if (message) { %><p class="error" role="alert"><%= message %></p><% } %>
 
+            <% if (overview) { %>
+            <h2><%= overview.name %></h2>
+            <p><%= overview.count %> participants · <%= overview.status %>
+                <% if (overview.daily) { %> · Daily AP at <%= overview.daily.apTime %> (<%= overview.daily.schedule.zone %>)<% }
+                else if (overview.zone) { %> · Scheduled sessions (<%= overview.zone %>)<% } %>
+            </p>
+            <script src="/js/game/bop-join-pending.js" defer></script>
+            <% } %>
             <label for="gameId">Game code</label>
             <input id="gameId" name="gameId" value="<%= invitation %>"
                    required autofocus spellcheck="false" autocomplete="off" autocapitalize="characters">

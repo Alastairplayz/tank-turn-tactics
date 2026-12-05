@@ -1,10 +1,11 @@
+const { reconcileOperatorEvents } = require('../libs/account_policy');
 const { VERSION, reconcileDueGames } = require('../libs/bop/store');
 const { reconcileDeletedGames } = require('../libs/bop/game_cleanup');
 const schedule = require('node-schedule');
 const Game = require('../models/GameModel.js')
 const Player = require('../models/PlayerModel.js')
 const actionFunctions = require('../controllers/ActionController.js')
-const { deleteGame } = require("../controllers/GameController.js");
+const { legacyWritesEnabled } = require('../libs/legacy_policy');
 
 let cronString = '0 * * * *';
 
@@ -16,6 +17,7 @@ if (process.env.INTERVAL_MODE) {
 }
 
 schedule.scheduleJob(cronString, async function() {
+    if (!legacyWritesEnabled()) return;
     // Get all started games
     const allGames = await Game.find({ hasStarted: true, ruleset: { $ne: VERSION } });
 
@@ -23,22 +25,14 @@ schedule.scheduleJob(cronString, async function() {
     console.log("[app] Actions distributed! - " + new Date());
     allGames.forEach(performActions);
 
-    // Remove old games
 
-    for (let i = 0; i < allGames.length; i++) {
-        const game = allGames[i];
-        const players = await Player.find({ game_id: game._id })
-
-        if (players.filter(p => p.health > 0).length <= 1 && (new Date() - new Date(game.updatedAt) > (1000 * 60 * 60 * 24))) {
-            await deleteGame(game._id)
-        }
-    }
 });
 
 function reconcile() {
     return Promise.all([
         reconcileDueGames().catch(error => console.error('[round] Reconciliation unavailable', error.message)),
-        reconcileDeletedGames().catch(error => console.error('[game] Cleanup unavailable', error.message))
+        reconcileDeletedGames().catch(()=>console.error('[game] Cleanup unavailable.')),
+        reconcileOperatorEvents().catch(()=>console.error('[operator] Audit reconciliation unavailable.'))
     ]);
 }
 
