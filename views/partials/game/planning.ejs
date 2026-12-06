@@ -40,6 +40,7 @@
                 <button type="button" data-board="less" aria-label="Zoom out">−</button>
                 <button type="button" data-board="more" aria-label="Zoom in">+</button>
                 <button type="button" data-board="fit">Fit map</button>
+                <button type="button" data-board="readable">Readable zoom</button>
                 <details>
                     <summary>Layers &amp; display</summary>
                     <label><input type="checkbox" id="plan-show-arrows" checked> Plan arrows</label>
@@ -52,7 +53,7 @@
                 </details>
             </div>
             <div class="bop-grid-scroll command-map-scroll"><div id="plan-map" class="bop-map" aria-label="Hypothetical command map"></div></div>
-            <p class="bop-legend">Solid reach = guaranteed within estimates · Dashed reach = possible · Dashed arrows = pending · Crates show recorded drops only. Future announcements are unknown.</p>
+            <p class="bop-legend">Attack reach is solid when guaranteed and dashed when possible. Give reach is dashed when guaranteed and dotted when possible. Dashed arrows are pending. Crates show recorded drops only.</p>
         </section>
         <aside id="plan-orders-anchor">
             <nav class="workspace-tabs" aria-label="Planning workspace">

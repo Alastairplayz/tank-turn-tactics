@@ -4,7 +4,7 @@
         startingHp:'Starting HP', maxHp:'Maximum HP', attackCost:'Attack cost (AP per unit)', attackDamage:'Damage per attack unit',
         baseRange:'Base range (tiles)', maxRange:'Maximum permanent range', mountainBonus:'Mountain range bonus',
         upgradeCost:'First range upgrade (AP)', upgradeCostStep:'Extra AP per range tier',
-        transferRange:'Transfer radius (tiles)', plainsCost:'Plains entry (AP)', forestCost:'Forest entry (AP)',
+        plainsCost:'Plains entry (AP)', forestCost:'Forest entry (AP)',
         mountainCost:'Mountain entry (AP)', riverCost:'River entry (AP)', bridgeCost:'Bridge entry (AP)',
         production:setupConfig.economyVersion ? 'Automatic owned income per factory per round' : 'Factory production per round',
         storageCap:'Factory storage cap', neutralAllowance:'Personal neutral allowance per factory per round',
@@ -17,7 +17,7 @@
     const groups = [
         ['Round economy', ['roundInterval','startingAp','apIncome','startingWood','startingMetal']],
         ['Combat', ['startingHp','maxHp','attackCost','attackDamage','baseRange','maxRange','mountainBonus','upgradeCost','upgradeCostStep']],
-        ['Logistics', ['transferRange','plainsCost','forestCost','mountainCost','riverCost','bridgeCost']],
+        ['Logistics', ['plainsCost','forestCost','mountainCost','riverCost','bridgeCost']],
         ['Industry', ['production',setupConfig.economyVersion ? 'neutralAllowance' : 'storageCap','factoryCollectionRange','demolishFactoryAp','rebuildFactoryAp','rebuildFactoryWood','rebuildFactoryMetal']],
         ['Construction and healing', ['healMetal','healAp','fortWood','fortAp','fortDemolishAp','buildBridgeWood','buildBridgeAp','demolishBridgeAp']]
     ]; %>
@@ -40,7 +40,10 @@
                     </div>
                 <% } %>
             </div>
-            <% if (group === 'Combat') { %><p id="upgrade-ladder"></p><% } %>
+            <% if (group === 'Combat') { %>
+                <p id="upgrade-ladder"></p>
+                <p>Give uses effective attack reach, including range upgrades, mountains and active range laws.</p>
+            <% } %>
         </details>
     <% } %>
     <% if (typeof hideSetupMap === 'undefined' || !hideSetupMap) { %><%- include('setup-map.ejs') %><% } %>

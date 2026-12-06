@@ -292,3 +292,32 @@ test('saved drop records are bounded, historical and explicitly hypothetical', (
     expect(() => save({...baseline,drops:[baseline.drops[0],baseline.drops[0]]})).toThrow();
     expect(() => save(baseline,[{type:'collectDrop',actor:A,drop:'4'}])).toThrow('Invalid supply drop ID');
 });
+
+
+test('Give uses effective reach while replaying older commands with the saved radius', () => {
+    const snapshot = dto();
+    snapshot.players[1].position = tile(3, 0);
+    snapshot.players[2].position = tile(2, 0);
+    const initial = planner.baseline(snapshot);
+    const give = { type: 'transferBundle', reach: 'effective', actor: A, target: B, amounts: { ap: 1 } };
+    const mountain = { type: 'move', actor: A, path: [tile(1, 0)] };
+    expect(planner.run(initial, give).error).toMatch(/outside/);
+    const approach = planner.replay(initial, [mountain]);
+    expect(planner.run(approach, give).error).toBeUndefined();
+    const upgrade = { type: 'upgrade', actor: A };
+    expect(bound(planner.replay(initial, [upgrade, give]), A, 'range')).toEqual([3, 3]);
+    const uncertain = obtain(initial, set(A, 'range', interval(2, 4)));
+    expect(planner.run(uncertain, { ...give, confirm: true }).error).toMatch(/Narrow/);
+    const obscured = obtain(initial, set(A, 'range', unknown));
+    expect(planner.run(obscured, give).error).toMatch(/Estimate/);
+    expect(bound(planner.replay(initial, [set(A, 'range', exact(3)), give]), A, 'ap')).toEqual([9,9]);
+    const { reach, ...history } = give;
+    expect(planner.replay(initial, [set(A, 'range', unknown), { ...history, target: C }]).events.at(-1).target).toBe(C);
+    expect(() => planner.replay(initial, [upgrade, history])).toThrow(/saved transfer radius/);
+    snapshot.council = { active: { bill: 'procurement', expires: snapshot.roundNumber + 1 } };
+    const procurement = planner.baseline(snapshot);
+    expect(planner.run(procurement, give).error).toBeUndefined();
+    expect(planner.run(obtain(procurement, { type: 'advance' }), give).error).toMatch(/outside/);
+    snapshot.council.active.bill = 'disarm';
+    expect(planner.run(obtain(planner.baseline(snapshot), upgrade), give).error).toMatch(/outside/);
+});

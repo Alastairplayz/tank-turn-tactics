@@ -44,7 +44,7 @@
         <p>Starting HP <%= rules.startingHp %> / maximum <%= rules.maxHp %>. A fortification on your tile absorbs one point of damage before HP.</p>
     </section>
     <section class="bop-panel" id="transfer"><h2>Private transfers</h2>
-        <p>Give AP, wood or metal to a living participant within <%= rules.transferRange %> tiles. For example, if an ally is one AP short of a legal attack, give them one AP in range. They choose and confirm their own attack.</p>
+        <p>Give AP, wood or metal to a living participant within your effective attack reach, measured in a straight line. Range upgrades, mountains and active range laws affect Give. Units between you and the recipient do not block it. For example, if an ally is one AP short of a legal attack, give them one AP in range. They choose and confirm their own attack.</p>
     </section>
     <section class="bop-panel" id="industry"><h2>Industry</h2>
         <p>Starting wood <%= rules.startingWood ?? 0 %> · Starting metal <%= rules.startingMetal ?? 0 %>. Moving onto an operational factory captures it.</p>

@@ -128,7 +128,7 @@ function attack(state, actor, input) {
 
 function transfer(state, actor, input) {
     const count = quantity(input.amount);
-    const target = targetPlayer(state, actor, input, state.settings.transferRange);
+    const target = targetPlayer(state, actor, input, effectiveRange(state, actor));
     requireRule(['ap', 'wood', 'metal'].includes(input.resource), 'Choose AP, wood or metal.');
     requireRule(Number.isSafeInteger(target[input.resource] + count), 'Recipient reserve exceeds the supported integer range.');
     requireRule(state.council?.active?.bill !== 'embargo' || input.resource === 'ap', 'The materials embargo allows AP transfers only.', 409);
@@ -141,7 +141,7 @@ function transfer(state, actor, input) {
 function transferBundle(state, actor, input) {
     const amounts = bundleAmounts(input.amounts);
     requireRule(amounts, 'Enter a whole, nonnegative transfer bundle with at least one positive amount.');
-    const target = targetPlayer(state, actor, input, state.settings.transferRange);
+    const target = targetPlayer(state, actor, input, effectiveRange(state, actor));
     requireRule(state.council?.active?.bill !== 'embargo' || (!amounts.wood && !amounts.metal),
         'The materials embargo allows AP-only bundles.', 409);
     for (const [resource, amount] of Object.entries(amounts)) {

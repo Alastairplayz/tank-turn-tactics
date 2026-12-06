@@ -300,25 +300,66 @@ function participantDirectory(root, navigate) {
     };
 }
 
-function boardControls(board, toolbar, size, locate) {
+function boardControls(board, toolbar, size, locate, { readable = false } = {}) {
     if (!board || !toolbar) return;
     const viewport = board.parentElement;
     let tile = 32;
-    let fitted = true;
-    function apply() {
-        board.style.setProperty('--tile', tile + 'px');
+    let mode = readable ? 'readable' : 'fit';
+    let lastLayout;
+    let initialized = false;
+    function boardOffset() {
+        const bounds = viewport.getBoundingClientRect();
+        const map = board.getBoundingClientRect();
+        return { x: map.left - bounds.left - viewport.clientLeft, y: map.top - bounds.top - viewport.clientTop };
     }
-    function fit() {
-        if (!viewport.clientWidth) return;
-        const top = viewport.getBoundingClientRect().top;
+    function visibleCenter() {
+        const offset = boardOffset();
+        return { x: (viewport.clientWidth / 2 - offset.x) / tile, y: (viewport.clientHeight / 2 - offset.y) / tile };
+    }
+    function center(point, behavior = 'instant') {
+        const offset = boardOffset();
+        viewport.scrollTo({ left: viewport.scrollLeft + offset.x + point.x * tile - viewport.clientWidth / 2,
+            top: viewport.scrollTop + offset.y + point.y * tile - viewport.clientHeight / 2, behavior });
+    }
+    function actorCenter() {
+        const actor = locate();
+        return actor && { x: actor.x + 1.5, y: actor.y + 1.5 };
+    }
+    function layout(force = false, step = 0) {
+        const width = viewport.clientWidth;
+        if (!width || !board.childElementCount) return;
         const screen = window.visualViewport?.height || innerHeight;
-        const height = matchMedia('(max-width: 700px)').matches ? Math.floor(screen * .53)
-            : Math.max(180, screen - Math.max(0, top) - 9);
+        const { width: columns, height: rows } = size();
+        const mobile = matchMedia('(max-width: 700px)').matches;
+        const layoutKey = [width, innerWidth, screen, columns, rows].join(',');
+        if (!force && lastLayout === layoutKey) return;
+        lastLayout = layoutKey;
+        const point = initialized ? visibleCenter() : null;
+        const top = viewport.getBoundingClientRect().top;
+        const remaining = Math.max(180, screen - Math.max(0, top) - 9);
+        const height = mobile ? Math.floor(screen * .53) : mode === 'fit' || !readable ? remaining
+            : Math.min(Math.floor(screen * .72), Math.max(340, remaining));
         viewport.style.maxHeight = height + 'px';
-        tile = Math.max(24, Math.min(52, Math.floor(Math.min(
-            viewport.clientWidth / (size().width + 1), height / (size().height + 1)
-        ))));
-        apply();
+        const widthFit = Math.floor(width / (columns + 1));
+        if (mode === 'manual') tile = Math.max(mobile || !readable ? 24 : 14, Math.min(72, tile + step));
+        else if (mode === 'readable' && !mobile) {
+            const preferred = Math.max(columns, rows) <= 10 ? 32 : innerWidth >= 1500 ? 44 : 40;
+            tile = Math.max(24, Math.min(preferred, widthFit));
+        } else {
+            tile = Math.max(readable && !mobile ? 14 : 24, Math.min(52, widthFit, Math.floor(height / (rows + 1))));
+        }
+        board.style.setProperty('--tile', tile + 'px');
+        if (point) center(point);
+        if (!initialized) {
+            const actor = actorCenter();
+            const offset = boardOffset();
+            if (actor && (offset.x + (actor.x - .5) * tile < 0 || offset.x + (actor.x + .5) * tile > viewport.clientWidth
+                || offset.y + (actor.y - .5) * tile < 0 || offset.y + (actor.y + .5) * tile > viewport.clientHeight)) center(actor);
+        }
+        initialized = true;
+        for (const toggle of toolbar.querySelectorAll('[data-board="fit"], [data-board="readable"]')) {
+            toggle.setAttribute('aria-pressed', String(toggle.dataset.board === mode));
+        }
     }
     const industry = document.createElement('button');
     industry.type = 'button';
@@ -329,24 +370,23 @@ function boardControls(board, toolbar, size, locate) {
     toolbar.append(industry);
     toolbar.addEventListener('click', event => {
         const operation = event.target.dataset.board;
-        if (operation === 'fit') { fitted = true; fit(); }
+        if (operation === 'fit' || operation === 'readable') {
+            mode = operation;
+            layout(true);
+        }
         if (operation === 'more' || operation === 'less') {
-            fitted = false;
-            const x = (viewport.scrollLeft + viewport.clientWidth / 2) / tile;
-            const y = (viewport.scrollTop + viewport.clientHeight / 2) / tile;
-            tile = Math.max(24, Math.min(72, tile + (operation === 'more' ? 4 : -4)));
-            apply();
-            viewport.scrollLeft = x * tile - viewport.clientWidth / 2;
-            viewport.scrollTop = y * tile - viewport.clientHeight / 2;
+            mode = 'manual';
+            layout(true, operation === 'more' ? 4 : -4);
         }
         if (operation === 'locate') {
-            const point = locate();
-            if (point) viewport.scrollTo({ left: (point.x + 1.5) * tile - viewport.clientWidth / 2,
-                top: (point.y + 1.5) * tile - viewport.clientHeight / 2, behavior: 'smooth' });
+            const point = actorCenter();
+            if (point) center(point, 'smooth');
         }
     });
-    new ResizeObserver(() => { if (fitted) fit(); }).observe(viewport.parentElement);
-    requestAnimationFrame(fit);
+    new ResizeObserver(() => layout()).observe(viewport.parentElement);
+    window.addEventListener('resize', () => layout());
+    window.visualViewport?.addEventListener('resize', () => layout());
+    requestAnimationFrame(() => layout());
 }
 
 function manualRoutePointer(board, endpoint, append, feedback) {

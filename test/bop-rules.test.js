@@ -1,6 +1,7 @@
+const council = require('../libs/bop/council');
 const template = require('../config/maps/riverlands-c.json');
 const { makeMap, spawnCandidates, sampleSpawns } = require('../libs/bop/map');
-const { newState, join, start, participant, settleRounds } = require('../libs/bop/lifecycle');
+const { newState, join, start, participant, settleRounds, accrueRounds } = require('../libs/bop/lifecycle');
 const { perform, effectiveRange } = require('../libs/bop/actions');
 const { adminCommand } = require('../libs/bop/admin');
 const { bopGame } = require('../libs/game_dto');
@@ -119,7 +120,7 @@ test('attack requires AP, spends declared overkill, and fortification absorbs ex
     expect(a.ap).toBe(3);
 });
 
-test('heal and range caps apply and mountain radius does not increase transfer radius', () => {
+test('heal and range caps apply and mountain reach increases Give reach', () => {
     const { state, a, b } = fixture(location(1, 0), location(4, 0));
     a.ap = 6;
     a.metal = 4;
@@ -132,7 +133,7 @@ test('heal and range caps apply and mountain radius does not increase transfer r
     perform(state, 'a', { action: 'heal' });
     expect(a).toMatchObject({ hp: 3, metal: 2, ap: 3 });
     expect(() => perform(state, 'a', { action: 'heal' })).toThrow(/cap/);
-    expect(() => perform(state, 'a', { action: 'transfer', target: b.id, amount: 1, resource: 'ap' })).toThrow(/range/);
+    perform(state, 'a', { action: 'transfer', target: b.id, amount: 1, resource: 'ap' });
     expect(() => perform(state, 'a', { action: 'transfer', target: a.id, amount: 1, resource: 'ap' })).toThrow(/another/);
     perform(state, 'a', { action: 'attack', target: b.id, amount: 1 });
     perform(state, 'a', { action: 'move', path: [location(0, 0)] });
@@ -205,4 +206,47 @@ test('viewer DTO hides opponent, enemy stock, distant forts and private audit fr
     a.hp = 0;
     expect(bopGame(game, 'a').forts).toEqual([]);
     expect(bopGame(game, 'a').loot[0]).not.toHaveProperty('metal');
+});
+
+
+test.each(['transfer', 'transferBundle'])('Give reach for %s follows movement, upgrades and temporary laws through blockers', action => {
+    const { state, a, b } = fixture(location(0, 0), location(3, 0), true);
+    const blocker = participant(state, 'c');
+    blocker.position = location(2, 0);
+    a.ap = 30;
+    a.wood = 3;
+    const give = (resource = 'ap') => perform(state, 'a', action === 'transfer'
+        ? { action, target: b.id, resource, amount: 1 }
+        : { action, target: b.id, amounts: { [resource]: 1 } });
+    const previous = b.ap;
+    council.initialize(state, council.policy({ events: false }, true));
+    expect(() => give()).toThrow(/out of range/);
+    b.position = location(4, 0);
+    perform(state, 'a', { action: 'move', path: [location(1, 0)] });
+    expect(effectiveRange(state, a)).toBe(3);
+    give();
+    b.position = location(4, 1);
+    expect(() => give()).toThrow(/out of range/);
+    perform(state, 'a', { action: 'move', path: [location(0, 0)] });
+    b.position = location(3, 0);
+    expect(() => give()).toThrow(/out of range/);
+    state.council.active = { bill: 'procurement', expires: state.roundNumber + 1 };
+    give();
+    accrueRounds(state, 1);
+    expect(state.council.active).toBeUndefined();
+    expect(() => give()).toThrow(/out of range/);
+    perform(state, 'a', { action: 'upgrade' });
+    expect(effectiveRange(state, a)).toBe(3);
+    expect(() => perform(state, 'a', { action: 'attack', target: b.id, amount: 1 })).toThrow(/blocks the line of fire/i);
+    give();
+    expect(b.ap).toBe(previous + 3 + state.settings.apIncome);
+    state.council.active = { bill: 'disarm', expires: state.roundNumber + 1 };
+    expect(() => give()).toThrow(/out of range/);
+    accrueRounds(state, 1);
+    expect(state.council.active).toBeUndefined();
+    give();
+    state.council.active = { bill: 'embargo', expires: state.roundNumber + 1 };
+    const before = JSON.stringify(state);
+    expect(() => give('wood')).toThrow(/embargo/);
+    expect(JSON.stringify(state)).toBe(before);
 });

@@ -316,14 +316,14 @@
                 ...(e('plan-outcome').value ? { outcome: e('plan-outcome').value } : {}) };
         }
         if (armed && mode === 'transferBundle' && target() && target()._id !== actorId) {
-            return { type: 'transferBundle', ...start, target: target()._id,
+            return { type: 'transferBundle', reach: 'effective', ...start, target: target()._id,
                 amounts: Object.fromEntries(['ap', 'wood', 'metal'].map(field => [field, asNumber(e('plan-send-' + field))])) };
         }
         return null;
     }
 
     function previewArrow(order, result) {
-        if (!order || !['move', 'attack', 'transferBundle'].includes(order.type)) return null;
+        if (!order || !['move', 'attack', 'transferBundle'].includes(order.type) || (order.type === 'transferBundle' && result?.error)) return null;
         const from = actor()?.position;
         if (!from) return null;
         const tile = order.path?.at(-1) || target()?.position;
@@ -353,6 +353,9 @@
         const active = actor();
         const origins = active?.alive && active.position;
         const reach = origins && engine.effectiveBounds(view, active);
+        const possibleGive = mode === 'transferBundle' && origins && (reach || engine.effectiveBounds(view, {
+            ...active, stats: { ...active.stats, range: { kind: 'interval', min: 1, max: view.settings.maxRange } }
+        }));
         const factories = view.factories.filter(factory => (e('plan-all-factories').checked || same(selected, factory))
             && (!view.economyVersion || factory.operational && !factory.owner));
         drawBopMap(board, mapState(), {
@@ -373,7 +376,9 @@
                     if (bopRules.shotBlocker(view.players, origins, tile)) classes.push('blocked');
                     else classes.push(rangeRules.inRange(origins, tile, reach[0]) ? 'attack' : 'possible-attack');
                 }
-                if (mode === 'transferBundle' && rangeRules.inRange(origins, tile, view.settings.transferRange)) classes.push('transfer');
+                if (possibleGive && rangeRules.inRange(origins, tile, possibleGive[1])) {
+                    classes.push(reach && rangeRules.inRange(origins, tile, reach[0]) ? 'transfer' : 'possible-transfer');
+                }
                 return classes.join(' ');
             }
         });
@@ -404,7 +409,8 @@
         const subtitle = result ? [classification, costs.length ? costs.join(' + ') : result.error ? '' : 'Free', ...beforeAfter(result), result.recipient && 'Recipient ' + result.recipient, result.error].filter(Boolean).join(' · ')
             : mode === 'move' && destination ? (previewPath?.error || 'Select each orthogonally adjacent tile.') : 'Select a destination, target or tile operation.';
         const capture = previewPath?.captures?.filter(site=>site.owner!==actor()?._id) || [];
-        text('plan-cost', subtitle + (capture.length ? ' · Captures ' + capture.map(coordinateLabel).join(', ') : ''));
+        const give = mode === 'transferBundle' ? ' · Give uses estimated attack reach. Dotted outlines show possible reach.' : '';
+        text('plan-cost', subtitle + give + (capture.length ? ' · Captures ' + capture.map(coordinateLabel).join(', ') : ''));
         text('plan-clear',mode==='move'?'Clear route':'Cancel order');
         const assumptions = (result?.assumptions || []).map(({ actor, field, previous, value }) => {
             const p = document.createElement('p');
@@ -873,7 +879,7 @@
         if (modeKey) setMode(modeKey);
 
     });
-    boardControls(board, e('plan-map-tools'), () => view.size, () => actor()?.position);
+    boardControls(board, e('plan-map-tools'), () => view.size, () => actor()?.position, { readable: true });
 
     if (readonly) {
         setPlan(JSON.parse(e('saved-plan-data').textContent));
