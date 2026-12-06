@@ -48,6 +48,7 @@ body > footer { position: static; background: none; }
 .bop-map .move { box-shadow: inset 0 0 0 3px #9cc6e4; }
 .bop-map .attack { box-shadow: inset 0 0 0 2px #efa674; }
 .bop-map .transfer { border: 2px dashed #b5d7bb; }
+.bop-map .possible-transfer { border: 2px dotted #9ab79f; }
 .bop-map .path { background: #51788d; }
 .bop-map small { position: absolute; right: 1px; bottom: 0; font-size: .62rem; pointer-events: none; }
 .bop-map .watching { cursor: default; }
@@ -105,7 +106,7 @@ body > footer { position: static; background: none; }
 .plan-tools { flex-basis: 100%; }
 .bop-layout { grid-template-columns: minmax(0, 1fr) minmax(17rem, min(31%, 25rem)); }
 .bop-layout > * { min-width: 0; }
-.command-map-scroll { max-height: 72vh; background: #172627; border: 1px solid #526765; }
+.command-map-scroll { overflow-anchor: none; max-height: 72vh; background: #172627; border: 1px solid #526765; }
 .map-toolbar { margin-bottom: .35rem; }
 .map-toolbar details[open] { flex-basis: 100%; }
 .bop-map {

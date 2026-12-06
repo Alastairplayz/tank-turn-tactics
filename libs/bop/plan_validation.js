@@ -174,7 +174,7 @@ const commandFields = {
     fort: ['tile', 'value'], stock: ['tile', 'value'], loot: ['tile', 'field', 'value'],
     annotate: ['tile', 'kind', 'text'], advance: [],
     move: ['actor', 'path', 'confirm'], attack: ['actor', 'target', 'amount', 'outcome', 'confirm'],
-    transferBundle: ['actor', 'target', 'amounts', 'confirm'],
+    transferBundle: ['actor', 'target', 'amounts', 'confirm', 'reach'],
     collectDrop: ['actor', 'drop', 'confirm']
 };
 
@@ -190,6 +190,7 @@ function validatePlan(body, game, owner, controller = false) {
         const keys = commandFields[command?.type] ?? (planner.actionTypes.has(command?.type) ? ['actor', 'tile', 'confirm'] : null);
         check(Array.isArray(keys), 'Unknown plan command.');
         object(command, ['type', ...keys], 'command');
+        if (command.reach !== undefined) check(command.reach === 'effective', 'Invalid Give reach version.');
         if (command.type === 'collectDrop') check(integer(command.drop,1), 'Invalid supply drop ID.');
         if (Object.hasOwn(command, 'tile')) coordinate(initial.size, command.tile);
         if (command.path) {

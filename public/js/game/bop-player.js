@@ -33,7 +33,7 @@
     const amount = id => e(id).value === '' ? NaN : e(id).valueAsNumber;
     const terrain = tile => game.terrainRows[tile.y][tile.x];
     const occupant = (tile = selected) => game.players.find(player => player.alive && same(tile, player.position));
-    const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive);
+    const lockedTarget = () => game.players.find(player => player._id === targetId && player.alive && player.position);
     const targetModes = ['attack', 'transferBundle'];
     const councilElement = section.querySelector('[data-live-pane="council"]');
     const politics = politicalWorkspace({councilPanel:councilElement,victoryPanel:section.querySelector('[data-live-pane="victory"]'),
@@ -86,16 +86,22 @@
         if (!target || target._id === self()._id) return { cost: {}, reason: 'Select another living participant.' };
         const attack = mode === 'attack';
         const title = (attack ? 'Attack ' : 'Give to ') + target.name;
-        const range = attack ? self().effectiveRange : game.settings.transferRange;
+        const range = self().effectiveRange;
         const args = { action: mode, title, target: target._id, cost: {} };
-        if (!inRange(self().position, target.position, range)) return { ...args, reason: 'Target is out of range (' + range + ' tiles).' };
+        const beyondReach = !inRange(self().position,target.position,range);
         if (attack) {
-            const blocker = bopRules.shotBlocker(game.players, self().position, target.position);
-            if (blocker) return { ...args, reason: 'Line of fire blocked by ' + blocker.name + '.' };
             const quantity = amount('action-amount');
-            if (!Number.isSafeInteger(quantity) || quantity < 1) return { ...args, reason: 'Enter a positive whole attack amount.' };
-            return { ...args, amount: quantity, cost: { ap: quantity * game.settings.attackCost } };
+            const cost = quantity * game.settings.attackCost;
+            const damage = quantity * game.settings.attackDamage;
+            const validAmount = Number.isSafeInteger(quantity) && quantity>0 && Number.isSafeInteger(cost) && Number.isSafeInteger(damage);
+            const blocker = bopRules.shotBlocker(game.players, self().position, target.position);
+            const issue = beyondReach ? ['Out of range', 'Target is out of range (' + range + ' tiles).']
+                : blocker ? ['Blocked', 'Line of fire blocked by ' + blocker.name + '.']
+                : !validAmount ? ['Invalid amount', 'Enter a supported positive whole attack amount.'] : [];
+            return { ...args, amount: quantity, cost: validAmount ? { ap: cost } : {}, damage: validAmount ? damage : undefined,
+                issue: issue[0], reason: issue[1] };
         }
+        if (beyondReach) return { ...args, reason:'Recipient is outside Give reach ('+range+' tiles).' };
         const embargo = game.council?.active?.bill==='embargo';
         const amounts = bopRules.bundleAmounts(Object.fromEntries(['ap','wood','metal'].map(field =>
             [field,embargo && field!=='ap' ? 0 : amount('live-send-'+field)])));
@@ -314,9 +320,10 @@
             for (const [kind,label] of [['attack','Attack'],['transferBundle','Give']]) {
                 const button = document.createElement('button');
                 button.type='button';
-                const range = kind==='attack' ? player.effectiveRange : game.settings.transferRange;
+                const range = player.effectiveRange;
                 const reason = stateReason() || (!inRange(player.position,tile.position,range) ? 'Out of range' : '');
                 button.textContent = label + (reason ? ' · '+reason : '');
+                if (kind === 'transferBundle') button.title = 'Give uses your effective attack reach and can pass intervening units.';
                 button.disabled=Boolean(reason);
                 button.onclick = ()=>setMode(kind);
                 targets.append(button);
@@ -465,7 +472,8 @@
         }
         write('mode-hint', stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
             : mode === 'attack' ? (target ? '' : 'Choose a target.')
-            : mode === 'transferBundle' ? (target ? '' : 'Choose a recipient on the map.') : 'Select a tile or choose an order.'));
+            : mode === 'transferBundle' ? (target ? '' : 'Choose a recipient on the map. ') + 'Give reach: ' + sender.effectiveRange + ' tiles. Units do not block gifts.'
+                : 'Select a tile or choose an order.'));
         write('primary-reason', current ? [current.title, price(current.cost), before, reason].filter(Boolean).join(' · ') + preview : reason);
         listManualRoute(e('live-bridge-steps'), current?.trace, {
             trim: length => { steps = steps.slice(0, length); selected = steps.at(-1) || self().position; draw(); },
@@ -569,10 +577,17 @@
         syncPolitics();
         const lights = game.factories.filter(site => (e('live-factories').checked || same(site, selected))
             && (!revisedIndustry() || site.operational && !site.owner));
+        if (targetId && !lockedTarget()) targetId = null;
         const plan = order();
+        const target = lockedTarget();
         const affordable = mode === 'move' && player.alive ? bopPath.affordable(world(), player.position, player) : new Set();
         const pending = plan?.steps && player.position ? {
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
+        } : mode==='attack' && player.alive && player.position && target?.position && plan?.action==='attack' ? {
+            type:'attack',from:player.position,tile:target.position,cost:plan.cost,damage:plan.damage,round:game.roundNumber,
+            preview: true, invalid: game.status !== 'active' || game.daily && !game.daily.open
+                || game.clockMode === 'session' && !game.session?.open ? 'Orders closed'
+                : plan.issue || (affordability(plan.cost) ? 'Insufficient AP' : '')
         } : null;
         drawBopMap(board, juror ? { ...game, forts:[] } : game, {
             selected: lockedTarget()?.position || selected, actor: juror ? undefined : player._id, onSelect: select, supplyRadius:e('live-supply-radius').checked, overlay: pending ? bopArrows.draw({ ...game, round: game.roundNumber }, [], true, pending) : null,
@@ -586,7 +601,7 @@
                     if (mode === 'attack' && inRange(player.position, tile, player.effectiveRange)) {
                         classes.push(bopRules.shotBlocker(game.players, player.position, tile) ? 'blocked' : 'attack');
                     }
-                    if (mode === 'transferBundle' && inRange(player.position, tile, game.settings.transferRange)) classes.push('transfer');
+                    if (mode === 'transferBundle' && inRange(player.position, tile, player.effectiveRange)) classes.push('transfer');
                     if (mode === 'move' && affordable.has(bopPath.key(tile))) classes.push('move');
                     if (mode === 'move' && plan?.path?.some(point => same(tile, point))) classes.push('path');
                 }
@@ -752,9 +767,10 @@
     }; });
     e('live-change-target').onclick = () => {
         targetId = null;
-        orders();
+        draw();
     };
-    for (const id of ['action-amount', 'live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
+    e('action-amount').oninput = draw;
+    for (const id of ['live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
     e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
     e('live-undo-step').onclick = () => { steps.pop(); selected = steps.at(-1) || self().position || selected; draw(); };
     manualRoutePointer(board, () => mode === 'move' && !stateReason() ? steps.at(-1) || self().position : null,
@@ -862,7 +878,7 @@
         recording.textContent = hidden ? 'Show test controls' : 'Hide test controls';
         recording.setAttribute('aria-pressed', String(hidden));
     };
-    boardControls(board, e('live-map-tools'), () => game.size, () => self().position);
+    boardControls(board, e('live-map-tools'), () => game.size, () => self().position, { readable: true });
     window.addEventListener('bop-portrait-change', () => refresh());
     draw();
     publish();

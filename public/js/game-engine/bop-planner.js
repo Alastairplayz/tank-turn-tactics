@@ -246,7 +246,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         };
     }
 
-    function action(state, command, info) {
+    function action(state, command, info, legacyGive) {
         const actor = find(state, command.actor);
         require(!state.finished, 'This hypothetical game is finished.');
         require(actor?.alive && actor.position, 'Select a living acting participant.');
@@ -337,7 +337,14 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             }
             case 'transferBundle': {
                 chooseTarget();
-                require(inRange(from, target.position, settings.transferRange), 'Recipient is outside transfer radius.');
+                if (legacyGive) {
+                    require(inRange(from, target.position, settings.transferRange), 'Recipient is outside the saved transfer radius.');
+                } else {
+                    const reach = effectiveBounds(state, actor);
+                    require(reach, 'Estimate the acting participant’s range before giving.');
+                    require(inRange(from, target.position, reach[1]), 'Recipient is outside estimated Give reach.');
+                    require(inRange(from, target.position, reach[0]), 'Narrow the acting participant’s range estimate to confirm this Give.');
+                }
                 const amounts = rules.bundleAmounts(command.amounts);
                 require(amounts, 'Enter at least one positive whole transfer amount.');
                 require(state.law?.bill !== 'embargo' || (!amounts.wood && !amounts.metal), 'The materials embargo allows AP-only bundles.');
@@ -491,10 +498,14 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
         'demolishBridge', 'collectFactory', 'collectAllFactories', 'demolishFactory', 'rebuildFactory', 'collectLoot', 'collectDrop']);
 
     function run(state, command, preview = false) {
+        return simulate(state, command, preview, false);
+    }
+
+    function simulate(state, command, preview, legacyGive) {
         const draft = clone(state);
         const info = { assumptions: [], cost: { ap: 0, wood: 0, metal: 0 }, classification: 'guaranteed' };
         try {
-            const event = actionTypes.has(command.type) ? action(draft, command, info) : edit(draft, command);
+            const event = actionTypes.has(command.type) ? action(draft, command, info, legacyGive) : edit(draft, command);
             info.classification = info.assumptions.length ? 'conditional' : 'guaranteed';
             require(preview || !info.assumptions.length || command.confirm === true, 'Confirm simulation under these assumptions.');
             if (event === false) return { ...info, state };
@@ -509,7 +520,9 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
 
     function replay(initial, commands) {
         return commands.reduce((state, command) => {
-            const result = run(state, command);
+            // Give commands saved before effective reach use the radius recorded in the baseline.
+            const savedRadius = command.type === 'transferBundle' && command.reach === undefined;
+            const result = simulate(state, command, false, savedRadius);
             if (result.error) throw new Error(result.error);
             return result.state;
         }, clone(initial));

@@ -47,7 +47,7 @@ const bopArrows = (() => {
             const segments = event.type === 'move' && !combined ? event.steps.map((step, i) => ({
                 from: event.steps[i - 1] || event.from, tile: step, steps: [step], cost: step.cost
             })) : [event];
-            const color = palette[event.type];
+            const color = event.invalid ? '#ff8f81' : palette[event.type];
             for (const piece of segments) {
                 const points = [piece.from, ...(event.type === 'move' ? piece.steps : [piece.tile])];
                 if (points.length < 2) continue;
@@ -57,16 +57,17 @@ const bopArrows = (() => {
                 const head = [b, ...[-0.6, 0.6].map(delta => [b[0] - Math.cos(angle + delta) * .24,
                     b[1] - Math.sin(angle + delta) * .24])];
                 const opacity = event.checkpoint === activeCheckpoint || event.round === state.round || dashed ? .95 : .52;
-                const group = make('g', { opacity, fill: color });
+                const group = make('g', { opacity, fill: color, ...(event.preview ? {'data-attack-preview':event.invalid ? 'invalid' : 'pending'} : {}) });
                 group.append(make('polyline', { points: coords.join(' '), fill: 'none', stroke: color, 'stroke-width': .065,
                     'stroke-dasharray': dashed ? '.16 .12' : event.type === 'transferBundle' ? '.24 .045' : 'none' }));
-                group.append(make('polygon', { points: head.join(' ') }));
+                if (!event.invalid) group.append(make('polygon', { points: head.join(' ') }));
                 const amount = event.type === 'transferBundle'
                     ? Object.entries(event.amounts || {}).map(([field, value]) => value + field.toUpperCase()).join(' + ')
                     : [piece.cost?.ap && '−' + piece.cost.ap + ' AP', piece.cost?.wood && '−' + piece.cost.wood + ' W',
-                        event.damage && event.damage + ' dmg'].filter(Boolean).join(' ');
+                        event.damage && event.damage + (event.preview ? ' raw dmg' : ' dmg')].filter(Boolean).join(' ');
                 const label = make('text', { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 - .14, 'text-anchor': 'middle' });
-                label.textContent = 'R' + event.round + (amount ? ' · ' + amount : '');
+                const status = event.preview ? (event.invalid || 'Preview').replace(/\.$/,'') : 'R' + event.round;
+                label.textContent = status + (amount ? ' · ' + amount : '');
                 group.append(label);
                 svg.append(group);
             }
