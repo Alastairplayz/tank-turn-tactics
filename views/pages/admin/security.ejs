@@ -8,6 +8,17 @@
     <p><a href="/admin/security/audit">Operator activity (most recent records)</a></p>
     <p id="accounts-feedback" role="status"></p>
     <section class="bop-panel">
+        <h2>Registration</h2>
+        <p id="registration-status">Registration is <strong><%= registrationOpen ? 'open' : 'closed' %></strong>.</p>
+        <p id="registration-feedback" role="status"><%= registrationFeedback %></p>
+        <form method="post" action="/admin/security/registration">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="enabled" value="<%= registrationOpen ? 'false' : 'true' %>">
+            <label>Administrator password <input name="password" type="password" autocomplete="current-password" required></label>
+            <button type="submit"><%= registrationOpen ? 'Close registration' : 'Open registration' %></button>
+        </form>
+    </section>
+    <section class="bop-panel">
         <h2>Account counts</h2><dl id="account-counts"></dl><p id="accounts-asof"></p>
     </section>
     <section class="bop-panel">
@@ -32,10 +43,6 @@
         <button id="accounts-next" type="button">Next</button>
         <p id="accounts-page"></p>
     </section>
-    <section class="bop-panel">
-        <h2>Registration</h2><p id="registration-status"></p>
-        <button id="registration-toggle">Change registration access</button>
-    </section>
 </main>
-<script src="/js/game/bop-security-admin.js"></script>
+<script src="/js/game/bop-security-admin.js?v=registration-form"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

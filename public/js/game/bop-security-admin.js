@@ -1,7 +1,6 @@
 (() => {
     const e = id => document.getElementById(id);
     let page = 1;
-    let registration;
     const feedback = text => { e('accounts-feedback').textContent = text; };
     const add = (parent,tag,text) => {
         const node = document.createElement(tag);
@@ -35,8 +34,6 @@
         e('accounts-page').textContent = 'Page ' + page + ' · ' + result.matched + ' matching accounts';
         e('accounts-prev').disabled = page===1;
         e('accounts-next').disabled = page*result.limit>=result.matched;
-        registration = result.registrationEnabled;
-        e('registration-status').textContent = registration ? 'Registration is open.' : 'Registration is closed.';
         const list = e('accounts-list');
         list.replaceChildren();
         for (const account of result.accounts) {
@@ -86,7 +83,6 @@
     e('accounts-prev').onclick = () => { page--; load(); };
     e('accounts-next').onclick = () => { page++; load(); };
     e('account-filters').onsubmit = event => { event.preventDefault(); page=1; load(); };
-    e('registration-toggle').onclick = () => change('registration',{enabled:!registration},registration?'Close registration?':'Open registration?');
     e('account-reauth').onsubmit = async event => {
         event.preventDefault();
         const field = event.currentTarget.elements.password;

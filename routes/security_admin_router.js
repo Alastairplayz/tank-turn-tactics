@@ -12,10 +12,16 @@ const { OBJECT_ID_PATTERN } = require('../libs/invitations');
 const { status, enabledCondition, versionCondition, currentAdmin, reauthenticate, operator, confirmed } = require('../libs/account_policy');
 
 router.use(isAdmin);
+async function renderSecurity(res,feedback = '',statusCode = 200) {
+    const policy = await SitePolicy.findById('public').select('registrationEnabled').lean();
+    res.status(statusCode).render('pages/admin/security', {
+        registrationOpen:registrationEnabled(policy), registrationFeedback:feedback
+    });
+}
 router.get('/', guarded(async (req,res) => {
     await currentAdmin(req);
     await operator(req,{ action:'directoryViewed' },async () => {});
-    res.render('pages/admin/security');
+    await renderSecurity(res,req.query.registration === 'changed' ? 'Registration access updated.' : '');
 }));
 
 const filters = {
@@ -109,16 +115,30 @@ router.post('/reauthenticate', guarded(async (req,res) => {
 }));
 
 router.post('/registration', guarded(async (req,res) => {
-    await currentAdmin(req,true);
-    const { enabled } = req.body;
-    if (typeof enabled !== 'boolean') throw new GameError('Choose whether registration is open.');
-    const reason = confirmed(req.body);
-    await operator(req,{action:'registrationPolicy',subject:'public',reason},async()=>{
-        await currentAdmin(req,true);
-        const previous = await SitePolicy.findOneAndUpdate({_id:'public'},{$set:{registrationEnabled:enabled}},{upsert:true}).lean();
-        return { journal:{ before:registrationEnabled(previous),after:enabled } };
-    });
-    res.sendStatus(204);
+    const form = Boolean(req.is('application/x-www-form-urlencoded'));
+    try {
+        // Native form performs the same administrator reauthentication in one request.
+        if (form) {
+            if (!['true','false'].includes(req.body.enabled)) throw new GameError('Choose whether registration is open.');
+            await reauthenticate(req, { remember: false });
+        } else {
+            await currentAdmin(req,true);
+        }
+        const enabled = form ? req.body.enabled === 'true' : req.body.enabled;
+        if (typeof enabled !== 'boolean') throw new GameError('Choose whether registration is open.');
+        const reason = form ? (enabled ? 'Administrator opened registration' : 'Administrator closed registration') : confirmed(req.body);
+        await operator(req,{action:'registrationPolicy',subject:'public',reason},async()=>{
+            await currentAdmin(req,!form);
+            const previous = await SitePolicy.findOneAndUpdate({_id:'public'},{$set:{registrationEnabled:enabled}},{upsert:true}).lean();
+            return { journal:{ before:registrationEnabled(previous),after:enabled } };
+        });
+        if (form) return res.redirect(303,'/admin/security?registration=changed');
+        res.sendStatus(204);
+    } catch (error) {
+        if (!form || !(error instanceof GameError)) throw error;
+        await currentAdmin(req);
+        return renderSecurity(res,error.message,error.status);
+    }
 }));
 
 router.post('/accounts/:accountId', guarded(async (req,res) => {

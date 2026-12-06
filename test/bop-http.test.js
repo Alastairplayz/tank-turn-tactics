@@ -37,13 +37,15 @@ function client() {
     const cookies = new Map();
     let token;
     return async (path, method = 'GET', data, useToken = true) => {
-        const body = data === undefined ? '' : JSON.stringify(data);
+        const form = data instanceof URLSearchParams;
+        if (form && useToken && token) data.set('_csrf', token);
+        const body = data === undefined ? '' : form ? data.toString() : JSON.stringify(data);
         const headers = { Cookie: [...cookies].map(([name, value]) => name + '=' + value).join('; ') };
         if (body) {
-            headers['Content-Type'] = 'application/json';
+            headers['Content-Type'] = form ? 'application/x-www-form-urlencoded' : 'application/json';
             headers['Content-Length'] = Buffer.byteLength(body);
         }
-        if (useToken && token) headers['X-CSRF-Token'] = token;
+        if (!form && useToken && token) headers['X-CSRF-Token'] = token;
         return new Promise((resolve, reject) => {
             const request = http.request({ hostname: '127.0.0.1', port: server.address().port, path, method, headers }, response => {
                 for (const cookie of response.headers['set-cookie'] || []) {
@@ -949,6 +951,54 @@ test('security workspace supports reviewed moderation, revokes active sessions, 
     expect((await SitePolicy.findById('public')).registrationEnabled).toBe(true);
     expect((await newPlayer('/auth/register','POST',{email:'pending@example.test',password})).status).toBe(302);
     expect(await OperatorEvent.countDocuments({subject:player.id,status:'applied'})).toBe(3);
+});
+
+test('native registration form changes actual signups and records automatic audits without granting moderation step-up', async () => {
+    const SitePolicy = require('../models/SitePolicy');
+    const OperatorEvent = require('../models/OperatorEvent');
+    const password = 'integration-test-password';
+    await SitePolicy.create({ _id: 'public', registrationEnabled: false });
+    const [admin, player] = await Promise.all([
+        createUser('form-admin@example.test', password, true),
+        createUser('form-player@example.test', password)
+    ]);
+    const staff = client(), member = client(), guest = client();
+    await Promise.all([signIn(staff, admin.email), signIn(member, player.email), guest('/register')]);
+    const page = '/admin/security';
+    const action = page + '/registration';
+    const form = (enabled, input = password) => new URLSearchParams({ enabled, password: input });
+    const signup = email => guest('/auth/register', 'POST', { email, password });
+
+    expect((await staff(page)).text).toContain('Open registration</button>');
+    expect((await signup('first-form-signup@example.test')).status).toBe(403);
+    expect((await guest(action, 'POST', form(true))).status).toBe(401);
+    expect((await member(action, 'POST', form(true))).status).toBe(403);
+    expect((await staff(action, 'POST', form(true), false)).status).toBe(403);
+    const failure = await staff(action, 'POST', form(true, 'incorrect password'));
+    expect(failure.status).toBe(403);
+    expect(failure.text).toContain('Password verification failed.');
+    expect(failure.text).not.toContain('incorrect password');
+    expect(await OperatorEvent.countDocuments({ action:'registrationPolicy' })).toBe(0);
+
+    const opened = await staff(action, 'POST', form(true));
+    expect(opened).toMatchObject({ status:303, location:page+'?registration=changed' });
+    expect((await staff(opened.location)).text).toContain('Close registration</button>');
+    expect((await signup('first-form-signup@example.test')).status).toBe(302);
+    const moderation = { action:'revoke', confirm:true, reason:'Independent moderation step-up' };
+    expect((await staff(page+'/accounts/'+player.id, 'POST', moderation)).status).toBe(403);
+
+    const closed = await staff(action, 'POST', form(false));
+    expect(closed).toMatchObject({ status:303, location:page+'?registration=changed' });
+    expect((await staff(closed.location)).text).toContain('Open registration</button>');
+    expect((await signup('closed-form-signup@example.test')).status).toBe(403);
+
+    const events = await OperatorEvent.find({ action:'registrationPolicy' }).sort({ _id:1 }).lean();
+    expect(events.map(event => ({ ...event, actor:String(event.actor) }))).toMatchObject([
+        { actor: String(admin.id), subject:'public', status:'applied', reason:'Administrator opened registration',
+            outcome:{ before:false, after:true } },
+        { actor: String(admin.id), subject:'public', status:'applied', reason:'Administrator closed registration',
+            outcome:{ before:true, after:false } }
+    ]);
 });
 
 test('reviewed admission uses host and admin authority with a revision and blocks rejoining after removal', async () => {

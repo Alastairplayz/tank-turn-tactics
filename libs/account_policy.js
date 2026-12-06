@@ -33,7 +33,7 @@ async function currentAdmin(req, recent = false) {
     return account;
 }
 
-async function reauthenticate(req) {
+async function reauthenticate(req, { remember = true } = {}) {
     await currentAdmin(req);
     const password = req.body.password;
     if (!await take('reauth-network',req.ip,30,900000) || !await take('reauth-account',req.user.id,8,900000)) {
@@ -43,7 +43,7 @@ async function reauthenticate(req) {
     const account = await User.findById(req.user.id).select('hash salt').lean();
     if (!account || !await validPassword(password,account.hash,account.salt)) throw new GameError('Password verification failed.',403);
     await currentAdmin(req);
-    req.session.adminVerifiedAt = Date.now();
+    if (remember) req.session.adminVerifiedAt = Date.now();
 }
 
 async function operator(req, { action, subject, reason, revision }, act) {
