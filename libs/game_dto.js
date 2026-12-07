@@ -53,7 +53,7 @@ function bopGame(game, viewer, portraits = new Map()) {
         if (portraits.has(player.user)) data.portrait = '/game/' + game._id + '/portrait/' + player.id + '?v='
             + encodeURIComponent(portraits.get(player.user));
         if (player === self) Object.assign(data, {
-            user_id: viewer, hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
+            user_id: viewer, ...(player.nameLocked ? {nameLocked:true} : {}), hp: player.hp, ap: player.ap, wood: player.wood, metal: player.metal,
             range: player.range, effectiveRange: effectiveRange(state, player),
             shield: player.hp > 0 ? shieldAt(state.forts, player.position) : 0
         });

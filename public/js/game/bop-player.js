@@ -705,6 +705,8 @@
             syncStatus('Connected',true);
             if (latest.revision < game.revision) return;
             syncClock(latest);
+            const owner = latest.players.find(player=>player.user_id && player.user_id===latest.user_id);
+            if (!controller && owner?.portrait!==self().portrait) window.dispatchEvent(new Event('bop-self-portrait-refresh'));
             if (!force && latest.revision === game.revision) {
                 if (latest.session) game.session = latest.session;
                 if (latest.daily) { game.daily = latest.daily; game.nextRoundAt = latest.nextRoundAt; }

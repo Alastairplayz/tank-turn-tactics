@@ -313,12 +313,14 @@ module.exports.renamePlayerRequest = async (req, res) => {
             },
             apply: state => {
                 const self = participant(state, user);
+                if (self.nameLocked) throw new GameError('An administrator locked your display name for this lobby.',403);
                 const old = self.name;
                 self.name = name;
                 return { details: { old, new: name } };
             }
         });
     } else {
+        if (!legacyWritesEnabled()) return res.status(409).send('This legacy campaign is read-only.');
         const player = await Player.findOne({ game_id: id, user_id: req.user.id });
         if (!player) return res.sendStatus(404);
         player.name = name;

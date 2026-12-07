@@ -39,10 +39,11 @@ function client() {
     return async (path, method = 'GET', data, useToken = true) => {
         const form = data instanceof URLSearchParams;
         if (form && useToken && token) data.set('_csrf', token);
-        const body = data === undefined ? '' : form ? data.toString() : JSON.stringify(data);
+        const binary = Buffer.isBuffer(data);
+        const body = data === undefined ? '' : binary ? data : form ? data.toString() : JSON.stringify(data);
         const headers = { Cookie: [...cookies].map(([name, value]) => name + '=' + value).join('; ') };
         if (body) {
-            headers['Content-Type'] = form ? 'application/x-www-form-urlencoded' : 'application/json';
+            headers['Content-Type'] = binary ? 'image/png' : form ? 'application/x-www-form-urlencoded' : 'application/json';
             headers['Content-Length'] = Buffer.byteLength(body);
         }
         if (!form && useToken && token) headers['X-CSRF-Token'] = token;
@@ -59,7 +60,7 @@ function client() {
                 response.on('end', () => {
                     const meta = text.match(/<meta name="csrf-token" content="([a-f0-9]{64})">/);
                     if (meta) token = meta[1];
-                    resolve({ status: response.statusCode, location: response.headers.location, text, json: () => JSON.parse(text) });
+                    resolve({ status: response.statusCode, location: response.headers.location, headers:response.headers, text, json: () => JSON.parse(text) });
                 });
             });
             request.on('error', reject);
@@ -1257,4 +1258,191 @@ test('existing lobby offers private late admission and Live queues without recre
     expect(after.roundNumber).toBe(1);
     expect(after.publicLog.filter(item=>item.action==='hotjoin')).toHaveLength(1);
     expect((await owner(path+'/premove','DELETE',{version:queued.version,requestId:randomUUID()})).status).toBe(409);
+});
+
+async function moderationGame({name,creator,display,guest,guestName,lobby=false}) {
+    const { configuration } = require('../libs/bop/daily_clock');
+    const now = Date.now();
+    const state = newState({mode:'custom',creator:creator.id,name:display,clockMode:'daily',economyVersion:2,
+        map:{width:8,height:8,terrainRows:Array(8).fill('........')},
+        dailyClock:configuration({mode:'manual',apTime:'21:00',schedule:{zone:'Asia/Singapore',duration:60,weekly:[],once:[]}},now)});
+    join(state,guest.id,guestName);
+    if (!lobby) {
+        start(state,now);
+        state.players[0].position={x:1,y:1};
+        state.players[1].position={x:2,y:2};
+    }
+    return Game.createWithInviteCode({name,creator_id:creator.id,ruleset:VERSION,bop:state,hasStarted:!lobby,
+        startedAt:lobby?undefined:new Date(now),size:{width:8,height:8}});
+}
+
+test('account search uses literal per-member names before pagination and keeps the directory private', async()=>{
+    const [admin,host,first,second,none] = await Promise.all(['search-admin','search-host','search-first','search-second','search-alone']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index===0)));
+    const staff=client(), owner=client();
+    await Promise.all([signIn(staff,admin.email),signIn(owner,host.email)]);
+    const lobby=await moderationGame({name:'Existing lobby',creator:host,display:'Unrelated host',guest:first,guestName:'A+B [L]',lobby:true});
+    const active=await moderationGame({name:'Active match',creator:second,display:'a+b [l]',guest:first,guestName:'Juror alias'});
+    await Game.updateOne({_id:active.id},{$set:{'bop.players.1.hp':0}});
+    const deleted=await moderationGame({name:'Deleted staging',creator:host,display:'Unique excluded',guest:none,guestName:'Staged alias',lobby:true});
+    await Game.updateOne({_id:deleted.id},{$set:{deletion:{by:admin.id,reason:'Fixture',holdUntil:new Date(Date.now()+60000)}}});
+    const url='/admin/security/accounts';
+    expect((await owner(url)).status).toBe(403);
+    expect((await owner(url+'/'+first.id+'/games')).status).toBe(403);
+    const query='?role=player&status=enabled&sort=email&limit=1&q='+encodeURIComponent('A+B [L]');
+    const one=(await staff(url+query)).json();
+    const two=(await staff(url+query+'&page=2')).json();
+    expect(one.matched).toBe(2);
+    expect(two.matched).toBe(2);
+    expect([one.accounts[0].id,two.accounts[0].id]).toEqual([first.id,second.id]);
+    expect(one.accounts[0].campaigns.preview.map(item=>[item.status,item.displayName])).toEqual([['active','Juror alias'],['lobby','A+B [L]']]);
+    const games=(await staff(url+'/'+first.id+'/games')).json();
+    expect(games).toMatchObject([
+        {id:active.id,actorId:active.bop.players[1].id,displayName:'Juror alias'},
+        {id:lobby.id,actorId:lobby.bop.players[1].id,displayName:'A+B [L]'}
+    ]);
+    expect((await staff(url+'?q=Juror')).json().matched).toBe(1);
+    expect((await staff(url+'?q=search-alone')).json().accounts[0].campaigns.total).toBe(0);
+    expect((await staff(url+'?q=Unique%20excluded')).json().matched).toBe(0);
+    expect((await owner('/game/'+lobby.id)).text).not.toContain(first.email);
+});
+
+test('portrait moderation checks displayed versions and reauthentication, including concurrent reupload', async()=>{
+    const User = require('../models/UserModel');
+    const OperatorEvent = require('../models/OperatorEvent');
+    const [admin,protectedAdmin,host,player] = await Promise.all(['portrait-admin','portrait-protected','portrait-host','portrait-player']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index<2)));
+    const staff=client(), owner=client(), member=client(), protectedUser=client();
+    await Promise.all([[staff,admin],[owner,host],[member,player],[protectedUser,protectedAdmin]].map(([browser,account])=>signIn(browser,account.email)));
+    const png=await require('sharp')({create:{width:20,height:20,channels:3,background:'#a35534'}}).png().toBuffer();
+    const profile=async browser=>{
+        const view=(await browser('/user/portrait')).json();
+        return {...view,version:new URL(view.url,'https://local.example').searchParams.get('v')};
+    };
+    const upload=async browser=>{
+        expect((await browser('/user/portrait','PUT',png)).status).toBe(204);
+        return profile(browser);
+    };
+    const before=await upload(member);
+    await upload(protectedUser);
+    const lobby=await moderationGame({name:'Portrait lobby',creator:host,display:'Host',guest:player,guestName:'Lobby name',lobby:true});
+    const live=await moderationGame({name:'Portrait live',creator:host,display:'Host',guest:player,guestName:'Live name'});
+    const image=game=>'/game/'+game.id+'/portrait/'+game.bop.players[1].id+'?v='+before.version;
+    const accountPath='/admin/security/accounts/'+player.id;
+    const thumbnail=accountPath+'/portrait?v='+before.version;
+    const preview=await staff(thumbnail);
+    expect(preview.status).toBe(200);
+    expect(preview.headers['content-type']).toBe('image/webp');
+    expect(Number(preview.headers['content-length'])).toBeGreaterThan(20);
+    expect((await owner(thumbnail)).status).toBe(403);
+    const remove={action:'removePortrait',confirm:true,version:before.version};
+    expect((await staff(accountPath,'POST',remove)).status).toBe(403);
+    expect((await owner(accountPath,'POST',remove)).status).toBe(403);
+    expect((await staff('/admin/security/reauthenticate','POST',{password:'incorrect password'})).status).toBe(403);
+    const verify=()=>staff('/admin/security/reauthenticate','POST',{password:'integration-test-password'});
+    expect((await verify()).status).toBe(204);
+    const jump=jest.spyOn(Date,'now').mockReturnValue(Date.now()+301000);
+    try { expect((await staff(accountPath,'POST',remove)).status).toBe(403); } finally { jump.mockRestore(); }
+    expect((await verify()).status).toBe(204);
+    expect((await staff(accountPath,'POST',remove,false)).status).toBe(403);
+    expect((await staff('/admin/security/accounts/'+protectedAdmin.id,'POST',remove)).status).toBe(404);
+
+    const update=User.updateOne.bind(User);
+    const race=jest.spyOn(User,'updateOne').mockImplementationOnce(async(...args)=>{
+        await upload(member);
+        return update(...args);
+    });
+    try { expect((await staff(accountPath,'POST',remove)).status).toBe(409); } finally { race.mockRestore(); }
+    const replacement=await profile(member);
+    const replacementThumbnail=thumbnail.replace(before.version,replacement.version);
+    expect(replacement.version).not.toBe(before.version);
+    expect((await staff(accountPath,'POST',remove)).status).toBe(409);
+    expect((await member(replacement.url)).status).toBe(200);
+    const currentView=(await owner('/game/'+live.id)).json();
+    expect(currentView.players[1].portrait).toContain(replacement.version);
+    const removed=await staff(accountPath,'POST',{...remove,version:replacement.version});
+    expect(removed.json()).toEqual({outcome:'removed'});
+    expect(removed.headers['cache-control']).toBe('no-store');
+    expect((await staff(accountPath,'POST',{...remove,version:replacement.version})).json()).toEqual({outcome:'alreadyAbsent'});
+    expect((await member(replacement.url)).status).toBe(404);
+    expect((await staff(replacementThumbnail)).status).toBe(404);
+    for (const game of [lobby,live]) {
+        expect((await owner(image(game).replace(before.version,replacement.version))).status).toBe(404);
+        const view=(await owner('/game/'+game.id)).json();
+        expect(view.revision).toBe(0);
+        expect(view.players[1]).not.toHaveProperty('portrait');
+    }
+    expect((await upload(member)).url).toBeTruthy();
+    const events=await OperatorEvent.find({ action:'account:removePortrait' }).lean();
+    expect(events.filter(event=>event.status==='rejected')).toHaveLength(3);
+    expect(events.filter(event=>event.status==='applied').map(event=>event.outcome.outcome)).toEqual(['removed','alreadyAbsent']);
+    expect(JSON.stringify(events)).not.toMatch(/raster|integration-test-password/);
+});
+
+test('administrator renames existing memberships through CAS without changing private work or saved labels', async()=>{
+    const planner = require('../public/js/game-engine/bop-planner');
+    const { randomUUID } = require('crypto');
+    const [admin,host,player] = await Promise.all(['rename-admin','rename-host','rename-player']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index===0)));
+    const staff=client(), owner=client(), member=client();
+    await Promise.all([[staff,admin],[owner,host],[member,player]].map(([browser,account])=>signIn(browser,account.email)));
+    const live=await moderationGame({name:'Existing campaign',creator:host,display:'Host',guest:player,guestName:'Original active'});
+    const lobby=await moderationGame({name:'Existing lobby',creator:host,display:'Host',guest:player,guestName:'Original lobby',lobby:true});
+    const path=game=>'/admin/security/games/'+game.id+'/players/'+game.bop.players[1].id+'/name';
+    const change={operation:'rename',name:'  Moderated <name>  ',expectedName:'Original lobby',revision:0,confirm:true};
+    expect((await owner(path(lobby),'POST',change)).status).toBe(403);
+    expect((await staff(path(lobby),'POST',change)).status).toBe(403);
+    await staff('/admin/security/reauthenticate','POST',{password:'integration-test-password'});
+    expect((await staff(path(lobby),'POST',{...change,name:'   '})).status).toBe(400);
+    expect((await staff(path(lobby),'POST',change,false)).status).toBe(403);
+    const decoded=(await staff(path(lobby),'POST',change)).json();
+    expect(decoded).toMatchObject({name:'Moderated <name>',nameLocked:true,revision:1});
+    expect((await member('/game/'+lobby.id+'/rename/Reversal','PATCH',{})).status).toBe(403);
+    expect((await staff(path(lobby),'POST',change)).status).toBe(409);
+    expect((await staff(path(lobby),'POST',{operation:'release',expectedName:decoded.name,revision:decoded.revision,confirm:true})).status).toBe(200);
+    expect((await member('/game/'+lobby.id+'/rename/Allowed','PATCH',{})).status).toBe(204);
+
+    const gamePath='/game/'+live.id;
+    const planBody={schemaVersion:2,name:'Saved before moderation',notes:'',baseline:planner.baseline((await owner(gamePath)).json()),commands:[],parent:null};
+    const saved=(await owner(gamePath+'/plans','POST',planBody)).json();
+    const order={version:0,requestId:randomUUID(),orders:[{action:'attack',target:live.bop.players[1].id,amount:1}]};
+    expect((await owner(gamePath+'/premove','PUT',order)).status).toBe(200);
+    await Game.updateOne({_id:live.id},{$set:{'bop.players.1.hp':0,'bop.players.1.entered':{at:live.bop.startedAt,round:0,position:{x:2,y:2}},
+        'bop.hotjoin':{enabled:true,entries:[{id:randomUUID(),status:'approved'}]},
+        'bop.council':{sequence:2,policy:{enabled:false},secret:{jury:{test:'private'}}}}});
+    const snapshot=await Game.findById(live.id).lean();
+    const activeRename={...change,name:'Moderated juror',expectedName:'Original active'};
+    expect((await staff(path(live).replace(live.bop.players[1].id,lobby.bop.players[1].id),'POST',activeRename)).status).toBe(404);
+    const executed=(await staff(path(live),'POST',activeRename)).json();
+    expect(executed).toMatchObject({name:'Moderated juror',revision:1});
+    const actual=await Game.findById(live.id).lean();
+    expect(actual.inviteCode).toBe(snapshot.inviteCode);
+    for (const field of ['map','settings','dailyClock','premoves','hotjoin','council','opening']) expect(actual.bop[field]).toEqual(snapshot.bop[field]);
+    expect(actual.bop.players[1]).toEqual({...snapshot.bop.players[1],name:'Moderated juror'});
+    expect((await member(gamePath)).json().players[1].name).toBe('Moderated juror');
+    const result=await owner(gamePath+'/plans/'+saved.id,'PUT',{...planBody,baseline:saved.baseline,revision:saved.revision,notes:'Still editable'});
+    expect(result.status).toBe(200);
+    expect(result.json().baseline.players[1].name).toBe('Original active');
+
+    await Game.updateOne({_id:live.id},{$set:{'bop.status':'paused'}});
+    expect((await staff(path(live),'POST',{...activeRename,name:'Paused name',expectedName:'Moderated juror',revision:1})).status).toBe(200);
+    await Game.updateOne({_id:live.id},{$set:{'bop.status':'finished'}});
+    expect((await staff(path(live),'POST',{...activeRename,expectedName:'Paused name',revision:2})).status).toBe(409);
+    const protectedGame=await moderationGame({name:'Administrator participant',creator:host,display:'Host',guest:admin,guestName:'Protected',lobby:true});
+    expect((await staff(path(protectedGame),'POST',{...change,expectedName:'Protected'})).status).toBe(404);
+    const legacy=await Game.createWithInviteCode({name:'Legacy campaign',creator_id:host.id,size:{width:17,height:17}});
+    expect((await staff(path(live).replace(live.id,legacy.id),'POST',activeRename)).status).toBe(404);
+
+    const concurrent=await moderationGame({name:'Concurrent campaign',creator:host,display:'Host',guest:player,guestName:'Before race'});
+    const orders=[{action:'move',path:[{x:1,y:2}]},{action:'attack',target:concurrent.bop.players[1].id,amount:1}];
+    const [queued,renamed]=await Promise.all([
+        owner('/game/'+concurrent.id+'/premove','PUT',{...order,requestId:randomUUID(),orders}),
+        staff(path(concurrent),'POST',{...change,name:'After race',expectedName:'Before race'})
+    ]);
+    expect(queued.status).toBe(200);
+    expect(renamed.status).toBe(200);
+    const afterRace=await Game.findById(concurrent.id).lean();
+    expect(afterRace.bop.players[1].name).toBe('After race');
+    const currentQueue=(await owner('/game/'+concurrent.id+'/premove')).json().queue;
+    expect(currentQueue.orders).toEqual(orders.map(item=>expect.objectContaining(item)));
 });

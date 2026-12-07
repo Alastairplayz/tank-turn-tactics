@@ -214,9 +214,16 @@
                 picture.className = 'lobby-portrait';
                 row.prepend(picture);
             }
+            if (data.observer && player.canModerateName) {
+                const item={id:game._id,name:game.name,status:game.status,actorId:player._id,
+                    displayName:player.name,revision:game.revision};
+                row.append(campaignModeration.nameButton(item,()=>poll(true)));
+                if (player.nameLocked) row.append(campaignModeration.nameButton(item,()=>poll(true),'release'));
+            }
             if (player.user_id && player.user_id === game.user_id) {
                 const rename = document.createElement('button');
-                rename.type='button'; rename.textContent='Rename';
+                rename.type='button'; rename.textContent=player.nameLocked ? 'Name locked by an administrator' : 'Rename';
+                rename.disabled=Boolean(player.nameLocked);
                 rename.onclick = async () => {
                     const name = prompt('Display name',player.name);
                     if (!name?.trim()) return;
@@ -246,6 +253,8 @@
             if(!response.ok) throw new Error('Could not refresh the lobby.');
             const latest=await response.json();
             if(latest.hasStarted) return location.reload();
+            const ownPortrait = value => value.players.find(player=>player.user_id && player.user_id===value.user_id)?.portrait;
+            if (ownPortrait(latest)!==ownPortrait(game)) window.dispatchEvent(new Event('bop-self-portrait-refresh'));
             if (!force && latest.revision === game.revision) {
                 if (latest.players.some((player,index) => player.portrait !== game.players[index]?.portrait)) {
                     game.players = latest.players;

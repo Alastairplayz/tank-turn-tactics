@@ -284,15 +284,30 @@ async function getManaged(req) {
     return transition(gameId(req));
 }
 
+async function managedRoster(game) {
+    const state = game.bop;
+    const view = bopGame(game,null,await portraitOwners(game));
+    if (!['lobby','active','paused'].includes(state.status)) return view;
+    const accounts = await User.find({ _id:{$in:state.players.map(player=>player.user).filter(id=>OBJECT_ID_PATTERN.test(id))},admin:{$ne:true} })
+        .select('_id').lean();
+    const allowed = new Set(accounts.map(account=>String(account._id)));
+    state.players.forEach((player,index)=>{
+        if (allowed.has(player.user)) Object.assign(view.players[index],{
+            canModerateName:true,nameLocked:Boolean(player.nameLocked)
+        });
+    });
+    return view;
+}
+
 const adminPage = guarded(async (req, res) => {
     const game = await getManaged(req);
     await operator(req,{ action:'game:inspect',subject:String(game._id),revision:game.bop.revision },async()=>{});
 
+    const view = await managedRoster(game);
     if (game.bop.status === 'lobby') {
-        const view = bopGame(game,null,await portraitOwners(game));
         return res.render('pages/game/bop-lobby', { game:view, isCreator:true, setupConfig:formConfig(view), observer:true, management:true });
     }
-    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(opening.omitPending(game.bop)) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: new Set(),
+    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(opening.omitPending(game.bop)) }, playerView: view, lockedSettings: new Set(),
         setupConfig: formConfig({ ...game.bop, ruleset: VERSION }) });
 });
 
@@ -464,7 +479,7 @@ const portrait = guarded(async (req, res) => {
 
 const observerLobbyData = guarded(async (req,res) => {
     const game = await getManaged(req);
-    res.json(bopGame(game,null,await portraitOwners(game)));
+    res.json(await managedRoster(game));
 });
 
 function councilActor(req, state, sandbox) {

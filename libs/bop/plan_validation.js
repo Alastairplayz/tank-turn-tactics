@@ -47,7 +47,7 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
     } catch (error) { throw new GameError(error.message); }
 }
 
-function validateBaseline(value, game, owner, controller) {
+function validateBaseline(value, game, owner, controller, historical) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
         'settings', 'law', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot', 'drops'], 'baseline');
     check(Array.isArray(value.events) && !value.events.length && value.checkpoint === 0
@@ -89,6 +89,7 @@ function validateBaseline(value, game, owner, controller) {
     check(value.winner === null || players.has(value.winner), 'Invalid winner.');
     const ids = new Set();
     const tiles = new Set();
+    const historicalLabels = new Map(historical?.players?.map(actor=>[actor._id,actor.name]));
     const actors = value.players.map(actor => {
         object(actor, ['_id', 'name', 'color', 'position', 'alive', 'stats'], 'actor');
         const live = players.get(actor._id);
@@ -106,7 +107,9 @@ function validateBaseline(value, game, owner, controller) {
                 'An opponent cannot have private observed estimates.');
             return [field, entry];
         }));
-        return { _id: actor._id, name: live.name, color: live.color, position: actor.position, alive: actor.alive, stats };
+        const name = historicalLabels.get(actor._id) ?? live.name;
+        check(typeof name==='string' && name.length<=80, 'Invalid historical player name.');
+        return { _id: actor._id, name, color: live.color, position: actor.position, alive: actor.alive, stats };
     });
     check(ids.has(value.self), 'Missing owning participant.');
     if (value.economyVersion === INDUSTRY_VERSION) {
@@ -178,14 +181,14 @@ const commandFields = {
     collectDrop: ['actor', 'drop', 'confirm']
 };
 
-function validatePlan(body, game, owner, controller = false) {
+function validatePlan(body, game, owner, controller = false, historical) {
     object(body, ['schemaVersion', 'name', 'notes', 'baseline', 'commands', 'parent', 'revision'], 'plan');
     check(Buffer.byteLength(JSON.stringify(body)) <= MAX_BYTES
         && [undefined, 1, 2].includes(body.schemaVersion)
         && typeof body.name === 'string' && body.name.trim().length > 0 && body.name.trim().length <= 80
         && typeof body.notes === 'string' && body.notes.length <= 4000
         && Array.isArray(body.commands) && body.commands.length <= MAX_COMMANDS, 'Plan exceeds limits or is invalid.');
-    const initial = validateBaseline(body.baseline, game, owner, controller);
+    const initial = validateBaseline(body.baseline, game, owner, controller, historical);
     const commands = body.commands.map(command => {
         const keys = commandFields[command?.type] ?? (planner.actionTypes.has(command?.type) ? ['actor', 'tile', 'confirm'] : null);
         check(Array.isArray(keys), 'Unknown plan command.');

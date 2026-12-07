@@ -6,6 +6,7 @@
     let selected = { x: 0, y: 0 };
     let busy = false;
     let focusPlayer = null;
+    let nameRevision = publicView.revision;
     const reasonInput = element('admin-reason');
 
     function draw() {
@@ -56,7 +57,13 @@
                 ? state.settings.mountainBonus : 0);
             const range = bopRules.effectiveAttackRange(terrainRange,state.council?.active);
             const shield = player.hp > 0 ? bopRules.shieldAt(state.forts, player.position) : 0;
-            return [button, player.hp > 0 ? 'Alive' : player.position ? 'Eliminated' : 'Lobby',
+            const display = map.players.find(item=>item._id===player.id);
+            const nameCell = document.createElement('span');
+            nameCell.append(button);
+            if (display?.canModerateName) nameCell.append(campaignModeration.nameButton(()=>({
+                id,name:publicView.name,status:state.status,actorId:player.id,displayName:player.name,revision:nameRevision
+            }),()=>window.location.reload()));
+            return [nameCell, player.hp > 0 ? 'Alive' : player.position ? 'Eliminated' : 'Lobby',
                 player.position ? coordinateLabel(player.position) : '—', player.hp + '/' + state.settings.maxHp,
                 shield, player.hp + shield, player.ap, player.wood, player.metal,
                 player.range + ' / ' + range];
@@ -179,4 +186,23 @@
     }
 
     document.querySelectorAll('[data-admin]').forEach(button => { button.onclick = () => submit(button.dataset.admin); });
+    setInterval(async()=>{
+        if (document.hidden || busy) return;
+        try {
+            const response=await fetch(endpoint+'/lobby-data');
+            if (!response.ok) return;
+            const latest=await response.json();
+            if (latest.revision<nameRevision) return;
+            const changed=latest.players.some((player,index)=>player.name!==map.players[index]?.name
+                || player.portrait!==map.players[index]?.portrait || player.canModerateName!==map.players[index]?.canModerateName);
+            nameRevision=latest.revision;
+            if (!changed) return;
+            map.players=latest.players;
+            for (const player of state.players) {
+                const label=latest.players.find(item=>item._id===player.id)?.name;
+                if (label) player.name=label;
+            }
+            roster(); draw(); reflect();
+        } catch { /* The next poll or page refresh can retry. */ }
+    },3000);
 })();

@@ -77,7 +77,8 @@
     </div>
 </main>
 <script type="application/json" id="setup-data"><%- JSON.stringify({ config:setupConfig, game, editable:isCreator, observer, management:typeof management !== 'undefined' && management }).replace(/</g,'\\u003c') %></script>
-<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js"></script>
+<% if (observer) { %><script src="/js/game/bop-moderation.js?v=1"></script><% } %>
+<script src="/js/game-engine/bop-rules.js"></script><script src="/js/game/bop-map.js"></script><script src="/js/game/bop-session-form.js"></script><script src="/js/game/bop-setup.js?v=moderation"></script>
 <script src="/js/game/bop-council-controls.js"></script>
 <script src="/js/game/bop-admission.js?v=opening-work"></script>
 <script src="/js/game/bop-admin-commands.js"></script>
