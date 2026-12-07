@@ -32,7 +32,7 @@
     <section class="bop-panel">
         <h2>Registered accounts</h2>
         <form id="account-filters">
-            <label>Email search <input name="q" type="search" maxlength="80"></label>
+            <label>Email or campaign display name <input name="q" type="search" maxlength="80"></label>
             <label>Status <select name="status"><option value="">All</option><option>enabled</option><option>suspended</option><option>banned</option></select></label>
             <label>Role <select name="role"><option value="">All</option><option value="admin">Admin</option><option value="player">Player</option></select></label>
             <label>Sort <select name="sort"><option value="newest">Newest</option><option value="email">Email</option><option value="lastLogin">Last sign-in</option></select></label>
@@ -44,5 +44,6 @@
         <p id="accounts-page"></p>
     </section>
 </main>
-<script src="/js/game/bop-security-admin.js?v=registration-form"></script>
+<script src="/js/game/bop-moderation.js?v=1"></script>
+<script src="/js/game/bop-security-admin.js?v=account-moderation"></script>
 <%- include('../../partials/bop-secondary-footer.ejs') %></body>

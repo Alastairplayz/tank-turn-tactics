@@ -49,3 +49,9 @@ body.bop-secondary {
     .bop-secondary .shell-nav form { margin-left: 0; }
     .bop-secondary :is(input,select,textarea) { font-size: 16px; }
 }
+
+.moderation-dialog { color:inherit; background:#1a1c1c; border:1px solid #64685f; border-radius:6px;
+    padding:1rem; width:min(32rem, calc(100% - 2rem)); max-height:calc(100% - 2rem); overflow:auto; overflow-wrap:anywhere; }
+.moderation-dialog::backdrop { background:#000a; }
+.moderation-dialog label { display:block; margin:.5rem 0; }
+.moderation-initial { display:inline-grid; place-items:center; width:36px; height:36px; background:#373a33; }

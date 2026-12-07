@@ -91,5 +91,6 @@
     }
     save.onclick = () => submit('PUT');
     remove.onclick = () => submit('DELETE');
+    window.addEventListener('bop-self-portrait-refresh',()=>update().catch(()=>{}));
     update().catch(() => draw());
 })();

@@ -80,7 +80,7 @@ router.put('/:planId', planWrite, guarded(async (req, res) => {
     const id = planId(req);
     const revision = checkRevision(req);
     const previous = await getPlan(req.planScope,id,req.planField);
-    const input = validatePlan(req.body, req.planGame, req.planScope.owner, req.planField === 'controllerPlans');
+    const input = validatePlan(req.body, req.planGame, req.planScope.owner, req.planField === 'controllerPlans',previous.baseline);
     if (JSON.stringify(previous.baseline) !== JSON.stringify(input.baseline)
         || JSON.stringify(previous.parent) !== JSON.stringify(input.parent)) {
         throw new GameError('Create a new plan to change its baseline or branch metadata.');

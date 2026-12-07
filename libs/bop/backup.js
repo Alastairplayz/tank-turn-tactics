@@ -157,6 +157,7 @@ async function previewBackup(backup, user, administrator) {
         requireRule(validId(actor.id) && !actors.has(actor.id) && (actor.user === null || validId(actor.user) && !members.has(actor.user))
             && typeof actor.name === 'string' && actor.name.length <= 80
             && ['hp', 'ap', 'wood', 'metal', 'range'].every(field => whole(actor[field]))
+            && (actor.nameLocked === undefined || typeof actor.nameLocked==='boolean')
             && actor.hp <= state.settings.maxHp && actor.range <= state.settings.maxRange, 'Invalid actor or reserve.');
         if (actor.position) position(map, actor.position);
         if (actor.spawn) position(map, actor.spawn);
@@ -222,7 +223,7 @@ async function previewBackup(backup, user, administrator) {
             const { id, updatedAt, checkpoint, round, ...input } = plan;
             requireRule(validId(id) && !planIds.has(id) && whole(updatedAt) && whole(checkpoint) && whole(round)
                 && Number.isSafeInteger(input.revision) && input.revision>0, 'Invalid saved plan metadata.');
-            validatePlan(input,{bop:state,size:{width:map.width,height:map.height}},book.owner,controller);
+            validatePlan(input,{bop:state,size:{width:map.width,height:map.height}},book.owner,controller,input.baseline);
             planIds.add(id);
         }
     }

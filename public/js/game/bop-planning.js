@@ -342,11 +342,16 @@
         return bopArrows.draw(view, events, e('plan-combine-arrows').checked, previewArrow(order, result), highlighted);
     }
 
+    const currentPlayer = player => {
+        const member=live?.players.find(item=>item._id===player._id);
+        return {...player,name:member?.name ?? player.name,portrait:member?.portrait};
+    };
+
     function mapState() {
         return { ...view, forts: Object.entries(view.forts).filter(([, strength]) => strength > 0).map(([tile, durability]) => {
             const [x, y] = tile.split(',').map(Number);
             return { x, y, durability };
-        }), players: view.players.map(player => ({ ...player, portrait: live?.players.find(member => member._id === player._id)?.portrait })) };
+        }), players: view.players.map(currentPlayer) };
     }
 
     function drawBoard(order, result) {
@@ -711,7 +716,7 @@
     function render(updateIntel) {
         if (!view) return;
         refreshDropAdvisory();
-        updateDirectory(view.players.map(player => ({ ...player, portrait: live?.players.find(item => item._id === player._id)?.portrait })));
+        updateDirectory(view.players.map(currentPlayer));
         const active = actor();
         const stats = active ? fields.map(field => field.toUpperCase() + ' ' + describe(active.stats[field], true)).join(' · ') : '';
         drawBranches();
@@ -730,14 +735,17 @@
         const hp = active && bounds(active.stats.hp);
         const protection = shield === null ? 'Scenario shield unknown · Effective HP unknown'
             : 'Scenario shield +' + shield + ' · Effective HP ' + (hp ? [...new Set(hp.map(value => value + shield))].join('–') : 'unknown');
-        drawActingCard(e('plan-acting-card'), active && { ...active, portrait: live?.players.find(player => player._id === active._id)?.portrait },
+        drawActingCard(e('plan-acting-card'), active && currentPlayer(active),
             stats + ' · Effective range ' + (active?.position && engine.effectiveBounds(view, active)?.join('–') || '?'), protection);
-        text('plan-selection', armed && target() ? active.name + ' → ' + target().name
-            : 'Selected ' + coordinateLabel(selected) + (target() ? ' · ' + target().name : ''));
+        const selectedPlayer = target();
+        const selectedName = selectedPlayer && currentPlayer(selectedPlayer).name;
+        const activeName = active && currentPlayer(active).name;
+        text('plan-selection', armed && selectedName ? activeName + ' → ' + selectedName
+            : 'Selected ' + coordinateLabel(selected) + (selectedName ? ' · ' + selectedName : ''));
         e('plan-change-target').hidden = !armed || !target();
-        text('plan-act-selected', 'Act as ' + (target()?.name || 'selected player'));
-        if (e('plan-mobile-selected')) text('plan-mobile-selected', (active?.name || 'No actor') + ' · ' + coordinateLabel(selected));
-        const actors = view.players.map(player => [player._id, player.name + (player.alive ? '' : ' · eliminated')]);
+        text('plan-act-selected', 'Act as ' + (selectedName || 'selected player'));
+        if (e('plan-mobile-selected')) text('plan-mobile-selected', (activeName || 'No actor') + ' · ' + coordinateLabel(selected));
+        const actors = view.players.map(player => [player._id, currentPlayer(player).name + (player.alive ? '' : ' · eliminated')]);
         options(e('plan-actor'), actors, actorId);
         options(e('plan-intel-actor'), actors, intelId);
         options(e('plan-checkpoint'), [[0, 'Baseline R' + plan.baseline.round], ...latest.events.map(event =>
@@ -887,8 +895,11 @@
     }
 
     document.addEventListener('bop-live', event => {
-        live = event.detail;
+        const current = event.detail;
+        const namesChanged = live && current.players.some((player,index)=>player.name!==live.players[index]?.name);
+        live = current;
         if (plan && !root.hidden) {
+            if (namesChanged) { render(false); return; }
             refreshDropAdvisory();
             text('plan-round', 'Live R' + live.roundNumber + ' · Baseline R' + plan.baseline.round
                 + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
