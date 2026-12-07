@@ -4,6 +4,8 @@ const { councilBills } = require('../public/js/game-engine/bop-rules');
 const User = require('../models/UserModel');
 const { currentAdmin, operator, confirmed } = require('../libs/account_policy');
 const admission = require('../libs/bop/admission');
+const opening = require('../libs/bop/opening_work');
+const { take } = require('../libs/rate_limit');
 const council = require('../libs/bop/council');
 const daily = require('../libs/bop/daily_clock');
 const { portraitOwners } = require('../libs/bop/portraits');
@@ -158,6 +160,7 @@ const sandboxAction = guarded(async (req,res) => {
             revisionRequired(state,req.body);
             const actor = findPlayer(state,req.body.actor);
             const result = performAs(state, actor, req.body, now);
+            opening.manualTakeover(state,actor,now);
             return { ...result, details: { ...result.details, actingId: actor.id } };
         } });
     res.json({...sandboxGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
@@ -228,6 +231,24 @@ async function startBop(req, id) {
         } });
 }
 
+const premoveEndpoint = guarded(async (req,res) => {
+    const user = String(req.user.id);
+    const writing = req.method !== 'GET' && req.method !== 'HEAD';
+    const game = await transition(gameId(req),{
+        authorize:playerOnly(user), openingWrite:writing,
+        apply:writing ? (state,now)=>opening.premove(state,participant(state,user),req.body,now,req.method==='DELETE') : undefined
+    });
+    res.set('Cache-Control','no-store').json(opening.premoveView(game.bop,participant(game.bop,user),game.bopReadAt));
+});
+
+async function joinLate(game, user, input) {
+    requireRule(Object.keys(input).every(key=>['_csrf','gameId','displayName','lateAction','entryId'].includes(key)),
+        'Unsupported late entry fields.');
+    requireRule(input.lateAction === undefined || input.lateAction === 'cancel', 'Choose a valid late entry action.');
+    return transition(game._id,{ openingWrite:true, apply:(state,now)=>input.lateAction === 'cancel'
+        ? opening.cancelLate(state,user,input.entryId) : opening.requestLate(state,user,input.displayName,now) });
+}
+
 const action = guarded(async (req, res) => {
     const user = String(req.user.id);
     const name = req.body.action;
@@ -235,7 +256,9 @@ const action = guarded(async (req, res) => {
     requireRule(!Object.hasOwn(req.body,'actor'), 'Participant orders cannot specify an acting player.');
     const game = await transition(gameId(req), { authorize: state=>{ playerOnly(user)(state); requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision>=0,'A current revision is required.',409); }, actor: user, action: name,
         revision: req.body.revision, intent:orderIntent(req.body,user), apply: (state, now) => {
-            return perform(state, user, req.body, now);
+            const result = perform(state, user, req.body, now);
+            opening.manualTakeover(state,participant(state,user),now);
+            return result;
         } });
     res.json({...bopGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
 });
@@ -269,7 +292,7 @@ const adminPage = guarded(async (req, res) => {
         const view = bopGame(game,null,await portraitOwners(game));
         return res.render('pages/game/bop-lobby', { game:view, isCreator:true, setupConfig:formConfig(view), observer:true, management:true });
     }
-    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(game.bop) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: new Set(),
+    res.render('pages/admin/bop', { game: { ...game, bop:council.forObserver(opening.omitPending(game.bop)) }, playerView: bopGame(game, null, await portraitOwners(game)), lockedSettings: new Set(),
         setupConfig: formConfig({ ...game.bop, ruleset: VERSION }) });
 });
 
@@ -308,17 +331,33 @@ function admissionEndpoint(asAdmin) {
         const id = gameId(req);
         const user = String(req.user.id);
         if (asAdmin) await currentAdmin(req);
-        const authorize = (state,game) => requireRule(state.status === 'lobby' && state.mode !== 'sandbox'
+        const authorize = (state,game) => requireRule(['lobby','active','paused'].includes(state.status) && state.mode !== 'sandbox'
             && (asAdmin || String(game.creator_id) === user && participant(state,user)), 'Admission controls are unavailable.',404);
         if (req.method === 'GET') {
             const game = await transition(id,{authorize});
             const state = game.bop;
-            return res.json({ revision:state.revision, admission:state.admission || {policy:'invitation',pending:[],blocked:[]},
-                roster:state.players.filter(player=>player.user && player.user!==String(game.creator_id))
+            return res.json({ revision:state.revision, hotjoin:opening.management(state),
+                admission:state.status === 'lobby' ? state.admission || {policy:'invitation',pending:[],blocked:[]} : undefined,
+                roster:(state.status === 'lobby' ? state.players : []).filter(player=>player.user && player.user!==String(game.creator_id))
                     .map(player=>({user:player.user,name:player.name})) });
         }
-        const { revision,action } = req.body;
-        const reason = action==='accept' ? 'Lobby admission approved' : confirmed(req.body);
+        const { revision,action,version } = req.body;
+        if (['hotjoinToggle','hotjoinApprove','hotjoinDeny'].includes(action)) {
+            requireRule(Number.isSafeInteger(revision) && revision >= 0 && Number.isSafeInteger(version) && version >= 0,
+                'Refresh the admission controls before trying again.',409);
+            const reason = action === 'hotjoinToggle' ? 'Late entry policy changed' : 'Late entry request reviewed';
+            requireRule(await take('hotjoin-manage',user,90,3600000), 'Too many late-entry changes. Try again later.',429);
+            const update = async () => {
+                if (asAdmin) await currentAdmin(req);
+                const game = await transition(id,{authorize,revision,openingWrite:true,apply:(state,now)=>{
+                    requireRule((state.hotjoin?.version ?? 0) === version, 'Admission changed. Refresh before trying again.',409);
+                    return opening.manage(state,req.body,now);
+                }});
+                return {value:{ revision:game.bop.revision, version:game.bop.hotjoin?.version ?? 0 }};
+            };
+            return res.json(await operator(req,{action:'game:'+action,subject:id,reason,revision},update));
+        }
+        const reason = action==='accept'  ? 'Lobby admission approved' : confirmed(req.body);
         requireRule(Number.isSafeInteger(revision) && revision>=0,'A current revision is required.',409);
         const apply = async () => {
             if (asAdmin) await currentAdmin(req);
@@ -476,8 +515,9 @@ const readNotifications = guarded(async (req, res) => {
         const through = all ? Math.max(previous?.through ?? 0, entry.version) : previous?.through ?? 0;
         const ids = new Set(previous?.ids ?? []);
         if (!all) ids.add(entry.id);
+        else for (const item of entries.slice(0,entries.indexOf(entry)+1)) if (item.privateOnly) ids.add(item.id);
         const next = { version: (previous?.version ?? 0) + 1, through,
-            ids: entries.filter(item => item.version > through && ids.has(item.id)).map(item => item.id) };
+            ids: entries.filter(item => (item.privateOnly || item.version > through) && ids.has(item.id)).map(item => item.id) };
         const result = await Game.updateOne({ _id: id, deletion: { $exists: false }, 'bop.players.user': user,
             [path + '.version']: previous?.version ?? { $exists: false } }, { $set: { [path]: next } });
         if (result.modifiedCount) return res.json(notificationView(game.bop, { [self.id]: next }, self.id));
@@ -485,4 +525,4 @@ const readNotifications = guarded(async (req, res) => {
     throw new GameError('The inbox changed. Refresh and try again.', 409);
 });
 
-module.exports = { timingEndpoint, admissionEndpoint, canControl, councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };
+module.exports = { timingEndpoint, admissionEndpoint, premoveEndpoint, joinLate, canControl, councilEndpoint, readNotifications, observerLobbyData, formConfig, playPage, setup, sandboxRead, sandboxAction, sandboxEdit, portrait, guarded, authenticate, gameId, create, read, joinBop, startBop, action, enroll, adminPage, edit, history, remove, getObserved };

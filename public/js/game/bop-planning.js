@@ -907,7 +907,13 @@
         }
     };
     e('plan-new').onclick = () => newPlan('snapshot');
-    e('plan-opening').onclick = () => newPlan('opening');
+    e('plan-opening').onclick = () => {
+        const self = live.players.find(player=>player.user_id)?._id;
+        if (live.opening && self && !live.opening.players.some(actor=>actor.id===self)) {
+            return message('This unit joined after the original opening. Use New snapshot to include the actual roster.');
+        }
+        newPlan('opening');
+    };
     e('plan-advance').onclick = () => apply({ type: 'advance' });
     e('plan-undo').onclick = () => sync('undo');
     e('plan-redo').onclick = () => sync('redo');

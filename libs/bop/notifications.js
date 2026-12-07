@@ -17,6 +17,11 @@ function deliver(state, event) {
             ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) });
         if (entries.length > capacity) entries.splice(0, entries.length - capacity);
     }
+    if (action === 'premoveResult') send(details.recipient, { action, reason:details.reason,
+        orderId:details.orderId, orderAction:details.orderAction, outcome:details.outcome, privateOnly:details.privateOnly || undefined });
+    if (action === 'hotjoin') for (const player of state.players) {
+        send(player.id, { action, name:event.public.name, x:details.tile.x, y:details.tile.y });
+    }
     if (action === 'collectDrop') send(otherActor(state,event), { action, x:details.tile.x, y:details.tile.y, amounts:details.reward });
     if (action === 'attack') {
         send(details.target, { action, other: otherActor(state, event),
@@ -58,12 +63,12 @@ function deliver(state, event) {
 }
 
 function unread(entry, reads) {
-    return entry.version > (reads?.through ?? 0) && !reads?.ids?.includes(entry.id);
+    return (entry.privateOnly || entry.version > (reads?.through ?? 0)) && !reads?.ids?.includes(entry.id);
 }
 
 function notificationView(state, reads, actor) {
-    return (state?.inbox?.[actor] || []).map(({ version, ...entry }) => ({
-        ...entry, unread: unread({ ...entry, version }, reads?.[actor])
+    return (state?.inbox?.[actor] || []).map(({ version, privateOnly, ...entry }) => ({
+        ...entry, unread: unread({ ...entry, version, privateOnly }, reads?.[actor])
     })).reverse();
 }
 

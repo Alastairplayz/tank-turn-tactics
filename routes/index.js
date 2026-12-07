@@ -10,7 +10,8 @@ const { upgradePrice, councilBills } = require('../public/js/game-engine/bop-rul
 const standardRules = defaultsFor(TIMING_VERSION, INDUSTRY_VERSION);
 const Backups = require('../controllers/BackupController');
 const defaultMap = require('../config/maps/riverlands-c.json');
-const { VERSION } = require('../libs/bop/store');
+const { ownLateStatus } = require('../libs/bop/opening_work');
+const { VERSION, transition } = require('../libs/bop/store');
 const { getUserGames, getGame } = require("../controllers/GameController.js");
 
 // Pages
@@ -52,15 +53,27 @@ router.get('/join/:gameId?', Bop.guarded(async (req, res) => {
         return res.redirect(invitationUrl('/login', invitation, error === 'invalid' ? 'invite' : undefined));
     }
     const mode = invitation ? await Game.findOne(OBJECT_ID_PATTERN.test(invitation) ? { _id: invitation } : { inviteCode: invitation })
-        .select('name bop.mode bop.status bop.players.user bop.dailyClock.schedule.zone bop.dailyClock.apTime bop.dailyClock.mode bop.sessionSchedule.zone bop.admission').lean() : null;
+        .select('name ruleset inviteCode bop.mode bop.status bop.players.user bop.dailyClock.schedule.zone bop.dailyClock.apTime bop.dailyClock.mode bop.sessionSchedule.zone bop.admission').lean() : null;
     const account=String(req.user.id);
+    let lateStatus, lateNote, lateEntryId;
+    if (mode?.ruleset === VERSION && mode.inviteCode === invitation && mode.bop.status !== 'lobby' && mode.bop.mode !== 'sandbox') {
+        const latest = (await transition(mode._id)).bop;
+        const current = ownLateStatus(latest,account);
+        if (current === 'deployed' && error === 'late') return res.redirect('/play?game='+mode._id);
+        lateStatus = current === 'deployed' ? undefined : current;
+        if (['requested','approved','suspended'].includes(lateStatus)) {
+            const own = latest.hotjoin?.entries.find(entry=>entry.user===account);
+            lateNote = own?.note;
+            lateEntryId = own?.id;
+        }
+    }
     if (mode?.bop?.players.some(actor=>actor.user===account) && error==='pending') return res.redirect('/play?game='+mode._id);
     const pending=mode?.bop?.admission?.pending?.some(item=>item.user===account);
     const blocked=mode?.bop?.admission?.blocked?.includes(account);
     const admissionError=blocked ? 'blocked' : pending ? 'pending' : error==='pending' ? 'denied' : error;
     const overview=pending ? {name:mode.name,status:mode.bop.status,count:mode.bop.players.length,
         daily:mode.bop.dailyClock,zone:mode.bop.sessionSchedule?.zone} : undefined;
-    res.render('pages/game/join', { name: req.user.email, invitation, overview, error: admissionError || (mode?.bop?.status === 'terminated' ? 'terminated' : invitation && !mode ? 'nonexistent' : ''),
+    res.render('pages/game/join', { name: req.user.email, invitation, overview, lateStatus, lateNote, lateEntryId, error: admissionError || (mode?.bop?.status === 'terminated' ? 'terminated' : invitation && !mode ? 'nonexistent' : ''),
         isAdmin: req.user.admin === true, sandbox: mode?.bop?.mode === 'sandbox' });
 }))
 

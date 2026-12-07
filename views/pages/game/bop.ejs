@@ -73,6 +73,9 @@
         <%- include('../../partials/game/campaign-timing.ejs', { endpoint:'/game/'+game._id+'/timing', privileged:false }) %>
     </dialog>
     <% } %>
+    <% if (timingHost && game.mode !== 'sandbox') { %>
+        <%- include('../../partials/game/hotjoin.ejs', { endpoint:'/game/' + game._id + '/admission', expanded:false }) %>
+    <% } %>
     <%- include('../../partials/game/quick-start.ejs', { game }) %>
     <section id="live-workspace">
         <section id="live-campaign-clock" class="campaign-clock-strip" aria-label="Campaign timing" <%= game.daily ? '' : 'hidden' %>>
@@ -136,6 +139,14 @@
                             <button type="button" id="live-undo-step">Undo last step</button><ol id="live-bridge-steps"></ol>
                         </div>
                         <p id="amount-option"><label>Attack amount <input type="number" id="action-amount" value="1" step="1" min="1"></label></p>
+                        <section id="saved-premove" hidden aria-label="Queued orders">
+                            <p id="saved-premove-summary" role="status"></p>
+                            <p id="premove-countdown" hidden></p>
+                            <ol id="premove-slots"></ol>
+                            <button type="button" id="edit-premove">Edit queue</button>
+                            <button type="button" id="save-premove">Save queue</button>
+                            <button type="button" id="cancel-premove">Cancel remaining</button>
+                        </section>
                         <fieldset id="live-bundle"><legend>Give from actor reserves</legend>
                             <p id="live-transfer-pair"></p>
                             <div class="mode-buttons" aria-label="Quick AP amounts">
@@ -194,7 +205,8 @@
 <script src="/js/game/bop-notifications.js"></script>
 <script src="/js/game/bop-campaign-clock.js"></script>
 <script src="/js/game/bop-council.js"></script>
-<script src="/js/game/bop-player.js"></script>
+<script src="/js/game/bop-player.js?v=queued-orders"></script>
+<script src="/js/game/bop-admission.js?v=opening-work"></script>
 <script src="/js/game/bop-council-controls.js"></script>
 <%- include('../../partials/footer.html') %>
 </body>

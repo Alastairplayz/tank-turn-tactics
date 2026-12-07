@@ -73,6 +73,7 @@ gameSchema.index({ ruleset: 1, 'bop.status': 1, 'bop.nextRoundAt': 1 });
 gameSchema.index({ deletion: 1 }, { sparse: true });
 gameSchema.index({ 'bop.clockMode': 1, 'bop.status': 1, 'bop.sessionCheckAt': 1 });
 gameSchema.index({ 'bop.players.user': 1 }, { sparse: true });
+gameSchema.index({ 'bop.automationCheckAt': 1 }, { sparse: true });
 
 async function allocateInviteCode(model, write) {
     await model.init();

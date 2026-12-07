@@ -185,7 +185,9 @@ function boundary(state) {
     if (c.session?.closes <= round) enact(state);
     if (c.collective?.closes <= round) {
         const { electorate } = c.collective;
-        const passed = electorate.every(id => c.secret.collective?.[id] === true);
+        const living = state.players.filter(player=>player.hp>0);
+        const passed = living.length === electorate.length && living.every(player=>electorate.includes(player.id))
+            && electorate.every(id => c.secret.collective?.[id] === true);
         result(state, { type:passed ? 'collectivePassed' : 'collectiveFailed' });
         delete c.collective;
         delete c.secret.collective;
@@ -214,10 +216,12 @@ function boundary(state) {
 
 function victoryProgress(state) {
     const survivors = state.players.filter(player => player.hp > 0).length;
+    const original = state.initialRoster && new Set(state.initialRoster);
+    const starting = original ? state.players.filter(player => original.has(player.id)) : state.players;
     return {
         survivors,
-        eliminated: state.players.length - survivors,
-        requiredEliminations: Math.ceil(state.players.length / 2),
+        eliminated: starting.filter(player => player.hp === 0).length,
+        requiredEliminations: Math.ceil(starting.length / 2),
         minimumSurvivors: 2
     };
 }
@@ -239,9 +243,9 @@ function operate(state, actor, input) {
     const { action } = input;
     if (action === 'collectivePropose') {
         const eligible = state.players.filter(p => p.hp > 0).map(p => p.id);
-        const { minimumSurvivors, requiredEliminations } = victoryProgress(state);
+        const { minimumSurvivors, requiredEliminations, eliminated } = victoryProgress(state);
         check(alive && c.policy.collective && !c.collective && (c.collectiveAfter || 0) <= state.roundNumber
-            && eligible.length >= minimumSurvivors && state.players.length - eligible.length >= requiredEliminations,
+            && eligible.length >= minimumSurvivors && eliminated >= requiredEliminations,
         'Collective victory is unavailable.', 409);
         c.collective = { electorate:eligible, closes: state.roundNumber + 1 };
         return { details:{council:[{type:'collectiveProposed',closes:c.collective.closes,round:state.roundNumber}]},public:{} };

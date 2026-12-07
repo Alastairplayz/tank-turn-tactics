@@ -131,12 +131,12 @@ function settle(state, now, accrue, record) {
             clock.firstAt = first;
             clock.lastDate = dateAt(first,clock.schedule.zone);
             clock.next = nextCredit(clock,first,clock.lastDate);
-            record(state, first, null, 'rounds', { ...accrue(state,1), firstOpening:true });
+            record(state, first, null, 'rounds', { ...accrue(state,1,clock.lastDate), firstOpening:true });
         }
     }
     for (let count=0; count<128 && state.status === 'active' && clock.next?.at <= now; count++) {
         const { at, date } = clock.next;
-        const details = accrue(state,1);
+        const details = accrue(state,1,date);
         clock.lastDate = date;
         clock.next = state.status === 'active' ? nextCredit(clock,at,date) : undefined;
         record(state, at, null, 'rounds', details);
@@ -220,4 +220,4 @@ function resume(state, now) {
     reschedule(state,now);
 }
 
-module.exports = { VERSION, configuration, validateLedger, advanceTest, status, initialize, settle, resume, command };
+module.exports = { VERSION, configuration, validateLedger, advanceTest, status, gate, dateAt, initialize, settle, resume, command };

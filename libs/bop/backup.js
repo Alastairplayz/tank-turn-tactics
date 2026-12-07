@@ -20,7 +20,7 @@ function secretKey() {
 }
 
 function sealCouncil(state, sourceId) {
-    const {orderReceipts,...exported} = state;
+    const {orderReceipts,...exported} = require('./opening_work').omitPending(state);
     if (!state.council) return exported;
     const { secret, seed, sequence, ...publicCouncil } = state.council;
     const iv = randomBytes(12);
@@ -84,8 +84,9 @@ async function readSnapshot(id, authorize, session) {
     if (!session) {
         // Standalone MongoDB has no snapshot transactions. Reject any read that straddles a write.
         const currentPlans = await planBookQuery(id).select('owner plans.id plans.revision plans.updatedAt controllerPlans.id controllerPlans.revision controllerPlans.updatedAt -_id');
-        const latest = await Game.findById(id).select('bop.revision bop.council.sequence bopReads').lean();
-        if (latest?.bop.revision !== game.bop.revision || latest.bop.council?.sequence !== game.bop.council?.sequence || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
+        const latest = await Game.findById(id).select('bop.revision bop.council.sequence bop.openingSequence bopReads').lean();
+        if (latest?.bop.revision !== game.bop.revision || latest.bop.council?.sequence !== game.bop.council?.sequence
+            || latest.bop.openingSequence !== game.bop.openingSequence || JSON.stringify(latest.bopReads || {}) !== JSON.stringify(game.bopReads || {})
             || planVersions(plans) !== planVersions(currentPlans)) return null;
     }
     return { game, plans, createdAt };
@@ -166,6 +167,15 @@ async function previewBackup(backup, user, administrator) {
         actors.add(actor.id);
         if (actor.user) members.add(actor.user);
     }
+    if (state.initialRoster !== undefined) requireRule(Array.isArray(state.initialRoster) && state.initialRoster.length>=2
+        && new Set(state.initialRoster).size===state.initialRoster.length && state.initialRoster.every(id=>actors.has(id))
+        && state.players.every(actor=>state.initialRoster.includes(actor.id) === !actor.entered), 'Invalid original roster.');
+    for (const actor of state.players.filter(player=>player.entered !== undefined)) {
+        requireRule(state.initialRoster && actor.entered && Object.keys(actor.entered).every(key=>['at','round','position'].includes(key))
+            && whole(actor.entered.at) && actor.entered.at>=state.startedAt && whole(actor.entered.round)
+            && actor.entered.round<=state.roundNumber && actor.entered.position, 'Invalid late entry metadata.');
+        position(map,actor.entered.position);
+    }
     requireRule(state.players.length <= map.width * map.height && (state.winner === null || actors.has(state.winner))
         && (state.winners === undefined || Array.isArray(state.winners) && state.winners.length > 1
             && state.winners.every(id => actors.has(id)) && new Set(state.winners).size === state.winners.length)
@@ -229,7 +239,7 @@ async function previewBackup(backup, user, administrator) {
 async function restoreBackup(verified) {
     const now = Date.now();
     const { payload } = verified;
-    const state = unsealCouncil(payload.state,payload.sourceId);
+    const state = require('./opening_work').omitPending(unsealCouncil(payload.state,payload.sourceId));
     state.recovery = { sourceId: payload.sourceId, sourceRevision: payload.sourceRevision, sourceStatus: state.status, restoredAt: now };
     if (state.status === 'active') {
         state.status = 'paused';

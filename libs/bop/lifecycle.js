@@ -87,6 +87,7 @@ function start(state, now) {
         };
         delete state.captureOpening;
     }
+    if (state.hotjoin?.enabled) state.initialRoster = state.players.map(player=>player.id);
     state.status = 'active';
     state.startedAt = now;
     council.open(state);
@@ -137,8 +138,8 @@ function sandboxPositions(state) {
     });
 }
 
-function accrueRounds(state, count) {
-    if (!state.council?.policy.enabled) return accrueBase(state, count);
+function accrueRounds(state, count, creditDate) {
+    if (!state.council?.policy.enabled) return accrueBase(state, count, undefined, creditDate);
     if (state.status !== 'active' || !Number.isSafeInteger(count) || count < 1
         || !Number.isSafeInteger(state.roundNumber + count)) throw new GameError('Advance a positive number of rounds in an active game.');
     const from = state.roundNumber + 1;
@@ -152,7 +153,7 @@ function accrueRounds(state, count) {
         events.push(...state.council.results.filter(event=>event.round===state.roundNumber));
         if (state.status !== 'active') break;
         state.roundNumber--;
-        const details = accrueBase(state, 1, state.council.active);
+        const details = accrueBase(state, 1, state.council.active, creditDate);
         apIncome = details.apIncome;
         for (const actor of state.players.filter(player => player.hp > 0)) {
             council.stat(state, actor, { survival:1 });
@@ -167,15 +168,17 @@ function accrueRounds(state, count) {
         council:events };
 }
 
-function accrueBase(state, count, law) {
+function accrueBase(state, count, law, creditDate) {
     if (state.status !== 'active' || !Number.isSafeInteger(count) || count < 1) throw new GameError('Advance a positive number of rounds in an active game.');
     const effective = { ...state.pending };
     const base = { ...state.settings, ...effective };
     const settings = effectiveSettings(base, law);
     const round = state.roundNumber + count;
     const gain = count * settings.apIncome;
+    const credit = player => creditDate && player.entered && daily.dateAt(player.entered.at,state.dailyClock.schedule.zone) === creditDate
+        ? 0 : gain;
     if (!Number.isSafeInteger(round) || !Number.isSafeInteger(gain)
-        || state.players.some(player => player.hp > 0 && !Number.isSafeInteger(player.ap + gain))) {
+        || state.players.some(player => player.hp > 0 && !Number.isSafeInteger(player.ap + credit(player)))) {
         throw new GameError('Round accrual would exceed the supported integer range.');
     }
     const living = state.players.filter(player => player.hp > 0);
@@ -190,7 +193,7 @@ function accrueBase(state, count, law) {
     const from = state.roundNumber + 1;
     state.roundNumber = round;
     for (const player of living) {
-        player.ap += gain;
+        player.ap += credit(player);
         for (const [resource, amount] of Object.entries(payouts?.income[player.id] ?? {})) player[resource] += amount;
     }
     if (payouts) state.industry = { round, claims: {}, paid: payouts.paid };

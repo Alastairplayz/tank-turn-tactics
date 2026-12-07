@@ -36,7 +36,8 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
     }
 
     function baseline(game, stage = 'snapshot', context) {
-        const opening = stage === 'opening' ? game.opening : null;
+        const viewer = context || game.players.find(player => player.user_id)?._id;
+        const opening = stage === 'opening' && game.opening?.players.some(actor=>actor.id===viewer) ? game.opening : null;
         const starting = stage === 'opening' || stage === 'starting';
         const settings = opening?.settings || game.settings;
         const drops = starting ? [] : publicDrops(game);
@@ -46,7 +47,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             ...(game.timingVersion ? { timingVersion: opening?.timingVersion || game.timingVersion,
                 clockMode: opening?.clockMode || game.clockMode } : {}),
             ...(game.epoch ? { epoch: game.epoch } : {}),
-            self: context || game.players.find(player => player.user_id)?._id,
+            self: viewer,
             stage: opening ? 'opening' : starting ? 'starting' : 'snapshot',
             size: game.size, terrainRows: opening?.terrainRows || game.terrainRows,
             settings, ...(!starting && game.council?.active ? { law:game.council.active } : {}), pending: starting ? {} : game.pending || {}, finished: !starting && ['finished', 'terminated'].includes(game.status),
@@ -55,7 +56,7 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             ...(game.economyVersion === rules.INDUSTRY_VERSION ? { economyVersion: game.economyVersion,
                 industry: opening ? { round, claims: {}, paid: {} } : projectedIndustry(game,round,context) } : {})
         };
-        state.players = game.players.map(player => {
+        state.players = game.players.filter(player=>!opening || opening.players.some(actor=>actor.id===player._id)).map(player => {
             const spawn = opening?.players.find(p => p.id === player._id);
             const alive = opening ? Boolean(spawn) : player.alive;
             const mark = { round, checkpoint: 0 };

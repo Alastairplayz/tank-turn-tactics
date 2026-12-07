@@ -1179,3 +1179,82 @@ test('order intent returns the original scoped receipt across retries and a stal
     expect((await a(url+'/action','POST',{...pending,revision:fresh.revision,amounts:{ap:3}})).status).toBe(409);
     expect((await a(url+'/action','POST',{...pending,orderId:randomUUID()})).status).toBe(409);
 });
+test('existing lobby offers private late admission and Live queues without recreating its public state', async () => {
+    const { configuration } = require('../libs/bop/daily_clock');
+    const { randomUUID } = require('crypto');
+    const [host,player,applicant,other,admin] = await Promise.all(['old-host','old-player','applicant','other-applicant','approval-admin']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index===4)));
+    const [owner,peer,guest,outsider,staff] = [client(),client(),client(),client(),client()];
+    await Promise.all([[owner,host],[peer,player],[guest,applicant],[outsider,other],[staff,admin]].map(([browser,user])=>signIn(browser,user.email)));
+    const initial = newState({mode:'custom',creator:host.id,name:'Existing host',clockMode:'daily',economyVersion:2,
+        dailyClock:configuration({mode:'manual',apTime:'21:00',schedule:{zone:'Asia/Singapore',duration:60,weekly:[],once:[]}},Date.now())});
+    join(initial,player.id,'Existing participant');
+    const game = await Game.createWithInviteCode({name:'Saved lobby',creator_id:host.id,ruleset:VERSION,bop:initial,
+        size:{width:initial.map.width,height:initial.map.height}});
+    const path='/game/'+game.id, adminPath='/admin/games/'+game.id, admission=path+'/admission';
+    const invitation='/join?game='+game.inviteCode;
+    const apply = async (browser,url,input) => {
+        const view=(await browser(url)).json();
+        return browser(url,'POST',{...input,revision:view.revision,version:view.hotjoin.version});
+    };
+    expect((await owner(admission)).json().hotjoin).toMatchObject({supported:true,enabled:false,entries:[]});
+    expect((await peer(admission)).status).toBe(404);
+    expect((await apply(staff,adminPath+'/admission',{action:'hotjoinToggle',enabled:true})).status).toBe(200);
+    const stateBeforeStart=(await owner(path)).json();
+    expect(stateBeforeStart).toMatchObject({inviteCode:game.inviteCode,settings:initial.settings,terrainRows:initial.map.terrainRows});
+    expect((await owner(path+'/start','PATCH',{revision:stateBeforeStart.revision})).status).toBe(204);
+
+    const coords = [{x:1,y:1},{x:6,y:6}];
+    await Game.updateOne({_id:game.id},{$set:{'bop.players.0.position':coords[0],'bop.players.1.position':coords[1]}});
+    const first = (await owner(path)).json();
+    const request={version:0,requestId:randomUUID(),orders:[{action:'move',path:[{x:1,y:2}]}]};
+    expect((await owner(path+'/premove','PUT',{...request,actor:initial.players[1].id})).status).toBe(400);
+    expect((await owner(path+'/premove','PUT',request,false)).status).toBe(403);
+    expect((await owner(path+'/premove','PUT',{...request,orders:[{action:'move',path:[{x:1,y:2,extra:true}]}]})).status).toBe(400);
+    const queued=(await owner(path+'/premove','PUT',request)).json();
+    expect(queued.queue.orders[0].path).toEqual(request.orders[0].path);
+    expect((await owner(path+'/premove','PUT',request)).json().queue.id).toBe(queued.queue.id);
+    expect((await peer(path+'/premove')).json()).toMatchObject({version:0,queue:null});
+    expect((await staff(path+'/premove')).status).toBe(404);
+    expect((await owner(path)).json().revision).toBe(first.revision);
+    const adminHtml=(await staff(adminPath)).text;
+    expect(adminHtml).not.toContain(queued.queue.id);
+    expect(adminHtml).not.toContain('openingSequence');
+    expect((await peer('/play?game='+game.id)).text).not.toContain(queued.queue.id);
+    expect((await peer(path+'/plans')).json()).toEqual([]);
+
+    expect((await guest(path)).status).toBe(404);
+    expect((await guest('/game/player','POST',{gameId:game.inviteCode,displayName:'Applicant one'})).location).toMatch(/error=late/);
+    expect((await guest(invitation+'&error=late')).text).toContain('awaiting review');
+    expect((await outsider(invitation)).text).not.toContain('Applicant one');
+    let view=(await owner(admission)).json();
+    const id=view.hotjoin.entries[0].id;
+    const approval={action:'hotjoinApprove',id,revision:view.revision,version:view.hotjoin.version};
+    expect((await peer(admission,'POST',approval)).status).toBe(404);
+    expect((await owner(admission,'POST',approval)).status).toBe(200);
+    expect((await owner(admission,'POST',approval)).status).toBe(409);
+    expect((await guest(path+'/premove')).status).toBe(404);
+    expect((await guest(path+'/plans')).status).toBe(404);
+    expect((await guest(invitation+'&error=late')).text).toContain('request is approved');
+    expect((await outsider('/game/player','POST',{gameId:game.inviteCode,lateAction:'cancel',entryId:id})).location).toMatch(/error=late/);
+    expect((await outsider('/game/player','POST',{gameId:game.inviteCode,displayName:'Applicant two'})).location).toMatch(/error=late/);
+    const ownId = (await owner(admission)).json().hotjoin.entries.find(item=>item.name==='Applicant two').id;
+    expect((await outsider('/game/player','POST',{gameId:game.inviteCode,lateAction:'cancel',entryId:ownId})).location).toMatch(/error=withdrawn/);
+    expect((await owner(admission)).json().hotjoin.entries.map(item=>item.id)).toEqual([id]);
+    expect((await peer(path)).text).not.toContain('Applicant one');
+
+    view=(await owner(path+'/timing')).json();
+    const open=await owner(path+'/timing','POST',{operation:'open',revision:view.revision});
+    expect(open.status).toBe(200);
+    expect((await guest(invitation+'&error=late')).location).toBe('/play?game='+game.id);
+    expect((await guest(path)).json().players.find(actor=>actor.user_id===applicant.id).ap).toBe(1);
+    const grace=(await owner(path+'/premove')).json();
+    expect((await owner(path)).json().players.find(actor=>actor.user_id===host.id).position).toEqual(coords[0]);
+    const now=jest.spyOn(Date,'now').mockReturnValue(grace.queue.dueAt);
+    let after;
+    try { after=(await owner(path)).json(); } finally { now.mockRestore(); }
+    expect(after.players.find(actor=>actor.user_id===host.id).position).toEqual({x:1,y:2});
+    expect(after.roundNumber).toBe(1);
+    expect(after.publicLog.filter(item=>item.action==='hotjoin')).toHaveLength(1);
+    expect((await owner(path+'/premove','DELETE',{version:queued.version,requestId:randomUUID()})).status).toBe(409);
+});
