@@ -37,7 +37,7 @@ async function fixture({ dailyMode='scheduled', timing='daily', dailySchedule=sc
 }
 
 const put = (game, actor, now, path, version=0, requestId=randomUUID()) => transition(game.id,{
-    clock:clock(now),openingWrite:true,apply:(state,at)=>opening.premove(state,state.players[actor],{path,version,requestId},at)
+    clock:clock(now),openingWrite:true,apply:(state,at)=>opening.premove(state,state.players[actor],{orders:[{action:'move',path}],version,requestId},at)
 });
 const read = (game, now) => transition(game.id,{clock:clock(now)});
 const changeTiming = (game, now, operation, input={}) => transition(game.id,{clock:clock(now),

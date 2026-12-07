@@ -4,13 +4,15 @@ const sessions = require('./session_clock');
 const { GameError, adjacent, position, sameTile, spawnCandidates, key, terrainAt } = require('./map');
 const { effectiveSettings } = require('../../public/js/game-engine/bop-rules');
 const { newPlayer, participant, playerName, record, settleRounds } = require('./lifecycle');
-const { requireRule, move } = require('./actions');
+const { requireRule, performAs } = require('./actions');
 const { deliver } = require('./notifications');
 const council = require('./council');
 const User = require('../../models/UserModel');
 const { status } = require('../account_policy');
 
 const MAX_STEPS = 128;
+const GRACE = 60000;
+const COOLDOWN = 120000;
 const DAY = 86400000;
 const localOpeningSecret = randomBytes(32);
 const REQUEST = /^[a-f0-9-]{36}$/i;
@@ -66,44 +68,67 @@ function checkFields(input, fields) {
 
 function premoveView(state, actor, now) {
     const item = state.premoves?.[actor?.id];
+    const queue = item?.queue;
     return { eligible: Boolean(living(actor) && clockSupported(state) && state.status === 'active' && !gate(state, now)),
-        version: item?.version ?? 0, order: item?.order ?? null };
+        version: item?.version ?? 0, queue: queue ? {
+            id:queue.id, orders:queue.orders, index:queue.index, openingAt:queue.openingAt, dueAt:queue.dueAt
+        } : null };
+}
+
+function ordersFor(state, actor, orders) {
+    requireRule(Array.isArray(orders) && orders.length >= 1 && orders.length <= 2, 'Queue one or two orders.');
+    let origin = actor.position;
+    const bridges = new Set();
+    return orders.map(raw => {
+        const from = {x:origin.x,y:origin.y};
+        const id = randomUUID();
+        if (raw?.action === 'attack') {
+            checkFields(raw,['action','target','amount']);
+            requireRule(typeof raw.target === 'string' && /^[a-f0-9]{24}$/.test(raw.target)
+                && state.players.some(player=>player.id===raw.target && player.id!==actor.id && player.hp>0),
+                'Select another living target.');
+            requireRule(Number.isSafeInteger(raw.amount) && raw.amount>0
+                && Number.isSafeInteger(raw.amount*state.settings.attackCost)
+                && Number.isSafeInteger(raw.amount*state.settings.attackDamage), 'Enter a valid positive attack amount.');
+            return {id,from,action:'attack',target:raw.target,amount:raw.amount};
+        }
+        checkFields(raw,['action','path']);
+        requireRule(raw.action==='move' && Array.isArray(raw.path) && raw.path.length && raw.path.length<=MAX_STEPS,
+            'Use Move or Attack. A movement route can have 1 to '+MAX_STEPS+' steps.');
+        const path = raw.path.map(step => {
+            checkFields(step,['x','y','buildBridge']);
+            requireRule(step.buildBridge===undefined || typeof step.buildBridge==='boolean','Invalid bridge option.');
+            const tile = position(state.map,step);
+            requireRule(adjacent(origin,tile),'Each movement step must be orthogonally adjacent.');
+            origin = tile;
+            if (!step.buildBridge) return tile;
+            const location = key(tile);
+            requireRule(terrainAt(state.map,tile)==='R' && !bridges.has(location),
+                'A bridge can only be built when entering a river tile.');
+            bridges.add(location);
+            return {...tile,buildBridge:true};
+        });
+        return {id,from,action:'move',path};
+    });
 }
 
 function premove(state, actor, input, now, cancel) {
-    requireRule(living(actor) && clockSupported(state) && state.status === 'active' && !gate(state, now),
-        'Queued moves are available to living participants while gameplay is closed.',409);
-    checkFields(input, cancel ? ['version','requestId'] : ['version','requestId','path']);
-    requireRule(Number.isSafeInteger(input.version) && input.version >= 0
-        && typeof input.requestId === 'string' && REQUEST.test(input.requestId), 'Supply a valid queue version and request ID.');
+    requireRule(living(actor) && clockSupported(state) && state.status==='active'
+        && (cancel || !gate(state,now)), 'Prepare queued orders while gameplay is closed.',409);
+    checkFields(input,cancel ? ['version','requestId'] : ['version','requestId','orders']);
+    requireRule(Number.isSafeInteger(input.version) && input.version>=0
+        && typeof input.requestId==='string' && REQUEST.test(input.requestId),'Supply a valid queue version and request ID.');
     const item = state.premoves?.[actor.id];
-    if (item?.requestId === input.requestId) return false;
-    requireRule((item?.version ?? 0) === input.version, 'Your queued move changed. Refresh before trying again.',409);
-    const next = { version: input.version + 1, requestId: input.requestId };
+    if (item?.requestId===input.requestId) return false;
+    requireRule((item?.version ?? 0)===input.version,'Your queue changed. Refresh before trying again.',409);
+    const next = {version:input.version+1,requestId:input.requestId};
     if (cancel) {
-        requireRule(item?.order, 'There is no queued move to cancel.',409);
-    } else {
-        requireRule(Array.isArray(input.path) && input.path.length && input.path.length <= MAX_STEPS,
-            'Queue between 1 and ' + MAX_STEPS + ' movement steps.');
-        let last = actor.position;
-        const bridges = new Set();
-        const path = input.path.map(raw => {
-            checkFields(raw, ['x','y','buildBridge']);
-            requireRule(raw.buildBridge === undefined || typeof raw.buildBridge === 'boolean', 'Invalid bridge option.');
-            const tile = position(state.map, raw);
-            requireRule(adjacent(last, tile), 'Each movement step must be orthogonally adjacent.');
-            last = tile;
-            if (!raw.buildBridge) return tile;
-            const location = key(tile);
-            requireRule(terrainAt(state.map,tile) === 'R' && !bridges.has(location),
-                'A bridge can only be built when entering a river tile.');
-            bridges.add(location);
-            return { ...tile, buildBridge:true };
-        });
-        next.order = { id:randomUUID(), from:{x:actor.position.x,y:actor.position.y}, path, at:now, after:now };
-    }
+        requireRule(item?.queue,'There are no remaining queued orders.',409);
+        notify(state,actor,item.queue.orders[item.queue.index],now,'cancelled','You cancelled the remaining orders.',true);
+    } else next.queue = { id:randomUUID(), orders:ordersFor(state,actor,input.orders), index:0, at:now, after:now };
     (state.premoves ||= {})[actor.id] = next;
     privateChange(state);
+    updateDeadline(state);
     return true;
 }
 
@@ -262,117 +287,217 @@ async function deploy(state, gameId, at, entries) {
     }
 }
 
-function finishMove(state, actor, item, at, reason) {
-    delete item.order;
+function notify(state,actor,order,at,outcome,reason,privateOnly=false) {
+    if (actor) deliver(state,{action:'premoveResult',
+        details:{recipient:actor.id,orderId:order.id,orderAction:order.action,outcome,reason,privateOnly},
+        version:state.revision+(privateOnly ? 0 : 1),round:state.roundNumber,timestamp:at});
+}
+
+function finish(state,actor,item,at,outcome,reason) {
+    notify(state,actor,item.queue.orders[item.queue.index],at,outcome,reason);
+    delete item.queue;
     item.version++;
-    if (actor) deliver(state,{ action:'premoveResult', details:{ recipient:actor.id, reason },
-        version:state.revision+1, round:state.roundNumber, timestamp:at });
-}
-
-function cancelInvalid(state, at, previousEpoch = state.epoch) {
-    let changed = false;
-    for (const [id,item] of Object.entries(state.premoves || {})) {
-        if (!item.order) continue;
-        const actor = state.players.find(player=>player.id === id);
-        const reason = state.epoch !== previousEpoch ? 'The sandbox was reset.'
-            : state.status !== 'active' ? 'The campaign is '+state.status+'.'
-            : !living(actor) ? 'Your unit is unavailable.' : '';
-        if (reason) { finishMove(state,actor,item,at,reason); changed = true; }
-    }
-    if (['finished','terminated'].includes(state.status) && state.hotjoin?.entries?.length) {
-        state.hotjoin.entries = [];
-        entryChange(state);
-        changed = true;
-    }
-    if (changed) privateChange(state);
-    return changed;
-}
-
-async function resolveOpening(state, gameId, at, moves, entries) {
-    if (state.status !== 'active') return;
-    await deploy(state,gameId,at,entries);
-    for (const [actor,item] of ranked(moves,([actor])=>priority(gameId,at,'move',actor.id)+':'+actor.id)) {
-        let failure;
-        try {
-            requireRule(sameTile(actor.position,item.order.from), 'Your starting tile changed.');
-            const result = move(state,actor,{path:item.order.path});
-            record(state,at,actor.user,'move',result.details,result.public);
-        } catch (error) {
-            if (!(error instanceof GameError)) throw error;
-            failure = error.message;
-        }
-        finishMove(state,actor,item,at,failure);
-    }
-    // A deferred entry may try again next opening. This also anchors retries past the current opening.
-    for (const entry of entries) entry.after = at;
-    state.lastOpeningWork = at;
     privateChange(state);
 }
 
-function eligibleWork(state) {
-    const moves = state.players.flatMap(actor=>living(actor) && state.premoves?.[actor.id]?.order
-        ? [[actor,state.premoves[actor.id]]] : []);
-    const entries = state.hotjoin?.enabled && supported(state) ? state.hotjoin.entries.filter(item=>item.status==='approved') : [];
-    return {moves,entries};
+function updateDeadline(state) {
+    const times = Object.values(state.premoves || {}).flatMap(({queue})=>queue?.dueAt===undefined ? [] : [queue.dueAt]);
+    if (times.length) state.automationCheckAt = Math.min(...times);
+    else delete state.automationCheckAt;
 }
 
-async function reconcile(state, gameId, now) {
-    const { moves,entries } = eligibleWork(state);
-    const invalid = cancelInvalid(state,now);
-    if (state.status !== 'active' || !clockSupported(state) || (!moves.length && !entries.length)) {
-        const settled = settleRounds(state,now);
-        return cancelInvalid(state,now) || settled || invalid;
+function cancelInvalid(state,at,previousEpoch=state.epoch) {
+    let changed = false;
+    for (const [id,item] of Object.entries(state.premoves || {})) {
+        if (!item.queue) continue;
+        const actor = state.players.find(player=>player.id===id);
+        const reason = state.epoch!==previousEpoch ? 'The sandbox was reset.'
+            : state.status!=='active' ? 'The campaign is '+state.status+'.'
+            : !living(actor) ? 'Your unit is unavailable.' : '';
+        if (reason) { finish(state,actor,item,at,'cancelled',reason); changed=true; }
     }
-    const dueMoves = moves.map(pair=>[pair,firstOpening(state,pair[1].order.after,now)]).filter(([,at])=>at!==undefined);
-    const dueEntries = entries.map(entry=>[entry,firstOpening(state,entry.after,now)]).filter(([,at])=>at!==undefined);
-    let opening = [...dueMoves,...dueEntries].map(([,at])=>at).filter(at=>atCurrentOpening(state,at,now)).sort((a,b)=>a-b)[0];
-    // If a late entrant's first window was missed, walk to the current opening. Premoves expire.
-    if (opening === undefined && gate(state,now)) for (const [,first] of dueEntries) {
-        let at = first;
-        for (let next; (next = firstOpening(state,at,now)) !== undefined;) at = next;
-        if (atCurrentOpening(state,at,now)) { opening = at; break; }
+    if (['finished','terminated'].includes(state.status) && state.hotjoin?.entries?.length) {
+        state.hotjoin.entries=[];
+        entryChange(state);
+        changed=true;
     }
-    const expired = dueMoves.filter(([,at])=>at!==opening);
-    for (const [[actor,item]] of expired) finishMove(state,actor,item,now,'The next opening ended before the server could resolve this route.');
-    if (expired.length) privateChange(state);
-    let changed = invalid || Boolean(expired.length);
-    if (opening !== undefined) {
-        changed = settleRounds(state,opening) || changed;
-        // Some legacy clocks intentionally settle long catch-up in bounded batches.
-        if ((state.sessionCheckAt ?? Infinity) <= opening) return changed;
-        if (state.status === 'active' && state.lastOpeningWork !== opening) {
-            await resolveOpening(state,gameId,opening,dueMoves.filter(([,at])=>at===opening).map(([pair])=>pair),
+    return changed;
+}
+
+function queuedActors(state) {
+    return state.players.filter(actor=>living(actor) && state.premoves?.[actor.id]?.queue).map(actor=>actor.id);
+}
+
+async function bindOpening(state,gameId,at,ids,entries) {
+    if (state.status!=='active') return;
+    await deploy(state,gameId,at,entries);
+    for (const id of ids) {
+        const item=state.premoves[id];
+        Object.assign(item.queue,{openingAt:at,gateAnchor:at,dueAt:at+GRACE});
+        item.version++;
+    }
+    for (const entry of entries) entry.after=at;
+    state.lastOpeningWork=at;
+    privateChange(state);
+    updateDeadline(state);
+}
+
+function eligibleEntries(state) {
+    return state.hotjoin?.enabled && supported(state) ? state.hotjoin.entries.filter(item=>item.status==='approved') : [];
+}
+
+function expireBound(state,at) {
+    let changed=false;
+    for (const id of queuedActors(state)) {
+        const item=state.premoves[id];
+        if (item.queue.openingAt!==undefined && !atCurrentOpening(state,item.queue.gateAnchor,at)) {
+            finish(state,state.players.find(actor=>actor.id===id),item,at,'expired','The gameplay opening ended.');
+            changed=true;
+        }
+    }
+    return changed;
+}
+
+function recordAutomated(state,actor,order,result,at) {
+    if (result.details.defeated) {
+        const target=state.players.find(player=>player.id===order.target);
+        const view=council.view(state,target);
+        const councilNotices=[];
+        if (view?.jury?.eligible && view.jury.pool) councilNotices.push({type:'juryOpened',closes:view.jury.closes,recipient:target.id});
+        if (view?.session?.eligible) councilNotices.push({type:'legislationOpened',closes:view.session.closes,recipient:target.id});
+        if (councilNotices.length) result.details.council=councilNotices;
+    }
+    record(state,at,actor.user,order.action,result.details,result.public);
+}
+
+function executeDue(state,gameId,now) {
+    if (!gate(state,now)) return false;
+    const due=queuedActors(state).filter(id=>state.premoves[id].queue.dueAt<=now);
+    const sorted=ranked(due,id=>{
+        const {openingAt,index}=state.premoves[id].queue;
+        return priority(gameId,openingAt,'queued order:'+index,id)+':'+id;
+    });
+    for (const id of sorted) {
+        const actor=state.players.find(player=>player.id===id);
+        const item=state.premoves[id];
+        if (!living(actor) || !item.queue || state.status!=='active') continue;
+        const order=item.queue.orders[item.queue.index];
+        const draft=structuredClone(state);
+        const acting=draft.players.find(player=>player.id===id);
+        let result;
+        try {
+            requireRule(sameTile(actor.position,order.from),'Your starting tile changed.');
+            result=performAs(draft,acting,order,now);
+        } catch (error) {
+            if (!(error instanceof GameError)) throw error;
+            finish(state,actor,item,now,'failed',error.message);
+            continue;
+        }
+        recordAutomated(draft,acting,order,result,now);
+        const next=draft.premoves[id];
+        if (next.queue.index+1===next.queue.orders.length) finish(draft,acting,next,now,'success');
+        else {
+            notify(draft,acting,order,now,'success');
+            next.queue.index++;
+            next.queue.dueAt=now+COOLDOWN;
+            next.version++;
+            privateChange(draft);
+        }
+        for (const key of Object.keys(state)) if (!Object.hasOwn(draft,key)) delete state[key];
+        Object.assign(state,draft);
+        cancelInvalid(state,now);
+    }
+    return Boolean(due.length);
+}
+
+async function reconcile(state,gameId,now) {
+    const lastAction = state.audit.at(-1);
+    let visible = false;
+    let changed=cancelInvalid(state,now);
+    const anchors=queuedActors(state).flatMap(id=>{
+        const queue=state.premoves[id].queue;
+        return queue.openingAt===undefined ? [[id,queue.after]] : [];
+    });
+    const entries=eligibleEntries(state);
+    const dueQueues=anchors.map(([id,after])=>[id,firstOpening(state,after,now)]).filter(([,at])=>at!==undefined);
+    const dueEntries=entries.map(entry=>[entry,firstOpening(state,entry.after,now)]).filter(([,at])=>at!==undefined);
+    let opening=[...dueQueues,...dueEntries].map(([,at])=>at).filter(at=>atCurrentOpening(state,at,now)).sort((a,b)=>a-b)[0];
+    if (opening===undefined && gate(state,now)) for (const [,first] of dueEntries) {
+        let at=first;
+        for (let next;(next=firstOpening(state,at,now))!==undefined;) at=next;
+        if (atCurrentOpening(state,at,now)) { opening=at; break; }
+    }
+    for (const [id,at] of dueQueues) if (at!==opening) {
+        finish(state,state.players.find(actor=>actor.id===id),state.premoves[id],now,'expired',
+            'The next opening ended before the server could resolve these orders.');
+        changed=true;
+    }
+    changed=expireBound(state,now) || changed;
+    if (opening!==undefined) {
+        visible=settleRounds(state,opening);
+        changed=visible || changed;
+        if ((state.sessionCheckAt ?? Infinity)<=opening) { updateDeadline(state); return changed; }
+        if (state.status==='active' && state.lastOpeningWork!==opening) {
+            await bindOpening(state,gameId,opening,dueQueues.filter(([,at])=>at===opening).map(([id])=>id),
                 dueEntries.filter(([,at])=>at<=opening).map(([entry])=>entry));
-            changed = true;
+            visible=changed=true;
         }
     }
-    const settled = settleRounds(state,now);
-    return cancelInvalid(state,now) || settled || changed;
-}
-
-function rebase(state, now) {
-    const { moves,entries } = eligibleWork(state);
-    for (const [,item] of moves) item.order.after = now;
-    for (const entry of entries) entry.after = now;
-    if (moves.length || entries.length) privateChange(state);
-}
-
-async function afterAction(state, gameId, now, prior, action) {
-    cancelInvalid(state,now,prior.epoch);
-    const open = gate(state,now);
-    if (!prior.open && open && clockSupported(state)) {
-        const {moves,entries} = eligibleWork(state);
-        if (moves.length || entries.length) {
-            settleRounds(state,now);
-            await resolveOpening(state,gameId,now,moves,entries);
+    visible=settleRounds(state,now) || visible;
+    if ((state.sessionCheckAt ?? Infinity)>now && state.automationCheckAt<=now) {
+        changed=executeDue(state,gameId,now) || changed;
+    }
+    changed=cancelInvalid(state,now) || changed;
+    updateDeadline(state);
+    if (visible || state.audit.at(-1)!==lastAction) return true;
+    if (!changed) return false;
+    // A failure or expiry without a game change must not reveal queue timing
+    // through the public revision. Keep these notices explicitly owner-read.
+    for (const entries of Object.values(state.inbox || {})) for (const entry of entries) {
+        if (entry.action==='premoveResult' && entry.version===state.revision+1) {
+            entry.version=state.revision;
+            entry.privateOnly=true;
         }
-    } else if (action === 'campaignTiming' || action === 'clock' || action === 'pause') rebase(state,now);
+    }
+    return 'private';
+}
+
+function manualTakeover(state,actor,now) {
+    const item=state.premoves?.[actor?.id];
+    if (item?.queue) {
+        finish(state,actor,item,now,'cancelled','Your live order cleared the remaining automation.');
+        updateDeadline(state);
+    }
+}
+
+async function afterAction(state,gameId,now,prior,action) {
+    cancelInvalid(state,now,prior.epoch);
+    const open=gate(state,now);
+    const ids=queuedActors(state);
+    const entries=eligibleEntries(state);
+    if (!prior.open && open && (ids.length || entries.length)) {
+        settleRounds(state,now);
+        await bindOpening(state,gameId,now,ids,entries);
+    } else if (action==='campaignTiming' || action==='clock' || action==='pause') {
+        for (const id of ids) {
+            const item=state.premoves[id];
+            if (item.queue.openingAt!==undefined && !open) {
+                finish(state,state.players.find(actor=>actor.id===id),item,now,'expired','The gameplay opening ended.');
+            } else if (item.queue.openingAt!==undefined) item.queue.gateAnchor=now;
+            else item.queue.after=now;
+        }
+        for (const entry of entries) entry.after=now;
+        if (ids.length || entries.length) privateChange(state);
+    }
+    updateDeadline(state);
 }
 
 function omitPending(state) {
-    const { premoves,hotjoin,openingSequence,lastOpeningWork,...durable } = state;
+    const { premoves,hotjoin,openingSequence,lastOpeningWork,automationCheckAt,...durable } = state;
+    if (durable.inbox) durable.inbox=Object.fromEntries(Object.entries(durable.inbox)
+        .map(([id,entries])=>[id,entries.filter(item=>item.action!=='premoveResult')]));
     return durable;
 }
 
 module.exports = { MAX_STEPS, clockSupported, gate, firstOpening, premoveView, premove, initialRoster,
-    ownLateStatus, requestLate, cancelLate, management, manage, reconcile, afterAction, omitPending };
+    ownLateStatus, requestLate, cancelLate, management, manage, reconcile, afterAction, manualTakeover, omitPending };

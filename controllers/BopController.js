@@ -160,6 +160,7 @@ const sandboxAction = guarded(async (req,res) => {
             revisionRequired(state,req.body);
             const actor = findPlayer(state,req.body.actor);
             const result = performAs(state, actor, req.body, now);
+            opening.manualTakeover(state,actor,now);
             return { ...result, details: { ...result.details, actingId: actor.id } };
         } });
     res.json({...sandboxGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
@@ -255,7 +256,9 @@ const action = guarded(async (req, res) => {
     requireRule(!Object.hasOwn(req.body,'actor'), 'Participant orders cannot specify an acting player.');
     const game = await transition(gameId(req), { authorize: state=>{ playerOnly(user)(state); requireRule(Number.isSafeInteger(req.body.revision) && req.body.revision>=0,'A current revision is required.',409); }, actor: user, action: name,
         revision: req.body.revision, intent:orderIntent(req.body,user), apply: (state, now) => {
-            return perform(state, user, req.body, now);
+            const result = perform(state, user, req.body, now);
+            opening.manualTakeover(state,participant(state,user),now);
+            return result;
         } });
     res.json({...bopGame(game,user,await portraitOwners(game)),orderReceipt:game.orderReceipt});
 });
@@ -512,8 +515,9 @@ const readNotifications = guarded(async (req, res) => {
         const through = all ? Math.max(previous?.through ?? 0, entry.version) : previous?.through ?? 0;
         const ids = new Set(previous?.ids ?? []);
         if (!all) ids.add(entry.id);
+        else for (const item of entries.slice(0,entries.indexOf(entry)+1)) if (item.privateOnly) ids.add(item.id);
         const next = { version: (previous?.version ?? 0) + 1, through,
-            ids: entries.filter(item => item.version > through && ids.has(item.id)).map(item => item.id) };
+            ids: entries.filter(item => (item.privateOnly || item.version > through) && ids.has(item.id)).map(item => item.id) };
         const result = await Game.updateOne({ _id: id, deletion: { $exists: false }, 'bop.players.user': user,
             [path + '.version']: previous?.version ?? { $exists: false } }, { $set: { [path]: next } });
         if (result.modifiedCount) return res.json(notificationView(game.bop, { [self.id]: next }, self.id));

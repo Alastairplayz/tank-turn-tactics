@@ -38,7 +38,7 @@ test('existing populated lobby starts with its original invitation, settings, ma
     const actor = active.bop.players[0];
     const target = [tile(actor.position.x+1,actor.position.y),tile(actor.position.x-1,actor.position.y)]
         .find(point=>point.x>=0 && point.x<8 && !active.bop.players.some(player=>player.position.x===point.x && player.position.y===point.y));
-    if (target) expect((await put(game,0,closed+minute,[target])).bop.premoves[actor.id].order).toBeTruthy();
+    if (target) expect((await put(game,0,closed+minute,[target])).bop.premoves[actor.id].queue).toBeTruthy();
 });
 
 test('late approval deploys exactly once with daily AP and preserves pre-entry baselines and privacy',async()=>{
@@ -60,7 +60,8 @@ test('late approval deploys exactly once with daily AP and preserves pre-entry b
     expect(reviewed.bop.revision).toBe(0);
     await put(game,0,closed+3*minute,[tile(1,1)]);
     const batch = await Promise.all(Array.from({length:8},()=>read(game,opens)));
-    const {bop} = batch[0];
+    expect(batch[0].bop.players[0].position).toEqual(tile(1,2));
+    const {bop} = await read(game,opens+minute);
     const member = bop.players.find(player=>player.user===entrant.id);
     expect(member).toMatchObject({name:'New player',ap:2,hp:3,range:3,wood:0,metal:0,entered:{at:opens,round:1}});
     expect(bop.players[0].ap).toBe(1);
@@ -221,7 +222,8 @@ test('a late deployment blocks an incumbent route before any of its steps or cos
         transition(game.id,{clock:clock(opens),revision:optedIn.bop.revision,openingWrite:true,
             apply:state=>opening.manage(state,{action:'hotjoinToggle',enabled:false},opens)})]);
     expect(stale.reason.message).toMatch(/changed/);
-    const {bop} = result.value;
+    expect(result.value.bop.players).toHaveLength(4);
+    const {bop} = await read(game,opens+minute);
     expect(bop.players[3]).toMatchObject({position:onlySpawn,ap:2});
     expect(bop.players[0]).toMatchObject({position:tile(1,2),ap:6});
     expect(bop.inbox[bop.players[0].id].find(item=>item.action==='premoveResult').reason).toMatch(/occupies/);

@@ -11,7 +11,8 @@ function commandInbox(getGame, self, controller, locate, politics) {
     function message(entry) {
         const name = getGame().players.find(player => player._id === entry.other)?.name || 'Another participant';
         switch (entry.action) {
-            case 'premoveResult': return entry.reason ? 'Queued movement cancelled · ' + entry.reason : 'Queued movement completed.';
+            case 'premoveResult': return 'Queued ' + (entry.orderAction === 'attack' ? 'attack' : 'movement') + ' '
+                + (entry.outcome || 'completed') + (entry.reason ? ' · ' + entry.reason : '.');
             case 'hotjoin': return entry.name + ' deployed at ' + coordinateLabel(entry);
             case 'attack': return name + ' attacked · ' + entry.damage + ' HP lost'
                 + (entry.absorbed ? ' · Your fort absorbed ' + entry.absorbed : '') + (entry.defeated ? ' · Eliminated' : '');

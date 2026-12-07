@@ -26,9 +26,21 @@
     let steps = [];
     let savedMove;
     let queueDraft = null;
+    let sequenceDraft;
+    const eligibleMode = value => ['move','attack'].includes(value);
     const canQueue = () => !controller && game.status === 'active' && self().alive
         && (game.daily ? !game.daily.open : Boolean(game.session && !game.session.open));
-    const routeWorld = () => queueDraft === null ? world() : { ...world(), players:[] };
+    const projectedOrigin = () => sequenceDraft?.orders.findLast(item=>item.action==='move')?.path.at(-1) || self().position;
+    const moveOrigin = () => queueDraft === null ? self().position : projectedOrigin();
+    const routeWorld = () => {
+        if (queueDraft === null) return world();
+        const terrainRows = [...game.terrainRows];
+        for (const item of sequenceDraft?.orders || []) for (const step of item.path || []) if (step.buildBridge) {
+            const row = terrainRows[step.y];
+            terrainRows[step.y] = row.slice(0,step.x)+'B'+row.slice(step.x+1);
+        }
+        return { ...world(), terrainRows, players:[] };
+    };
     let queued = null;
     let requested = false;
     let busy = false;
@@ -76,12 +88,18 @@
             .map(([key, value]) => value + ' ' + key.toUpperCase()).join(' + ') || 'Free';
     }
 
+    function previewRange(origin) {
+        if (queueDraft === null) return self().effectiveRange;
+        const mountain = routeWorld().terrainRows[origin.y][origin.x]==='M' ? game.settings.mountainBonus : 0;
+        return bopRules.effectiveAttackRange(self().range+mountain,game.council?.active);
+    }
+
     function order() {
         if (queued) return queued;
         if (!self().position || !requested) return null;
         if (mode === 'move') {
             if (!steps.length) return null;
-            const trace = bopPath.trace(routeWorld(), self().position, steps, queueDraft === null ? self() : {});
+            const trace = bopPath.trace(routeWorld(), moveOrigin(), steps, queueDraft === null ? self() : {});
             return trace.error ? { cost: {}, reason: 'Step ' + (trace.index + 1) + ': ' + trace.error }
                 : { action: mode, title: 'Move to ' + coordinateLabel(steps.at(-1)), path: steps, trace,
                     steps: steps.map((step, i) => ({ ...step, cost: trace.costs[i] })), cost: { ap: trace.ap, wood: trace.wood } };
@@ -91,18 +109,19 @@
         if (!target || target._id === self()._id) return { cost: {}, reason: 'Select another living participant.' };
         const attack = mode === 'attack';
         const title = (attack ? 'Attack ' : 'Give to ') + target.name;
-        const range = self().effectiveRange;
+        const origin = moveOrigin();
+        const range = previewRange(origin);
         const args = { action: mode, title, target: target._id, cost: {} };
-        const beyondReach = !inRange(self().position,target.position,range);
+        const beyondReach = !inRange(origin,target.position,range);
         if (attack) {
             const quantity = amount('action-amount');
             const cost = quantity * game.settings.attackCost;
             const damage = quantity * game.settings.attackDamage;
             const validAmount = Number.isSafeInteger(quantity) && quantity>0 && Number.isSafeInteger(cost) && Number.isSafeInteger(damage);
-            const blocker = bopRules.shotBlocker(game.players, self().position, target.position);
-            const issue = beyondReach ? ['Out of range', 'Target is out of range (' + range + ' tiles).']
+            const blocker = bopRules.shotBlocker(game.players.filter(player=>player._id!==self()._id), origin, target.position);
+            const issue = !validAmount ? ['Invalid amount', 'Enter a supported positive whole attack amount.'] : beyondReach ? ['Out of range', 'Target is out of range (' + range + ' tiles).']
                 : blocker ? ['Blocked', 'Line of fire blocked by ' + blocker.name + '.']
-                : !validAmount ? ['Invalid amount', 'Enter a supported positive whole attack amount.'] : [];
+                : [];
             return { ...args, amount: quantity, cost: validAmount ? { ap: cost } : {}, damage: validAmount ? damage : undefined,
                 issue: issue[0], reason: issue[1] };
         }
@@ -196,13 +215,13 @@
     }
     function appendStep(tile) {
         if (busy || !self().position || (!canQueue() && (stateReason() || queueDraft !== null))) return false;
-        if (canQueue() && queueDraft === null && !steps.length) queueDraft = savedMove?.version ?? 0;
+        if (canQueue() && queueDraft === null && !steps.length) beginQueueDraft();
         if (queueDraft !== null && steps.length >= 128) { write('action-status','A queued route can have up to 128 steps.'); return false; }
-        const before = bopPath.trace(routeWorld(), self().position, steps);
+        const before = bopPath.trace(routeWorld(), moveOrigin(), steps);
         if (before.error) { write('action-status', 'The board changed. Trim or clear the invalid route.'); return false; }
         const built = steps.some(step => step.buildBridge && same(step, tile));
-        const candidate = { ...tile, buildBridge: !built && terrain(tile) === 'R' && e('build-cross').checked };
-        const trace = bopPath.trace(routeWorld(), self().position, [...steps, candidate]);
+        const candidate = { ...tile, buildBridge: !built && routeWorld().terrainRows[tile.y][tile.x] === 'R' && e('build-cross').checked };
+        const trace = bopPath.trace(routeWorld(), moveOrigin(), [...steps, candidate]);
         if (trace.error) { write('action-status', trace.error); return false; }
         steps.push(candidate);
         selected = tile;
@@ -241,7 +260,7 @@
             return;
         }
         if (mode === 'move') {
-            if (!steps.length && same(tile, self().position)) return;
+            if (!steps.length && same(tile, moveOrigin())) return;
             appendStep(tile);
             return;
         }
@@ -261,11 +280,11 @@
 
     function setMode(value) {
         if (busy || juror || (value === mode && value !== 'inspect')) return;
-        if (value !== 'inspect' && stateReason() && !(value === 'move' && canQueue())) return;
+        if (value !== 'inspect' && stateReason() && !(eligibleMode(value) && canQueue())) return;
         clearOrder();
         write('live-mobile-result', '');
         mode = value === 'upgrade' ? 'inspect' : value;
-        if (mode === 'move' && canQueue()) queueDraft = savedMove?.version ?? 0;
+        if (eligibleMode(mode) && canQueue()) beginQueueDraft();
         e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
         if (value === 'upgrade') {
             selected = self().position || selected;
@@ -289,7 +308,7 @@
         e('live-bundle').hidden = mode !== 'transferBundle';
         section.querySelectorAll('[data-live-mode]').forEach(button => {
             button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode));
-            button.disabled = Boolean(stateReason() && !(canQueue() && !busy && button.dataset.liveMode === 'move'));
+            button.disabled = Boolean(stateReason() && !(canQueue() && !busy && eligibleMode(button.dataset.liveMode)));
         });
     }
     const revisedIndustry = () => game.economyVersion === bopRules.INDUSTRY_VERSION;
@@ -474,9 +493,10 @@
             input.disabled = busy || embargo && ['live-send-wood','live-send-metal'].includes(input.id);
         }
         const current = order();
-        const queueing = mode === 'move' && queueDraft !== null;
+        const queueing = eligibleMode(mode) && queueDraft !== null;
         const reason = queueing ? (busy ? 'Waiting for the server.' : !canQueue()
-            ? 'Gameplay opened. Clear this draft and select Move to issue a live order.' : current?.reason)
+            ? 'Gameplay opened. Discard this draft and select a live action.' : sequenceDraft.orders.length>=2
+            ? 'Both slots are full.' : mode==='attack' && current?.target && current?.issue!=='Invalid amount' ? '' : current?.reason)
             : stateReason() || current?.reason || (current ? affordability(current.cost) : '');
         const before = !queueing && current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
             .map(([field, cost]) => field.toUpperCase() + ' ' + self()[field] + ' → ' + (self()[field] - cost)).join(' · ');
@@ -490,13 +510,16 @@
         const credit = game.daily?.nextCreditAt;
         const estimate = 'AP ' + sender.ap + ' · Wood ' + sender.wood
             + (credit ? ' · Next AP credit ' + new Date(credit).toLocaleString() : '');
-        write('mode-hint', canQueue() ? 'Queue a whole route for ' + (next ? new Date(next).toLocaleString() : 'the next opening')
-            + '. Other moves can block it. No resources are reserved. Available now: ' + estimate
+        write('mode-hint', canQueue() ? 'Prepare up to two Move or Attack orders for ' + (next ? new Date(next).toLocaleString() : 'the next opening')
+            + '. Costs are estimates. No resources are reserved. Available now: ' + estimate
             : stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
             : mode === 'attack' ? (target ? '' : 'Choose a target.')
             : mode === 'transferBundle' ? (target ? '' : 'Choose a recipient on the map. ') + 'Give reach: ' + sender.effectiveRange + ' tiles. Units do not block gifts.'
                 : 'Select a tile or choose an order.'));
-        write('primary-reason', current ? [current.title, price(current.cost), before, reason].filter(Boolean).join(' · ') + preview : reason);
+        const takeover = !queueing && !controller && (game.daily || game.session) && !reason
+            ? 'Live orders clear any remaining queued orders.' : '';
+        write('primary-reason', current ? [current.title, price(current.cost), before, reason || (queueing ? current.reason : ''), takeover]
+            .filter(Boolean).join(' · ') + preview : reason);
         listManualRoute(e('live-bridge-steps'), current?.trace, {
             trim: length => { steps = steps.slice(0, length); selected = steps.at(-1) || self().position; draw(); },
             bridge: (index, build) => {
@@ -509,18 +532,10 @@
         e('clear-path').disabled = busy || (!current && mode === 'inspect');
         const commit = e('primary-action');
         commit.disabled = !current?.action || Boolean(reason);
-        commit.textContent = queueing ? (savedMove?.order ? 'Replace queued movement' : 'Queue movement')
+        commit.textContent = queueing ? (mode==='attack' ? 'Queue attack' : 'Queue movement')
             : current?.title ? 'Confirm ' + current.title : 'Confirm order';
-        commit.onclick = () => queueing ? saveMove(current?.path) : submit(current);
-        const saved = savedMove?.order;
-        e('saved-premove').hidden = !saved;
-        if (saved) {
-            const route = bopPath.trace({...world(),players:[]},saved.from,saved.path);
-            const label = saved.path.map(coordinateLabel).join(' → ');
-            write('saved-premove-summary','Saved queue · '+label+' · '+ (route.error ? 'Current route invalid' : 'Estimated '+price({ap:route.ap,wood:route.wood}))
-                +' · '+(next ? new Date(next).toLocaleString() : 'Next opening'));
-            e('edit-premove').disabled = e('cancel-premove').disabled = busy || !canQueue();
-        }
+        commit.onclick = () => queueing ? stageOrder(current) : submit(current);
+        displayQueue();
         const focusedAction = document.activeElement?.dataset.action;
         const actions = secondary().map(item => {
             const button = document.createElement('button');
@@ -567,6 +582,7 @@
 
     function clock() {
         const now = authoritativeTime + performance.now() - clockAnchor;
+        queueCountdown(now);
         const seconds = game.nextRoundAt ? Math.max(0, Math.ceil((game.nextRoundAt - now) / 1000)) : null;
         const winner = game.players.find(player => player._id === game.winner);
         const session = game.session;
@@ -612,12 +628,14 @@
         if (targetId && !lockedTarget()) targetId = null;
         const plan = order();
         const target = lockedTarget();
+        const actionOrigin = moveOrigin();
+        const attackRange = mode==='attack' && actionOrigin ? previewRange(actionOrigin) : 0;
         const affordable = mode === 'move' && player.alive && queueDraft === null ? bopPath.affordable(world(), player.position, player) : new Set();
         const pending = plan?.steps && player.position ? {
-            type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
+            type: 'move', from: moveOrigin(), tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : mode==='attack' && player.alive && player.position && target?.position && plan?.action==='attack' ? {
-            type:'attack',from:player.position,tile:target.position,cost:plan.cost,damage:plan.damage,round:game.roundNumber,
-            preview: true, invalid: game.status !== 'active' || game.daily && !game.daily.open
+            type:'attack',from:moveOrigin(),tile:target.position,cost:plan.cost,damage:plan.damage,round:game.roundNumber,
+            preview: true, invalid: queueDraft !== null ? plan.issue : game.status !== 'active' || game.daily && !game.daily.open
                 || game.clockMode === 'session' && !game.session?.open ? 'Orders closed'
                 : plan.issue || (affordability(plan.cost) ? 'Insufficient AP' : '')
         } : null;
@@ -630,13 +648,13 @@
                 if (factory && player.alive && (revisedIndustry() ? !stateReason() && !collectionReason(factory)
                     : factory.owner === player._id && factory.stored > 0)) classes.push('collect-ready');
                 if (player.alive && !same(player.position, tile)) {
-                    if (mode === 'attack' && inRange(player.position, tile, player.effectiveRange)) {
-                        classes.push(bopRules.shotBlocker(game.players, player.position, tile) ? 'blocked' : 'attack');
+                    if (mode === 'attack' && inRange(actionOrigin, tile, attackRange)) {
+                        classes.push(bopRules.shotBlocker(game.players.filter(unit=>unit._id!==player._id), actionOrigin, tile) ? 'blocked' : 'attack');
                     }
                     if (mode === 'transferBundle' && inRange(player.position, tile, player.effectiveRange)) classes.push('transfer');
                     if (mode === 'move' && affordable.has(bopPath.key(tile))) classes.push('move');
                     if (mode === 'move' && plan?.path?.some(point => same(tile, point))) classes.push('path');
-                    else if (savedMove?.order?.path.some(point => same(tile,point))) classes.push('saved-premove-tile');
+                    else if (savedMove?.queue?.orders.slice(savedMove.queue.index).some(item=>item.path?.some(point=>same(tile,point)))) classes.push('saved-premove-tile');
                 }
                 return classes.join(' ');
             }
@@ -711,7 +729,7 @@
         } catch (error) { syncStatus(navigator.onLine ? 'Reconnecting…' : 'Offline'); }
         finally {
             fetching = false;
-            if (!section.hidden && (canQueue() || savedMove?.order)) refreshMove();
+            if (!section.hidden && !controller && (game.daily || game.session)) refreshMove();
         }
     }
 
@@ -732,19 +750,99 @@
         } finally { loadingMove = false; }
     }
 
-    async function saveMove(path, cancel = false) {
-        if (busy || !canQueue() || !cancel && (!path?.length || queueDraft === null)) return;
-        const version = cancel ? savedMove?.version : queueDraft;
+    function beginQueueDraft() {
+        sequenceDraft ||= {version:savedMove?.version ?? 0,orders:[]};
+        queueDraft = sequenceDraft.version;
+    }
+
+    function stageOrder(current) {
+        if (!canQueue() || !sequenceDraft || sequenceDraft.orders.length>=2) return;
+        const {action,path,target,amount} = current;
+        sequenceDraft.orders.push(action==='move' ? {action,path:[...path]} : {action,target,amount});
+        clearOrder();
+        draw();
+    }
+
+    function queueCountdown(now = authoritativeTime + performance.now() - clockAnchor) {
+        const due = !sequenceDraft && savedMove?.queue?.dueAt;
+        e('premove-countdown').hidden = !due;
+        if (!due) return;
+        const seconds = Math.ceil((due-now)/1000);
+        write('premove-countdown',seconds>0 ? 'Next order eligible in '+seconds+' seconds' : 'Awaiting server resolution');
+    }
+
+    function displayQueue() {
+        queueCountdown();
+        const saved = savedMove?.queue;
+        const draft = sequenceDraft;
+        e('saved-premove').hidden = !saved && !draft;
+        if (!saved && !draft) return;
+        const next = game.daily?.opensAt ?? game.session?.opensAt;
+        const due = saved?.dueAt;
+        const stamp = at => new Date(at).toLocaleString();
+        write('saved-premove-summary', draft ? 'Unsaved sequence · ' + draft.orders.length + '/2'
+            : 'Saved queue · '+(due ? 'Next eligible '+stamp(due) : next ? 'First eligible '+stamp(next+60000) : 'First eligible 60 seconds after opening')
+                +(canQueue() ? '' : ' · A successful live order clears remaining automation.'));
+        let origin = self().position;
+        const worldView = {...world(), players:[],terrainRows:[...game.terrainRows]};
+        const rows = (draft?.orders || saved.orders).map((item,index)=>{
+            const row = document.createElement('li');
+            const from = draft ? origin : item.from;
+            const complete = !draft && index<saved.index;
+            const text = item.action==='move' ? 'Move to '+coordinateLabel(item.path.at(-1))
+                : 'Attack '+(game.players.find(player=>player._id===item.target)?.name || 'unavailable target')+' × '+item.amount;
+            const trace = item.path && bopPath.trace(worldView,from,item.path);
+            const cost = item.action==='attack' ? price({ap:item.amount*game.settings.attackCost})
+                : trace.error ? 'Route needs review' : price({ap:trace.ap,wood:trace.wood});
+            const timing = draft || !due && !next ? ''
+                : complete ? ' · executed' : ' · earliest '+stamp((due ?? next+60000)+120000*(index-saved.index));
+            row.textContent = text+' · from '+coordinateLabel(from)+' · '+cost+timing;
+            if (item.path) {
+                origin = item.path.at(-1);
+                for (const tile of item.path.filter(step=>step.buildBridge)) {
+                    const line = worldView.terrainRows[tile.y];
+                    worldView.terrainRows[tile.y] = line.slice(0,tile.x)+'B'+line.slice(tile.x+1);
+                }
+            }
+            if (draft && canQueue()) {
+                const remove = document.createElement('button');
+                remove.type='button';
+                remove.textContent='Remove order '+(index+1);
+                remove.onclick=()=>{ draft.orders.splice(index,1); clearOrder(); draw(); };
+                row.append(remove);
+                if (index===1) {
+                    const swap = document.createElement('button');
+                    swap.type='button';
+                    swap.textContent='Swap order';
+                    swap.onclick=()=>{ draft.orders.reverse(); clearOrder(); draw(); };
+                    row.append(swap);
+                }
+            }
+            return row;
+        });
+        e('premove-slots').replaceChildren(...rows);
+        e('save-premove').hidden = !draft;
+        e('save-premove').disabled = busy || !canQueue() || !draft?.orders.length;
+        e('edit-premove').hidden = !saved || Boolean(draft);
+        e('edit-premove').disabled = busy || !canQueue();
+        e('cancel-premove').textContent = draft ? 'Discard draft' : 'Cancel remaining';
+        e('cancel-premove').disabled = busy;
+    }
+
+    async function saveMove(cancel=false) {
+        if (busy || !cancel && (!canQueue() || !sequenceDraft?.orders.length)) return;
+        const version = cancel ? savedMove?.version : sequenceDraft.version;
         busy = true;
         try {
             const response = await sessionRequest(endpoint + '/premove', {
                 method: cancel ? 'DELETE' : 'PUT', headers: { 'Content-Type':'application/json' },
-                body:JSON.stringify({ version, requestId:crypto.randomUUID(), ...(cancel ? {} : {path}) })
+                body:JSON.stringify({ version, requestId:crypto.randomUUID(), ...(cancel ? {} : {orders:sequenceDraft.orders}) })
             });
             if (!response.ok) throw new Error(await response.text());
             savedMove = await response.json();
+            sequenceDraft = undefined;
             clearOrder();
-            write('action-status',cancel ? 'Queued movement cancelled.' : 'Movement saved for the next opening.');
+            write('action-status',cancel ? 'Remaining automation cancelled.' : 'Queue saved for the next opening.');
         } catch (error) {
             write('action-status', error.message + ' Check the saved queue before retrying.');
         } finally {
@@ -756,18 +854,23 @@
     }
 
     e('edit-premove').onclick = () => {
-        if (!canQueue() || !savedMove?.order) return;
-        setMode('move');
-        queueDraft = savedMove.version;
-        steps = savedMove.order.path.map(point=>({...point}));
-        selected = steps.at(-1);
-        requested = true;
+        if (!canQueue() || !savedMove?.queue) return;
+        sequenceDraft = { version:savedMove.version,
+            orders:savedMove.queue.orders.map(({id,from,...order})=>order) };
+        clearOrder();
         draw();
     };
-    e('cancel-premove').onclick = () => saveMove(undefined,true);
+    e('save-premove').onclick = () => saveMove();
+    e('cancel-premove').onclick = () => {
+        if (!sequenceDraft) return saveMove(true);
+        sequenceDraft = undefined;
+        clearOrder();
+        draw();
+    };
 
     async function submit(current, collection = false) {
         if (stateReason() || !current?.action || current.reason || affordability(current.cost)) return;
+        if (savedMove?.queue && !window.confirm('A successful live order clears your remaining queued orders. Continue?')) return;
         const submittedActor = actorId;
         const orderId = crypto.randomUUID();
         const before = Object.fromEntries(['ap','wood','metal'].map(field=>[field,self()[field]]));
@@ -860,7 +963,7 @@
     for (const id of ['live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
     e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
     e('live-undo-step').onclick = () => { steps.pop(); selected = steps.at(-1) || self().position || selected; draw(); };
-    manualRoutePointer(board, () => mode === 'move' && (!stateReason() || canQueue() && !busy) ? steps.at(-1) || self().position : null,
+    manualRoutePointer(board, () => mode === 'move' && (!stateReason() || canQueue() && !busy) ? steps.at(-1) || moveOrigin() : null,
         appendStep, message => write('action-status', message));
     e('clear-path').onclick = () => {
         setMode('inspect');

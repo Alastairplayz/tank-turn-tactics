@@ -64,7 +64,7 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
         if (previousStatus !== 'finished' && state.status === 'finished') state.finishedAt = now;
         const before = state.revision;
         if (!due && privateWrite) state.council.sequence++;
-        else if (due || !openingWrite) state.revision++;
+        else if (due === true || !due && !openingWrite) state.revision++;
         const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before,
             'bop.council.sequence': councilSequence ?? { $exists:false },
             'bop.openingSequence': openingSequence ?? { $exists:false } };
@@ -87,7 +87,8 @@ async function reconcileDueGames() {
     const now = Date.now();
     const cursor = Game.find({ ruleset: VERSION, 'bop.status': 'active', $or: [
         { 'bop.clockMode': { $nin: ['manual', 'session', 'daily'] }, 'bop.nextRoundAt': { $type: 'number', $lte: now } },
-        { 'bop.clockMode': { $in:['session','daily'] }, 'bop.sessionCheckAt': { $type: 'number', $lte: now } }
+        { 'bop.clockMode': { $in:['session','daily'] }, 'bop.sessionCheckAt': { $type: 'number', $lte: now } },
+        { 'bop.automationCheckAt': { $type: 'number', $lte: now } }
     ] }).select('_id').lean().cursor();
     for await (const { _id } of cursor) {
         try {

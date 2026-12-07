@@ -1207,20 +1207,20 @@ test('existing lobby offers private late admission and Live queues without recre
     const coords = [{x:1,y:1},{x:6,y:6}];
     await Game.updateOne({_id:game.id},{$set:{'bop.players.0.position':coords[0],'bop.players.1.position':coords[1]}});
     const first = (await owner(path)).json();
-    const request={version:0,requestId:randomUUID(),path:[{x:1,y:2}]};
+    const request={version:0,requestId:randomUUID(),orders:[{action:'move',path:[{x:1,y:2}]}]};
     expect((await owner(path+'/premove','PUT',{...request,actor:initial.players[1].id})).status).toBe(400);
     expect((await owner(path+'/premove','PUT',request,false)).status).toBe(403);
-    expect((await owner(path+'/premove','PUT',{...request,path:[{x:1,y:2,extra:true}]})).status).toBe(400);
+    expect((await owner(path+'/premove','PUT',{...request,orders:[{action:'move',path:[{x:1,y:2,extra:true}]}]})).status).toBe(400);
     const queued=(await owner(path+'/premove','PUT',request)).json();
-    expect(queued.order.path).toEqual(request.path);
-    expect((await owner(path+'/premove','PUT',request)).json().order.id).toBe(queued.order.id);
-    expect((await peer(path+'/premove')).json()).toMatchObject({version:0,order:null});
+    expect(queued.queue.orders[0].path).toEqual(request.orders[0].path);
+    expect((await owner(path+'/premove','PUT',request)).json().queue.id).toBe(queued.queue.id);
+    expect((await peer(path+'/premove')).json()).toMatchObject({version:0,queue:null});
     expect((await staff(path+'/premove')).status).toBe(404);
     expect((await owner(path)).json().revision).toBe(first.revision);
     const adminHtml=(await staff(adminPath)).text;
-    expect(adminHtml).not.toContain(queued.order.id);
+    expect(adminHtml).not.toContain(queued.queue.id);
     expect(adminHtml).not.toContain('openingSequence');
-    expect((await peer('/play?game='+game.id)).text).not.toContain(queued.order.id);
+    expect((await peer('/play?game='+game.id)).text).not.toContain(queued.queue.id);
     expect((await peer(path+'/plans')).json()).toEqual([]);
 
     expect((await guest(path)).status).toBe(404);
@@ -1248,7 +1248,11 @@ test('existing lobby offers private late admission and Live queues without recre
     expect(open.status).toBe(200);
     expect((await guest(invitation+'&error=late')).location).toBe('/play?game='+game.id);
     expect((await guest(path)).json().players.find(actor=>actor.user_id===applicant.id).ap).toBe(1);
-    const after=(await owner(path)).json();
+    const grace=(await owner(path+'/premove')).json();
+    expect((await owner(path)).json().players.find(actor=>actor.user_id===host.id).position).toEqual(coords[0]);
+    const now=jest.spyOn(Date,'now').mockReturnValue(grace.queue.dueAt);
+    let after;
+    try { after=(await owner(path)).json(); } finally { now.mockRestore(); }
     expect(after.players.find(actor=>actor.user_id===host.id).position).toEqual({x:1,y:2});
     expect(after.roundNumber).toBe(1);
     expect(after.publicLog.filter(item=>item.action==='hotjoin')).toHaveLength(1);
