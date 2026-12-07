@@ -22,6 +22,9 @@
     <% if (playerView.daily && ['active','paused'].includes(game.bop.status)) { %>
     <%- include('../../partials/game/campaign-timing.ejs', { endpoint:'/admin/games/'+game._id+'/timing', privileged:true }) %>
     <% } %>
+    <% if (game.bop.mode !== 'sandbox' && ['active','paused'].includes(game.bop.status)) { %>
+        <%- include('../../partials/game/hotjoin.ejs', { endpoint:'/admin/games/' + game._id + '/admission', expanded:false }) %>
+    <% } %>
     <div class="bop-layout">
         <div>
             <div id="admin-map-tools" class="map-toolbar">
@@ -151,6 +154,7 @@
     </aside>
     </div>
 </main>
+<script src="/js/game/bop-admission.js?v=opening-work" defer></script>
 <script type="application/json" id="admin-data"><%- JSON.stringify({ id: game._id, state: game.bop, publicView: playerView }).replace(/</g, '\\u003c') %></script>
 <script src="/js/games_table.js"></script>
 <script src="/js/game-engine/range-rules.js"></script>

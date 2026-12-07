@@ -24,6 +24,11 @@
     let mode = 'inspect';
     let targetId = null;
     let steps = [];
+    let savedMove;
+    let queueDraft = null;
+    const canQueue = () => !controller && game.status === 'active' && self().alive
+        && (game.daily ? !game.daily.open : Boolean(game.session && !game.session.open));
+    const routeWorld = () => queueDraft === null ? world() : { ...world(), players:[] };
     let queued = null;
     let requested = false;
     let busy = false;
@@ -76,7 +81,7 @@
         if (!self().position || !requested) return null;
         if (mode === 'move') {
             if (!steps.length) return null;
-            const trace = bopPath.trace(world(), self().position, steps, self());
+            const trace = bopPath.trace(routeWorld(), self().position, steps, queueDraft === null ? self() : {});
             return trace.error ? { cost: {}, reason: 'Step ' + (trace.index + 1) + ': ' + trace.error }
                 : { action: mode, title: 'Move to ' + coordinateLabel(steps.at(-1)), path: steps, trace,
                     steps: steps.map((step, i) => ({ ...step, cost: trace.costs[i] })), cost: { ap: trace.ap, wood: trace.wood } };
@@ -190,12 +195,14 @@
         if (value === 'council' || value === 'victory') syncPolitics();
     }
     function appendStep(tile) {
-        if (stateReason() || !self().position) return false;
-        const before = bopPath.trace(world(), self().position, steps);
+        if (busy || !self().position || (!canQueue() && (stateReason() || queueDraft !== null))) return false;
+        if (canQueue() && queueDraft === null && !steps.length) queueDraft = savedMove?.version ?? 0;
+        if (queueDraft !== null && steps.length >= 128) { write('action-status','A queued route can have up to 128 steps.'); return false; }
+        const before = bopPath.trace(routeWorld(), self().position, steps);
         if (before.error) { write('action-status', 'The board changed. Trim or clear the invalid route.'); return false; }
         const built = steps.some(step => step.buildBridge && same(step, tile));
         const candidate = { ...tile, buildBridge: !built && terrain(tile) === 'R' && e('build-cross').checked };
-        const trace = bopPath.trace(world(), self().position, [...steps, candidate]);
+        const trace = bopPath.trace(routeWorld(), self().position, [...steps, candidate]);
         if (trace.error) { write('action-status', trace.error); return false; }
         steps.push(candidate);
         selected = tile;
@@ -207,6 +214,7 @@
     }
     function clearOrder() {
         mode = 'inspect';
+        queueDraft = null;
         requested = false;
         queued = null;
         steps = [];
@@ -253,9 +261,11 @@
 
     function setMode(value) {
         if (busy || juror || (value === mode && value !== 'inspect')) return;
+        if (value !== 'inspect' && stateReason() && !(value === 'move' && canQueue())) return;
         clearOrder();
         write('live-mobile-result', '');
         mode = value === 'upgrade' ? 'inspect' : value;
+        if (mode === 'move' && canQueue()) queueDraft = savedMove?.version ?? 0;
         e('live-orders-anchor').classList.remove('live-mobile-review', 'live-mobile-target');
         if (value === 'upgrade') {
             selected = self().position || selected;
@@ -277,7 +287,10 @@
         e('bridge-option').hidden = mode !== 'move';
         e('amount-option').hidden = mode !== 'attack';
         e('live-bundle').hidden = mode !== 'transferBundle';
-        section.querySelectorAll('[data-live-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode)));
+        section.querySelectorAll('[data-live-mode]').forEach(button => {
+            button.setAttribute('aria-pressed', String(button.dataset.liveMode === mode));
+            button.disabled = Boolean(stateReason() && !(canQueue() && !busy && button.dataset.liveMode === 'move'));
+        });
     }
     const revisedIndustry = () => game.economyVersion === bopRules.INDUSTRY_VERSION;
     const nextOwnedRate = () => {
@@ -461,8 +474,11 @@
             input.disabled = busy || embargo && ['live-send-wood','live-send-metal'].includes(input.id);
         }
         const current = order();
-        const reason = stateReason() || current?.reason || (current ? affordability(current.cost) : '');
-        const before = current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
+        const queueing = mode === 'move' && queueDraft !== null;
+        const reason = queueing ? (busy ? 'Waiting for the server.' : !canQueue()
+            ? 'Gameplay opened. Clear this draft and select Move to issue a live order.' : current?.reason)
+            : stateReason() || current?.reason || (current ? affordability(current.cost) : '');
+        const before = !queueing && current && Object.entries(current.cost).filter(([, cost]) => cost > 0)
             .map(([field, cost]) => field.toUpperCase() + ' ' + self()[field] + ' → ' + (self()[field] - cost)).join(' · ');
         let preview = '';
         if (current?.path) {
@@ -470,7 +486,13 @@
             const builds = current.path.filter(tile => tile.buildBridge).length;
             preview = (captures.length ? ' · Captures ' + captures.map(coordinateLabel).join(', ') : '') + (builds ? ' · Builds ' + builds + ' bridge tiles' : '');
         }
-        write('mode-hint', stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
+        const next = game.daily?.opensAt ?? game.session?.opensAt;
+        const credit = game.daily?.nextCreditAt;
+        const estimate = 'AP ' + sender.ap + ' · Wood ' + sender.wood
+            + (credit ? ' · Next AP credit ' + new Date(credit).toLocaleString() : '');
+        write('mode-hint', canQueue() ? 'Queue a whole route for ' + (next ? new Date(next).toLocaleString() : 'the next opening')
+            + '. Other moves can block it. No resources are reserved. Available now: ' + estimate
+            : stateReason() || (mode === 'move' ? 'Select each adjacent tile, or drag from the route endpoint. Review before confirming.'
             : mode === 'attack' ? (target ? '' : 'Choose a target.')
             : mode === 'transferBundle' ? (target ? '' : 'Choose a recipient on the map. ') + 'Give reach: ' + sender.effectiveRange + ' tiles. Units do not block gifts.'
                 : 'Select a tile or choose an order.'));
@@ -487,8 +509,18 @@
         e('clear-path').disabled = busy || (!current && mode === 'inspect');
         const commit = e('primary-action');
         commit.disabled = !current?.action || Boolean(reason);
-        commit.textContent = current?.title ? 'Confirm ' + current.title : 'Confirm order';
-        commit.onclick = () => submit(current);
+        commit.textContent = queueing ? (savedMove?.order ? 'Replace queued movement' : 'Queue movement')
+            : current?.title ? 'Confirm ' + current.title : 'Confirm order';
+        commit.onclick = () => queueing ? saveMove(current?.path) : submit(current);
+        const saved = savedMove?.order;
+        e('saved-premove').hidden = !saved;
+        if (saved) {
+            const route = bopPath.trace({...world(),players:[]},saved.from,saved.path);
+            const label = saved.path.map(coordinateLabel).join(' → ');
+            write('saved-premove-summary','Saved queue · '+label+' · '+ (route.error ? 'Current route invalid' : 'Estimated '+price({ap:route.ap,wood:route.wood}))
+                +' · '+(next ? new Date(next).toLocaleString() : 'Next opening'));
+            e('edit-premove').disabled = e('cancel-premove').disabled = busy || !canQueue();
+        }
         const focusedAction = document.activeElement?.dataset.action;
         const actions = secondary().map(item => {
             const button = document.createElement('button');
@@ -580,7 +612,7 @@
         if (targetId && !lockedTarget()) targetId = null;
         const plan = order();
         const target = lockedTarget();
-        const affordable = mode === 'move' && player.alive ? bopPath.affordable(world(), player.position, player) : new Set();
+        const affordable = mode === 'move' && player.alive && queueDraft === null ? bopPath.affordable(world(), player.position, player) : new Set();
         const pending = plan?.steps && player.position ? {
             type: 'move', from: player.position, tile: plan.path.at(-1), steps: plan.steps, cost: plan.cost, round: game.roundNumber
         } : mode==='attack' && player.alive && player.position && target?.position && plan?.action==='attack' ? {
@@ -604,6 +636,7 @@
                     if (mode === 'transferBundle' && inRange(player.position, tile, player.effectiveRange)) classes.push('transfer');
                     if (mode === 'move' && affordable.has(bopPath.key(tile))) classes.push('move');
                     if (mode === 'move' && plan?.path?.some(point => same(tile, point))) classes.push('path');
+                    else if (savedMove?.order?.path.some(point => same(tile,point))) classes.push('saved-premove-tile');
                 }
                 return classes.join(' ');
             }
@@ -676,8 +709,62 @@
             if (!section.hidden) draw();
             return true;
         } catch (error) { syncStatus(navigator.onLine ? 'Reconnecting…' : 'Offline'); }
-        finally { fetching = false; }
+        finally {
+            fetching = false;
+            if (!section.hidden && (canQueue() || savedMove?.order)) refreshMove();
+        }
     }
+
+    let loadingMove = false;
+    async function refreshMove() {
+        if (loadingMove || controller || busy) return;
+        loadingMove = true;
+        try {
+            const response = await fetch(endpoint + '/premove');
+            if (!response.ok) return;
+            const latest = await response.json();
+            if (!savedMove || latest.version > savedMove.version) {
+                savedMove = latest;
+                if (!section.hidden && !busy) draw();
+            }
+        } catch (error) {
+            // The authoritative board refresh continues independently.
+        } finally { loadingMove = false; }
+    }
+
+    async function saveMove(path, cancel = false) {
+        if (busy || !canQueue() || !cancel && (!path?.length || queueDraft === null)) return;
+        const version = cancel ? savedMove?.version : queueDraft;
+        busy = true;
+        try {
+            const response = await sessionRequest(endpoint + '/premove', {
+                method: cancel ? 'DELETE' : 'PUT', headers: { 'Content-Type':'application/json' },
+                body:JSON.stringify({ version, requestId:crypto.randomUUID(), ...(cancel ? {} : {path}) })
+            });
+            if (!response.ok) throw new Error(await response.text());
+            savedMove = await response.json();
+            clearOrder();
+            write('action-status',cancel ? 'Queued movement cancelled.' : 'Movement saved for the next opening.');
+        } catch (error) {
+            write('action-status', error.message + ' Check the saved queue before retrying.');
+        } finally {
+            busy = false;
+            draw();
+            await refreshMove();
+            await refresh(true);
+        }
+    }
+
+    e('edit-premove').onclick = () => {
+        if (!canQueue() || !savedMove?.order) return;
+        setMode('move');
+        queueDraft = savedMove.version;
+        steps = savedMove.order.path.map(point=>({...point}));
+        selected = steps.at(-1);
+        requested = true;
+        draw();
+    };
+    e('cancel-premove').onclick = () => saveMove(undefined,true);
 
     async function submit(current, collection = false) {
         if (stateReason() || !current?.action || current.reason || affordability(current.cost)) return;
@@ -773,7 +860,7 @@
     for (const id of ['live-send-ap', 'live-send-wood', 'live-send-metal']) e(id).oninput = orders;
     e('live-reset').onclick = () => { for (const field of ['ap','wood','metal']) e('live-send-' + field).value = 0; orders(); };
     e('live-undo-step').onclick = () => { steps.pop(); selected = steps.at(-1) || self().position || selected; draw(); };
-    manualRoutePointer(board, () => mode === 'move' && !stateReason() ? steps.at(-1) || self().position : null,
+    manualRoutePointer(board, () => mode === 'move' && (!stateReason() || canQueue() && !busy) ? steps.at(-1) || self().position : null,
         appendStep, message => write('action-status', message));
     e('clear-path').onclick = () => {
         setMode('inspect');

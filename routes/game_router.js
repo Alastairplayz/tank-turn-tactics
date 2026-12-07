@@ -36,6 +36,10 @@ router.get('/:gameId/admission',Bop.admissionEndpoint(false));
 router.post('/:gameId/admission',Bop.admissionEndpoint(false));
 router.patch('/:gameId/setup', Bop.setup);
 router.post('/:gameId/action', Bop.action);
+router.get('/:gameId/premove', Bop.premoveEndpoint);
+const premoveWrite = quota('premove-write',60,3600000);
+router.put('/:gameId/premove', premoveWrite, Bop.premoveEndpoint);
+router.delete('/:gameId/premove', premoveWrite, Bop.premoveEndpoint);
 router.patch('/:gameId/rename/:name', guarded(gameController.renamePlayerRequest));
 
 router.patch('/:gameId/start', guarded(async (req, res) => {

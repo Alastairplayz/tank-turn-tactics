@@ -75,6 +75,7 @@ function createPlayerObject(name, game, user) {
  */
 
 const { legacyWritesEnabled } = require('../libs/legacy_policy');
+const { take } = require('../libs/rate_limit');
 module.exports.joinGameRequest = async function (req, res) {
     const { gameId, displayName } = req.body;
     const reference = normalizeInvitation(gameId);
@@ -91,6 +92,20 @@ module.exports.joinGameRequest = async function (req, res) {
 
         const playUrl = '/play?game=' + game._id;
         if (game.ruleset === VERSION) {
+            if (game.bop.status !== 'lobby' && !game.bop.players.some(player=>player.user===String(req.user.id))) {
+                if (!await take('late-join',String(req.user.id),60,3600000)) return res.status(429).send('Too many late entry requests. Try again later.');
+                const withdrawing = req.body.lateAction === 'cancel';
+                if (reference !== game.inviteCode || !withdrawing && (game.bop.status !== 'active' || !game.bop.hotjoin?.enabled)) {
+                    return res.redirect(invitationUrl('/join',reference,game.bop.status==='terminated' ? 'terminated' : 'gameStarted'));
+                }
+                try {
+                    await Bop.joinLate(game,String(req.user.id),req.body);
+                    return res.redirect(invitationUrl('/join',reference,withdrawing ? 'withdrawn' : 'late'));
+                } catch (error) {
+                    if (!(error instanceof GameError)) throw error;
+                    return res.redirect(invitationUrl('/join',reference,error.status===403 ? 'denied' : error.status===400 ? 'name' : 'late'));
+                }
+            }
             if (game.bop?.mode === 'sandbox' && req.body.sandboxAcknowledged !== 'on' && req.body.sandboxAcknowledged !== true) {
                 return res.redirect(invitationUrl('/join', reference, 'sandbox'));
             }

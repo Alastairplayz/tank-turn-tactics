@@ -125,8 +125,8 @@ function bopGame(game, viewer, portraits = new Map()) {
         activity, notifications: self ? notificationView(state, game.bopReads, self.id) : undefined, opening: state.opening,
         size: { width: state.map.width, height: state.map.height }, terrainRows: state.map.terrainRows,
         factories, forts, loot, publicLog, winner: state.winner, finishedAt: state.finishedAt, termination: state.termination,
-        revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt, serverNow: Date.now(),
-        daily: daily.status(state), session: sessionView(state), sessionSchedule: state.sessionSchedule && {
+        revision: state.revision, roundNumber: state.roundNumber, nextRoundAt: state.nextRoundAt, serverNow: game.bopReadAt ?? Date.now(),
+        daily: daily.status(state,game.bopReadAt), session: sessionView(state,game.bopReadAt), sessionSchedule: state.sessionSchedule && {
             zone: state.sessionSchedule.zone, duration: state.sessionSchedule.duration,
             once: state.sessionSchedule.once, weekly: state.sessionSchedule.weekly
         },

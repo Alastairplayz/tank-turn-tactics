@@ -1,11 +1,12 @@
 const Game = require('../../models/GameModel');
 const { GameError } = require('./map');
 const council = require('./council');
-const { record, settleRounds } = require('./lifecycle');
+const { record } = require('./lifecycle');
+const opening = require('./opening_work');
 
 const VERSION = 'bop-002';
 
-async function transition(gameId, { authorize, actor, action, apply, revision, privateWrite = false, intent, clock = Date.now } = {}) {
+async function transition(gameId, { authorize, actor, action, apply, revision, privateWrite = false, openingWrite = false, intent, clock = Date.now } = {}) {
     for (let attempt = 0; attempt < 12; attempt++) {
         const game = await Game.findOne({ _id: gameId, ruleset: VERSION }).lean();
         if (!game) throw new GameError('Game unavailable.', 404);
@@ -15,11 +16,17 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
         }
         state.pending ||= {};
         const councilSequence = state.council?.sequence;
+        const openingSequence = state.openingSequence;
         const previousStatus = state.status;
         if (authorize) authorize(state, game);
         const now = clock();
+        game.bopReadAt = now;
+        // Resolve time-sensitive work before returning receipts or evaluating a caller's revision.
+        const due = await opening.reconcile(state,gameId,now);
+        const prior = !due && apply && !privateWrite && !openingWrite
+            ? { open:opening.gate(state,now), epoch:state.epoch } : null;
         const existing = intent && (state.orderReceipts || []).find(receipt=>receipt.owner===intent.owner && receipt.id===intent.id);
-        if (existing) {
+        if (!due && existing) {
             if (existing.hash!==intent.hash) throw new GameError('This order receipt belongs to a different order.',409);
             game.orderReceipt = existing.result;
             return game;
@@ -27,16 +34,16 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
 
         // Commit due rounds before testing a client revision or applying an action.
         // A retry rereads the deadline, so a concurrent winner cannot award twice.
-        const due = settleRounds(state, now);
         if (!due) {
             if (revision !== undefined && revision !== state.revision) {
                 throw new GameError('The game changed. Refresh and try again.', 409);
             }
             if (!apply) return game;
             const livingBefore = privateWrite || !state.council?.policy.enabled ? [] : state.players.filter(player=>player.hp>0);
-            const event = apply(state, now, game);
+            const event = await apply(state, now, game);
             if (event === false) return game;
-            if (!privateWrite) {
+            if (!privateWrite && !openingWrite) {
+                await opening.afterAction(state,gameId,now,prior,action);
                 const details = event?.details || {};
                 const newlyEligible = [];
                 for (const player of livingBefore.filter(player=>player.hp===0)) {
@@ -57,15 +64,16 @@ async function transition(gameId, { authorize, actor, action, apply, revision, p
         if (previousStatus !== 'finished' && state.status === 'finished') state.finishedAt = now;
         const before = state.revision;
         if (!due && privateWrite) state.council.sequence++;
-        else state.revision++;
+        else if (due || !openingWrite) state.revision++;
         const match = { _id: gameId, ruleset: VERSION, deletion: { $exists: false }, 'bop.revision': before,
-            ...(councilSequence === undefined ? {} : { 'bop.council.sequence':councilSequence }) };
+            'bop.council.sequence': councilSequence ?? { $exists:false },
+            'bop.openingSequence': openingSequence ?? { $exists:false } };
         const result = await Game.updateOne(match, { $set: {
             bop: state, hasStarted: Number.isSafeInteger(state.startedAt),
             startedAt: state.startedAt === null ? null : new Date(state.startedAt),
             size: { width: state.map.width, height: state.map.height }
         } });
-        if (result.modifiedCount === 1 && (!due || !apply)) {
+        if (result.modifiedCount === 1 && !due) {
             game.hasStarted = Number.isSafeInteger(state.startedAt);
             game.startedAt = state.startedAt;
             game.size = { width: state.map.width, height: state.map.height };

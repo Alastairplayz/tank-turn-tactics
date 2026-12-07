@@ -283,4 +283,4 @@ function performAs(state, actor, input, now = Date.now()) {
     }
 }
 
-module.exports = { occupiedByOther, factoryAt, fortAt, lootAt, effectiveRange, requireRule, eliminate, perform, performAs };
+module.exports = { occupiedByOther, factoryAt, fortAt, lootAt, effectiveRange, requireRule, eliminate, perform, performAs, move };

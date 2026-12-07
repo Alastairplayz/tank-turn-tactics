@@ -17,6 +17,10 @@ function deliver(state, event) {
             ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) });
         if (entries.length > capacity) entries.splice(0, entries.length - capacity);
     }
+    if (action === 'premoveResult') send(details.recipient, { action, reason:details.reason });
+    if (action === 'hotjoin') for (const player of state.players) {
+        send(player.id, { action, name:event.public.name, x:details.tile.x, y:details.tile.y });
+    }
     if (action === 'collectDrop') send(otherActor(state,event), { action, x:details.tile.x, y:details.tile.y, amounts:details.reward });
     if (action === 'attack') {
         send(details.target, { action, other: otherActor(state, event),
