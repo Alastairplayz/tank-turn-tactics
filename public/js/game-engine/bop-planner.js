@@ -347,8 +347,6 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 const reach = effectiveBounds(state, actor);
                 require(reach, 'Estimate the acting player’s range in Upgrades.');
                 require(distance <= reach[1], 'Target is out of estimated range.');
-                const blocker = rules.shotBlocker(state.players, from, target.position);
-                require(!blocker, 'Line of fire blocked by ' + blocker?.name + '.');
                 if (distance > reach[0]) {
                     const bonus = reach[0] - bounds(actor.stats.range)[0];
                     assume(actor, 'range', Math.ceil(distance - bonus), settings.maxRange);

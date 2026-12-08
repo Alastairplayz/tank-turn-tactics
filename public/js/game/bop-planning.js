@@ -415,8 +415,7 @@
                 if (!origins || same(origins, tile)) return classes.join(' ');
                 if (mode === 'move' && order?.path?.some(point => same(tile, point))) classes.push('path');
                 if (mode === 'attack' && reach && rangeRules.inRange(origins, tile, reach[1])) {
-                    if (bopRules.shotBlocker(view.players, origins, tile)) classes.push('blocked');
-                    else classes.push(rangeRules.inRange(origins, tile, reach[0]) ? 'attack' : 'possible-attack');
+                    classes.push(rangeRules.inRange(origins, tile, reach[0]) ? 'attack' : 'possible-attack');
                 }
                 if (possibleGive && rangeRules.inRange(origins, tile, possibleGive[1])) {
                     classes.push(reach && rangeRules.inRange(origins, tile, reach[0]) ? 'transfer' : 'possible-transfer');

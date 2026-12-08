@@ -204,17 +204,43 @@ test('Move then Attack waits for grace and a full cooldown after a delayed sched
     expect(result.bop).not.toHaveProperty('automationCheckAt');
 });
 
-test('a blocked queued attack discards its dependent Move without spending AP',async()=>{
+test('a persisted queued attack passes through a unit and the dependent Move waits for normal cooldown',async()=>{
     const game=await fixture();
     const {bop}=await read(game,closed);
-    await twoOrders(game,closed,[{action:'attack',target:bop.players[2].id,amount:2},
+    const [actor,intervening,target]=bop.players;
+    const at=opens+minute;
+    await twoOrders(game,closed,[{action:'attack',target:target.id,amount:1},{action:'move',path:[tile(1,1)]}]);
+    const persisted=await Game.findById(game.id).lean();
+    const original=persisted.bop.premoves[actor.id].queue;
+    expect(original.orders[0]).toMatchObject({target:target.id,from:actor.position});
+    const now=jest.spyOn(Date,'now').mockReturnValue(at);
+    try { await Promise.all([require('../libs/bop/store').reconcileDueGames(),read(game,at),read(game,at)]); }
+    finally { now.mockRestore(); }
+    const first=await read(game,at);
+    expect(first.bop.players[0]).toMatchObject({ap:2-bop.settings.attackCost,position:actor.position});
+    expect(first.bop.players[1].hp).toBe(intervening.hp);
+    expect(first.bop.players[2].hp).toBe(target.hp-bop.settings.attackDamage);
+    expect(first.bop.premoves[actor.id].queue).toMatchObject({id:original.id,index:1,orders:original.orders});
+    expect(first.bop.audit.filter(item=>item.action==='attack')).toHaveLength(1);
+    expect(bopGame(first,user(2)).activity.some(item=>item.action==='attack')).toBe(false);
+    expect(bopGame(first,user(3)).activity.some(item=>item.action==='attack')).toBe(true);
+    expect((await read(game,at+2*minute-1)).bop.players[0].position).toEqual(actor.position);
+    const complete=await read(game,at+2*minute);
+    expect(complete.bop.players[0]).toMatchObject({ap:0,position:tile(1,1)});
+    expect(complete.bop.premoves[actor.id]).not.toHaveProperty('queue');
+});
+
+test('an unaffordable queued attack discards its dependent Move without spending AP',async()=>{
+    const game=await fixture();
+    const {bop}=await read(game,closed);
+    await twoOrders(game,closed,[{action:'attack',target:bop.players[2].id,amount:3},
         {action:'move',path:[tile(1,1)]}]);
     const result=(await read(game,opens+minute)).bop;
     expect(result.players[0]).toMatchObject({ap:2,position:tile(1,2)});
     expect(result.players[2].hp).toBe(3);
     expect(result.premoves[bop.players[0].id]).not.toHaveProperty('queue');
     expect(result.inbox[bop.players[0].id].find(item=>item.action==='premoveResult'))
-        .toMatchObject({orderAction:'attack',outcome:'failed',reason:expect.stringMatching(/line of fire/)});
+        .toMatchObject({orderAction:'attack',outcome:'failed',reason:expect.stringMatching(/AP/)});
 });
 
 test('invalid Live orders preserve automation, successful Live orders clear it, and open cancellation is private',async()=>{

@@ -41,7 +41,7 @@
         Heal 1 HP for <%= rules.healAp %> AP and <%= rules.healMetal %> metal.</p>
     </section>
     <section class="bop-panel"><h2>Attack and protection</h2>
-        <p><%= rules.attackCost %> AP buys <%= rules.attackDamage %> damage per attack unit. Living units can block the line of fire. Range uses straight-line tile distance. Base range <%= rules.baseRange %>, cap <%= rules.maxRange %>, mountain bonus +<%= rules.mountainBonus %>.
+        <p><%= rules.attackCost %> AP buys <%= rules.attackDamage %> damage per attack unit. Attacks can pass through other units; only the selected target takes damage. Range uses straight-line tile distance. Base range <%= rules.baseRange %>, cap <%= rules.maxRange %>, mountain bonus +<%= rules.mountainBonus %>.
             <% if (rules.baseRange < rules.maxRange) { %>The first range upgrade costs <%= upgradePrice(rules, rules.baseRange) %> AP.<% } %></p>
         <p>Starting HP <%= rules.startingHp %> / maximum <%= rules.maxHp %>. A fortification on your tile absorbs one point of damage before HP.</p>
     </section>

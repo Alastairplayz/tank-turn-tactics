@@ -118,9 +118,7 @@
             const cost = quantity * game.settings.attackCost;
             const damage = quantity * game.settings.attackDamage;
             const validAmount = Number.isSafeInteger(quantity) && quantity>0 && Number.isSafeInteger(cost) && Number.isSafeInteger(damage);
-            const blocker = bopRules.shotBlocker(game.players.filter(player=>player._id!==self()._id), origin, target.position);
             const issue = !validAmount ? ['Invalid amount', 'Enter a supported positive whole attack amount.'] : beyondReach ? ['Out of range', 'Target is out of range (' + range + ' tiles).']
-                : blocker ? ['Blocked', 'Line of fire blocked by ' + blocker.name + '.']
                 : [];
             return { ...args, amount: quantity, cost: validAmount ? { ap: cost } : {}, damage: validAmount ? damage : undefined,
                 issue: issue[0], reason: issue[1] };
@@ -650,10 +648,8 @@
                 const factory = siteAt(tile);
                 if (factory && player.alive && (revisedIndustry() ? !stateReason() && !collectionReason(factory)
                     : factory.owner === player._id && factory.stored > 0)) classes.push('collect-ready');
+                if (player.alive && mode === 'attack' && !same(actionOrigin,tile) && inRange(actionOrigin,tile,attackRange)) classes.push('attack');
                 if (player.alive && !same(player.position, tile)) {
-                    if (mode === 'attack' && inRange(actionOrigin, tile, attackRange)) {
-                        classes.push(bopRules.shotBlocker(game.players.filter(unit=>unit._id!==player._id), actionOrigin, tile) ? 'blocked' : 'attack');
-                    }
                     if (mode === 'transferBundle' && inRange(player.position, tile, player.effectiveRange)) classes.push('transfer');
                     if (mode === 'move' && affordable.has(bopPath.key(tile))) classes.push('move');
                     if (mode === 'move' && plan?.path?.some(point => same(tile, point))) classes.push('path');

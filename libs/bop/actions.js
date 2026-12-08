@@ -1,5 +1,5 @@
 const { inRange } = require('../../public/js/game-engine/range-rules');
-const { stepCost, upgradePrice, collectionRange, shotBlocker, bundleAmounts, effectiveAttackRange, effectiveSettings, INDUSTRY_VERSION, allowance, claim } = require('../../public/js/game-engine/bop-rules');
+const { stepCost, upgradePrice, collectionRange, bundleAmounts, effectiveAttackRange, effectiveSettings, INDUSTRY_VERSION, allowance, claim } = require('../../public/js/game-engine/bop-rules');
 const { GameError, position, sameTile, adjacent, isLand, terrainAt, setTerrain } = require('./map');
 const { findPlayer, participant, finishIfNeeded } = require('./lifecycle');
 const council = require('./council');
@@ -101,8 +101,6 @@ function targetPlayer(state, actor, input, range) {
 function attack(state, actor, input) {
     const count = quantity(input.amount);
     const target = targetPlayer(state, actor, input, effectiveRange(state, actor));
-    const blocker = shotBlocker(state.players.map(player => ({ position: player.position, alive: player.hp > 0 })), actor.position, target.position);
-    requireRule(!blocker, 'A living unit blocks the line of fire.');
     const damage = count * state.settings.attackDamage;
     requireRule(Number.isSafeInteger(damage), 'Damage exceeds the supported integer range.');
     spend(actor, { ap: count * state.settings.attackCost });

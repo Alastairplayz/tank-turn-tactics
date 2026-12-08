@@ -1264,6 +1264,79 @@ test('existing lobby offers private late admission and Live queues without recre
     expect((await owner(path+'/premove','DELETE',{version:queued.version,requestId:randomUUID()})).status).toBe(409);
 });
 
+test('attacks pass through participants in existing concurrent campaigns, after start or resume, and in sandbox', async()=>{
+    const {configuration} = require('../libs/bop/daily_clock');
+    const {adminCommand} = require('../libs/bop/admin');
+    const accounts = await Promise.all(['host','middle','target','admin'].map((role,index)=>
+        createUser('transparent-'+role+'@example.test','integration-test-password',index===3)));
+    const [host,middle,target,staff] = accounts.map(()=>client());
+    await Promise.all([host,middle,target,staff].map((browser,index)=>signIn(browser,accounts[index].email)));
+    const now = Date.now();
+    const daily = mode=>configuration({mode,apTime:'21:00',schedule:{zone:'Asia/Singapore',duration:60,weekly:[],once:[]}},now);
+    async function existing(name,status,mode='always') {
+        const map={width:8,height:8,terrainRows:Array(8).fill('........')};
+        const state=newState({mode:'custom',creator:accounts[0].id,name:'Host',map,clockMode:'daily',economyVersion:2,dailyClock:daily(mode)});
+        join(state,accounts[1].id,'Middle');
+        join(state,accounts[2].id,'Target');
+        if (status!=='lobby') {
+            start(state,now);
+            state.players.forEach((player,index)=>Object.assign(player,{position:{x:index+1,y:1},ap:6}));
+            if (status==='paused') adminCommand(state,{action:'pause',reason:'Saved paused fixture'},now,true);
+        }
+        return Game.createWithInviteCode({name,creator_id:accounts[0].id,ruleset:VERSION,bop:state,size:map,
+            hasStarted:status!=='lobby',startedAt:status==='lobby'?undefined:new Date(now)});
+    }
+    const attack = async (game,browser=host,prefix='/game/'+game.id,actor) => {
+        const before=await Game.findById(game.id).lean();
+        const [attacker,bystander,victim]=before.bop.players;
+        const request={action:'attack',amount:1,target:victim.id,revision:before.bop.revision,...(actor?{actor:attacker.id}:{})};
+        const response=await browser(prefix+'/action','POST',request);
+        expect(response.status).toBe(200);
+        const after=await Game.findById(game.id).lean();
+        expect(after.inviteCode).toBe(game.inviteCode);
+        for (const field of ['map','settings','startedAt','roundNumber','dailyClock','hotjoin']) expect(after.bop[field]).toEqual(before.bop[field]);
+        expect(after.bop.players[0]).toEqual({...attacker,ap:attacker.ap-before.bop.settings.attackCost});
+        expect(after.bop.players[1]).toEqual(bystander);
+        expect(after.bop.players[2]).toEqual({...victim,hp:victim.hp-before.bop.settings.attackDamage});
+        return response.json();
+    };
+    const [first,second,lobby,paused,closed] = await Promise.all([
+        existing('First campaign','active'),existing('Second campaign','active'),existing('Populated lobby','lobby'),
+        existing('Paused campaign','paused'),existing('Closed military session','active','manual')
+    ]);
+    const live=await Promise.all([attack(first),attack(second)]);
+    expect(live[0].activity.at(-1)).toMatchObject({action:'attack',damageInflicted:1});
+    expect((await target('/game/'+first.id)).json().activity.at(-1)).toMatchObject({action:'attack',damageTaken:1});
+    const witness=(await middle('/game/'+first.id)).json();
+    expect(witness.activity.some(event=>event.action==='attack')).toBe(false);
+    expect(witness.publicLog.some(event=>event.action==='attack')).toBe(false);
+    expect(witness.notifications.some(event=>event.action==='attack')).toBe(false);
+    expect((await host('/rules/'+first.id)).text).toContain('Attacks can pass through other units; only the selected target takes damage.');
+    const order=game=>({action:'attack',amount:1,target:game.bop.players[2].id,revision:0});
+    expect((await host('/game/'+closed.id+'/action','POST',order(closed))).status).toBe(409);
+    expect((await host('/game/'+paused.id+'/action','POST',order(paused))).status).toBe(409);
+    expect((await staff('/admin/games/'+paused.id+'/control','POST',{
+        action:'resume',revision:0,confirm:true,reason:'Resume saved campaign'
+    })).status).toBe(200);
+    await attack(paused);
+    expect((await host('/game/'+lobby.id+'/start','PATCH',{revision:0})).status).toBe(204);
+    const placed=await Game.findById(lobby.id).lean();
+    expect(placed.bop.players.map(player=>[player.id,player.user,player.name])).toEqual(lobby.bop.players.map(player=>[player.id,player.user,player.name]));
+    expect(placed.bop.map).toEqual(lobby.bop.map);
+    expect(placed.bop.settings).toEqual(lobby.bop.settings);
+    const box=await host('/game','POST',{mode:'sandbox',name:'Attack drill',confirmSandbox:true});
+    const id=box.location.split('=').at(-1), sandbox='/game/'+id+'/sandbox';
+    const setup=(await host(sandbox)).json();
+    expect((await host('/game/'+id+'/start','PATCH',{revision:setup.revision})).status).toBe(204);
+    for (const game of [lobby,await Game.findById(id)]) {
+        const update={'bop.players.0.ap':6};
+        for (let index=0;index<game.bop.players.length;index++) update['bop.players.'+index+'.position']={x:index+1,y:1};
+        await Game.updateOne({_id:game.id},{$set:update});
+    }
+    await attack(lobby);
+    await attack(await Game.findById(id),host,sandbox,true);
+});
+
 async function moderationGame({name,creator,display,guest,guestName,lobby=false}) {
     const { configuration } = require('../libs/bop/daily_clock');
     const now = Date.now();
