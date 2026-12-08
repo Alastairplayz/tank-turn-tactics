@@ -16,6 +16,7 @@ router.use(authenticate);
 router.get('/all', isAdmin, guarded(gameController.getAllGamesRequest));
 router.post('/', quota('game-create',8,3600000), guarded(Bop.create));
 router.get('/user', guarded(gameController.getUserGamesRequest));
+router.use('/:gameId/intelligence', require('./intelligence_router'));
 router.patch('/:gameId/archive', guarded(gameController.archiveGameRequest));
 router.patch('/:gameId/notifications', Bop.readNotifications);
 router.get('/:gameId/portrait/:playerId', Bop.portrait);

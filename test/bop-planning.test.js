@@ -28,6 +28,35 @@ const obtain = (state, command) => {
 const reserves = (state, actor, field) => planner.find(state, actor).stats[field];
 const bound = (state, actor, field) => estimates.bounds(reserves(state, actor, field));
 
+test('Live intelligence seeds snapshots and imports as one replayable checkpoint',()=>{
+    const game=dto();
+    game.players[2].alive=false;
+    const records=[
+        {target:A,round:1,values:{ap:exact(99)}},
+        {target:B,round:2,values:{hp:interval(1,2),ap:exact(6),range:exact(3),wood:unknown}},
+        {target:C,round:3,values:{hp:exact(2),ap:exact(4)}}
+    ];
+    const automatic=planner.baseline(game,'snapshot',undefined,records);
+    expect(reserves(automatic,A,'ap')).toMatchObject({value:10,source:'observed'});
+    expect(reserves(automatic,B,'hp')).toMatchObject({kind:'interval',min:1,max:2,round:2,checkpoint:0,source:'assumed'});
+    expect(reserves(automatic,C,'hp')).toMatchObject({value:0,source:'observed'});
+    expect(planner.baseline(game,'starting',undefined,records)).toEqual(planner.baseline(game,'starting'));
+    game.opening={terrainRows:game.terrainRows,settings:game.settings,factories:[],players:game.players.map(actor=>({id:actor._id,position:actor.position}))};
+    expect(planner.baseline(game,'opening',undefined,records)).toEqual(planner.baseline(game,'opening'));
+    const before=planner.baseline(game);
+    const oldCommands=[{type:'move',actor:A,path:[tile(0,1)],confirm:true},{type:'advance'}];
+    const historical=planner.replay(before,oldCommands);
+    const apply={type:'importIntelligence',entries:planner.intelligenceEntries(historical,records,game)};
+    const after=planner.replay(before,[...oldCommands,apply]);
+    expect(apply.entries).toEqual([records[1]]);
+    expect(after.events.slice(0,2)).toEqual(historical.events);
+    expect(after.events.at(-1)).toMatchObject({type:'importIntelligence',checkpoint:3,targets:[{target:B,round:2}]});
+    expect(reserves(after,B,'ap')).toMatchObject({value:6,checkpoint:3});
+    expect(reserves(historical,B,'ap')).toMatchObject({kind:'unknown'});
+    expect(planner.find(after,A)).toEqual(planner.find(historical,A));
+    expect(planner.run(after,{...apply,entries:[records[0]]}).error).toMatch(/verified or ineligible/);
+});
+
 test('snapshot respects independent assumed defaults, observed own data, and estimate validation', () => {
     const initial = planner.baseline(dto({}, { startingHp: 2, baseRange: 3 }));
     expect(reserves(initial, B, 'hp')).toMatchObject({ value: 2, source: 'assumed' });

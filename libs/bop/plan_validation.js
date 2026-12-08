@@ -47,6 +47,15 @@ function estimate(value, field, settings, alive, fallback, allowMeta = true) {
     } catch (error) { throw new GameError(error.message); }
 }
 
+function estimateValues(values,settings,strict=true) {
+    object(values,fields,'grouped estimates');
+    return Object.fromEntries(Object.entries(values).map(([field,input])=>{
+        if (strict) check(input && typeof input==='object','Choose an estimate type for '+field+'.');
+        const {source,...value} = estimate(input,field,settings,true,'assumed',false);
+        return [field,value];
+    }));
+}
+
 function validateBaseline(value, game, owner, controller, historical) {
     object(value, ['baseRevision', 'settingsVersion', 'round', 'checkpoint', 'self', 'stage', 'size', 'terrainRows',
         'settings', 'law', 'pending', 'timingVersion', 'clockMode', 'epoch', 'economyVersion', 'industry', 'finished', 'winner', 'events', 'annotations', 'forts', 'players', 'factories', 'loot', 'drops'], 'baseline');
@@ -174,6 +183,7 @@ function validateDrops(drops, map, stage, round) {
 
 const commandFields = {
     estimate: ['actor', 'field', 'value'], estimates: ['actor', 'values'], starting: ['actor'], eliminate: ['actor'], position: ['actor', 'tile'],
+    importIntelligence: ['entries'],
     fort: ['tile', 'value'], stock: ['tile', 'value'], loot: ['tile', 'field', 'value'],
     annotate: ['tile', 'kind', 'text'], advance: [],
     move: ['actor', 'path', 'confirm'], attack: ['actor', 'target', 'amount', 'outcome', 'confirm'],
@@ -201,12 +211,17 @@ function validatePlan(body, game, owner, controller = false, historical) {
             command.path.forEach(point => coordinate(initial.size, point, true));
         }
         if (command.type === 'estimates') {
-            object(command.values, fields, 'grouped estimates');
-            const values = Object.fromEntries(Object.entries(command.values).map(([field,input]) => {
-                const { source, ...value } = estimate(input, field, initial.settings, true, 'assumed', false);
-                return [field, value];
-            }));
-            return { ...command, values };
+            return { ...command, values:estimateValues(command.values,initial.settings,false) };
+        }
+        if (command.type === 'importIntelligence') {
+            check(Array.isArray(command.entries) && command.entries.length>0
+                && command.entries.length<initial.players.length,'Select valid intelligence import entries.');
+            const entries = command.entries.map(record=>{
+                object(record,['target','round','values'],'intelligence import entry');
+                check(typeof record.target==='string' && ID.test(record.target) && integer(record.round),'Invalid intelligence source.');
+                return {...record,values:estimateValues(record.values,initial.settings)};
+            });
+            return { ...command,entries };
         }
         if (['estimate', 'loot'].includes(command.type)) {
             const normalized = estimate(command.value, command.field, initial.settings, true, 'assumed', false);
@@ -230,4 +245,4 @@ function validatePlan(body, game, owner, controller = false, historical) {
         round: state.round, checkpoint: state.checkpoint };
 }
 
-module.exports = { MAX_PLANS, MAX_COMMANDS, MAX_BYTES, ID, validatePlan };
+module.exports = { MAX_PLANS, MAX_COMMANDS, MAX_BYTES, ID, validatePlan, estimateValues };

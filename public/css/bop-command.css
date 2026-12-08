@@ -155,3 +155,20 @@ body.bop-command, body.bop-observer-command {
     .bop-command #sandbox-console [aria-label="Sandbox test groups"] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
     .bop-command #sandbox-console [data-test-tab] { margin:0; }
 }
+.bop-command .intel-live-roster { display:grid; gap:.5rem; list-style:none; padding:0; }
+.bop-command .intel-live-roster button {
+    display:flex; align-items:center; gap:.65rem; width:100%; min-height:44px; text-align:left; overflow-wrap:anywhere;
+}
+.bop-command .intel-live-roster small { display:block; }
+.bop-command .intel-live-portrait {
+    display:grid; place-items:center; position:relative; flex:0 0 34px; height:34px; border-radius:.25rem; background:#363a35;
+}
+.bop-command .intel-live-portrait img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:inherit; }
+.bop-command #intel-live-dialog {
+    color:#fff7e6; background:#1a1c1c; border:1px solid #64685f; border-radius:.4rem;
+    width:min(32rem,calc(100% - 2rem)); max-height:calc(100dvh - 2rem); box-sizing:border-box;
+}
+.bop-command #intel-live-dialog::backdrop { background:#000b; }
+.bop-command #intel-live-dialog fieldset { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:0 0 .45rem; min-width:0; }
+.bop-command #intel-live-dialog input { width:7.5rem; }
+.bop-command #intel-live-dialog :is(button,select,input) { min-height:44px; }
