@@ -36,13 +36,25 @@
     const branches = new Map();
     const orderFields = ['plan-amount','plan-send-ap','plan-send-wood','plan-send-metal'];
     let savedPlans = [];
+    let opened = false;
+    let intelLoadError = '';
+    let estimateTimer;
+    const scenarioEdits = new Map();
     const intelDrafts = new Map();
     const intelErrors = new Map();
     const text = (id, value) => { e(id).textContent = value; };
     const actor = () => engine.find(view, actorId);
     const subject = () => engine.find(view, intelId);
     const target = () => view.players.find(player => player.alive && same(player.position, selected));
-    const canEdit = () => !readonly && live?.status !== 'terminated' && review === null && !working;
+    const canEdit = () => Boolean(plan) && !readonly && live?.status !== 'terminated' && review === null && !working;
+    const canPersist = player => !readonly && Boolean(plan) && bopIntelligence.available(live)
+        && live.players.some(actor=>actor._id===player?._id && actor.alive);
+    const intelligence = bopIntelligence.book(()=>live,target=>{
+        if (plan && target===intelId && canPersist(subject())) {
+            if (intelligence.entry(target).status==='Save failed') showIntel();
+            else updateIntelStatus(subject());
+        }
+    });
     const asNumber = field => field.value === '' ? NaN : field.valueAsNumber;
 
     function describe(estimate, compact = false) {
@@ -82,23 +94,38 @@
         toolbar.replaceChildren(...[...branches].map(([id,snapshot])=>{
             const current = id===branchId;
             const name = current ? plan.name : snapshot.plan?.name;
-            const label = 'Plan ' + (id<26 ? String.fromCharCode(65+id) : id+1);
+            const label = name || defaultPlanName(id);
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = label + ((current ? dirty : snapshot.dirty) ? ' *' : '');
-            button.title = name;
-            button.setAttribute('aria-label',label + ' · ' + (name || 'Untitled'));
+            button.title = label;
             button.setAttribute('aria-pressed',String(current));
             button.disabled = working;
             button.onclick = ()=>openBranch(id);
             return button;
         }));
+        const open = new Set([...branches].map(([id,snapshot])=>(id===branchId ? plan : snapshot.plan)?.id));
+        for (const saved of savedPlans) {
+            if (open.has(saved.id)) continue;
+            const button=actionButton(saved.name,()=>openSaved(saved.id),working || branches.size>=20);
+            button.setAttribute('aria-pressed','false');
+            button.title=live.epoch && saved.epoch!==live.epoch ? 'Earlier test epoch' : saved.name;
+            toolbar.append(button);
+        }
         const add = document.createElement('button');
         add.type='button';
-        add.textContent='+ Plan';
+        add.textContent='+ New';
+        add.id='plan-new';
         add.disabled=working || branches.size>=20 || live.status==='terminated';
-        add.onclick=()=>fork(plan.name.slice(0,68)+' · branch',checkpoint());
+        add.onclick=()=>newPlan('snapshot');
         toolbar.append(add);
+    }
+    const defaultPlanName = id => 'Plan '+(id<26 ? String.fromCharCode(65+id) : id+1);
+    function nextPlanName() {
+        const names=new Set([...savedPlans.map(item=>item.name),plan?.name,...[...branches.values()].map(entry=>entry.plan?.name)]);
+        let index=branchSequence;
+        while (names.has(defaultPlanName(index))) index++;
+        return defaultPlanName(index);
     }
 
     function keepBranch() {
@@ -110,6 +137,7 @@
 
     function openBranch(id) {
         if (working || branchId===id) return;
+        flushEstimates();
         keepBranch();
         branchId=id;
         const snapshot=branches.get(id);
@@ -121,22 +149,21 @@
         for (const [key,entry] of snapshot.errors) intelErrors.set(key,entry);
         orderFields.forEach((field,index)=>{ e(field).value=snapshot.order[index]; });
         e('plan-bridge').checked=snapshot.bridge;
-        e('plan-name').value=plan.name;
+        closeRename();
         e('plan-notes').value=plan.notes;
         message(snapshot.status);
         switchTab(tab);
         render(true);
-        drawSavedMenu();
     }
 
     function addBranch(input,changed) {
+        flushEstimates();
         keepBranch();
         branchId=branchSequence++;
         branches.set(branchId,{});
         for (const id of orderFields) e(id).value=0;
         e('plan-bridge').checked=false;
         setPlan(input,changed);
-        drawSavedMenu();
     }
 
     function setPlan(input, changed = false) {
@@ -153,15 +180,22 @@
             || view.players.find(player => player.alive)?._id || view.self;
         intelId = actorId;
         mode = 'inspect';
+        intelTab = 'reserves';
         selected = actor()?.position || { x: 0, y: 0 };
         pending = destination = null;
         armed = false;
         steps = [];
         returnSelection = null;
         highlighted = null;
-        e('plan-name').value = plan.name;
+        if (!readonly) closeRename();
         e('plan-notes').value = plan.notes;
         message();
+        if (!readonly) {
+            e('plan-empty').hidden=true;
+            e('plan-board-layout').hidden=e('plan-dock').hidden=false;
+            text('plan-management-status','');
+        }
+        switchTab('orders');
         render(true);
     }
 
@@ -176,34 +210,36 @@
 
     async function create(stage) {
         if (working) return;
+        flushEstimates();
         let records=[], warning='';
         if (stage==='snapshot' && bopIntelligence.available(live)) {
             working=true;
-            try { ({records}=await bopIntelligence.read(live)); }
-            catch { warning='Saved intelligence was unavailable. Import it later or create another snapshot.'; }
+            try { await intelligence.settle(); ({records}=await intelligence.load()); intelLoadError=''; }
+            catch (error) { intelLoadError=error.message; warning='Saved intelligence was unavailable. Import it later or create another snapshot.'; }
             finally { working=false; }
             if (!bopIntelligence.available(live)) records=[];
         }
         const baseline = engine.baseline(live,stage,live.controller ? (
             live.players.find(player=>player.fictional && player._id===e('sandbox-actor')?.value)
             || live.players.find(player=>player.fictional && player.alive) || live.players.find(player=>player.fictional))?._id : undefined,records);
-        addBranch({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
+        addBranch({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : nextPlanName(),
             notes: '', commands: [], baseline, parent: null }, true);
         message(warning || roundWarning(engine.intelligenceEntries(baseline,records,live),live.roundNumber,baseline.round));
     }
 
     function newPlan(stage) {
-        if (!canEdit() || branches.size>=20) return;
+        if (readonly || working || live.status==='terminated' || branches.size>=20) return;
         create(stage);
     }
 
     async function importIntelligence() {
         if (!canEdit() || !bopIntelligence.available(live)) return;
+        flushEstimates();
         working=true;
         let data;
-        try { data=await bopIntelligence.read(live); }
+        try { await intelligence.settle(); data=await intelligence.load(); intelLoadError=''; }
         catch (error) { message(error.message); return; }
-        finally { working=false; render(false); }
+        finally { working=false; render(true); }
         if (!bopIntelligence.available(live)) return;
         const entries=engine.intelligenceEntries(latest,data.records,live);
         if (!entries.length) { message('No saved estimates apply to participants in this scenario.'); return; }
@@ -219,6 +255,9 @@
     }
 
     function historyTo(index) {
+        const latestRequested = index===commands.length;
+        flushEstimates();
+        if (latestRequested) index=commands.length;
         if (review === null && index !== commands.length) returnSelection = { selected, actorId, intelId, destination, pending, steps, armed };
         review = index === commands.length ? null : index;
         view = review === null ? latest : engine.replay(plan.baseline, commands.slice(0, index));
@@ -233,12 +272,14 @@
 
     function sync(kind) {
         if (!canEdit()) return;
+        flushEstimates();
         const source = kind === 'undo' ? commands : redo;
         const target = kind === 'undo' ? redo : commands;
         if (!source.length) return;
         target.push(source.pop());
         latest = view = engine.replay(plan.baseline, commands);
         dirty = true;
+        text('plan-management-status','');
         pending = destination = null;
         armed = false;
         steps = [];
@@ -249,6 +290,7 @@
 
     function apply(command, clear = false, renderAfter = true) {
         if (!canEdit()) { message('Historical checkpoints and observer reviews are read-only.'); return false; }
+        if (command.type!=='estimates') flushEstimates();
         if (commands.length >= 500) { message('This plan has reached 500 commands. Start a fresh scenario or undo a command.'); return false; }
         const result = engine.run(latest, command);
         if (result.error) {
@@ -260,6 +302,7 @@
         latest = view = result.state;
         redo = [];
         dirty = true;
+        text('plan-management-status','');
         if (clear) {
             mode = 'inspect';
             pending = destination = null;
@@ -281,10 +324,12 @@
     }
 
     function setMode(value) {
+        flushEstimates();
         mode = value;
         pending = destination = null;
         armed = false;
         steps = [];
+        if (value!=='inspect') switchTab('orders');
         message();
         render(false);
     }
@@ -321,6 +366,7 @@
 
     function select(tile) {
         const occupant = view.players.find(player => player.alive && same(player.position,tile));
+        const inspecting = mode==='inspect';
         const targeted = ['attack', 'transferBundle'].includes(mode) && canEdit();
         if (targeted && armed) return;
         if (occupant && canEdit() && canSelectMapActor(mode, Boolean(steps.length || pending))) {
@@ -332,7 +378,11 @@
             if (targeted && (!occupant || occupant._id === actorId)) return;
             selected = tile;
             armed = targeted;
-            if (occupant) intelId = occupant._id;
+        }
+        if (occupant && inspecting) {
+            intelId = occupant._id;
+            switchTab('intel');
+            if (matchMedia('(max-width: 850px)').matches) e('plan-orders-anchor').scrollIntoView({block:'start'});
         }
         e('plan-outcome').replaceChildren();
         render(true);
@@ -545,90 +595,146 @@
         text('plan-drop-advisory',stale ? 'Live supply drops changed. This plan keeps its recorded assumptions.' : '');
     }
 
-    function draftSummary(player) {
-        const fields = player ? [...editingDrafts(player._id).keys()] : [];
-        text('plan-draft-status', fields.length ? 'Unapplied edits: ' + fields.map(field => field.toUpperCase()).join(', ') : '');
-        e('plan-apply-estimates').disabled = !canEdit() || !fields.length;
-        e('plan-apply-estimates').onclick = () => player && applyEstimates(player);
-    }
-
-    function applyEstimates(player, only) {
-        if (!canEdit()) return;
-        const drafts = editingDrafts(player._id);
-        const fieldsToApply = only ? [only] : [...drafts.keys()];
-        const values = {};
-        let invalid = false;
-        for (const field of fieldsToApply) {
-            const draft = drafts.get(field);
-            if (!draft) continue;
-            const num = value => typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
-            const input = draft.kind === 'exact' ? { kind: 'exact', value: num(draft.first) }
-                : draft.kind === 'interval' ? { kind: 'interval', min: num(draft.first), max: num(draft.second) }
-                : { kind: 'unknown' };
-            const id = player._id + '-' + field;
-            try {
-                values[field] = bopEstimates.normalize(input, field, view.settings, player.alive);
-                intelErrors.delete(id);
-            } catch (error) {
-                intelErrors.set(id, error.message);
-                invalid = true;
-            }
+    function updateIntelStatus(player) {
+        const status = e('plan-intel-status');
+        const state = player && review===null && canPersist(player) ? intelligence.entry(player._id) : null;
+        status.textContent = state?.status || (state && intelLoadError ? 'Save failed' : '');
+        status.title = state?.error || (state ? intelLoadError : '');
+        for (const meta of e('plan-fields').querySelectorAll('[data-intel-meta]')) {
+            const last = state?.record?.fieldUpdates?.[meta.dataset.intelMeta];
+            meta.textContent = last ? 'Updated round '+last.round : '';
+            meta.title = last ? new Date(last.updatedAt).toLocaleString() : '';
         }
-        if (invalid) { message('Correct the marked estimates. None were applied.'); showIntel(); return; }
-        if (!Object.keys(values).length) return;
-        if (apply({ type: 'estimates', actor: player._id, values }, false, false)) {
-            for (const field of fieldsToApply) drafts.delete(field);
-            message('Estimates applied together.');
-            render(true);
+        if (player) for (const legend of e('plan-fields').querySelectorAll('[data-intel-legend]')) {
+            if (legend.dataset.intelActor!==player._id) continue;
+            const field=legend.dataset.intelLegend;
+            legend.textContent=estimateLabel(field)+' · Scenario: '+describe(player.stats[field]);
         }
     }
 
-    function fieldEditor(player, field) {
-        const estimate = player.stats[field];
+    const estimateLabel = field => field==='range' ? 'Base attack range' : field.toUpperCase();
+
+    function flushEstimates() {
+        clearTimeout(estimateTimer);
+        if (!scenarioEdits.size || !canEdit()) return;
+        const pendingEdits = [...scenarioEdits];
+        scenarioEdits.clear();
+        for (const [target,values] of pendingEdits) {
+            if (values.size) apply({type:'estimates',actor:target,values:Object.fromEntries(values)},false,false);
+        }
+        render(false);
+        updateIntelStatus(subject());
+    }
+
+    function editingValue(player,field,persistent) {
+        if (!persistent) return scenarioEdits.get(player._id)?.get(field) ?? player.stats[field];
+        const state = intelligence.entry(player._id);
+        if (state.edits.has(field)) return state.edits.get(field);
+        if (state.sent?.has(field)) return state.sent.get(field);
+        return state.record?.values[field];
+    }
+
+    function fieldEditor(player,field) {
+        const persistent = canPersist(player) && review===null;
+        const estimate = editingValue(player,field,persistent);
         const saved = editingDrafts(player._id).get(field);
-        const id = player._id + '-' + field;
+        const id = player._id+'-'+field;
         const row = document.createElement('fieldset');
+        row.className = 'plan-estimate';
         const legend = document.createElement('legend');
-        legend.textContent = field.toUpperCase() + ' · ' + describe(estimate);
-        const label = document.createElement('label');
-        label.textContent = field.toUpperCase() + ' estimate type ';
+        const fieldName = estimateLabel(field);
+        legend.dataset.intelLegend = field;
+        legend.dataset.intelActor = player._id;
+        legend.textContent = fieldName+' · Scenario: '+describe(player.stats[field]);
+        const meta = document.createElement('small');
+        meta.dataset.intelMeta = field;
         const kind = document.createElement('select');
-        kind.id = 'intel-kind-' + id;
-        options(kind, [['exact', 'Exact'], ['interval', 'Interval'], ['unknown', 'Unknown']],
-            saved?.kind ?? (estimate.kind === 'unknown' ? 'exact' : estimate.kind));
-        label.append(kind);
-        const [first, second] = ['Value or minimum', 'Maximum'].map((caption, index) => {
-            const wrapper = document.createElement('label');
-            wrapper.textContent = field.toUpperCase() + ' ' + caption + ' ';
-            const control = document.createElement('input');
-            control.id = 'intel-value-' + index + '-' + id;
-            control.type = 'text';
-            control.inputMode = 'numeric';
-            control.autocomplete = 'off';
-            control.value = saved ? (index ? saved.second : saved.first) : bounds(estimate)?.[index] ?? '';
-            control.setAttribute('aria-describedby', 'intel-error-' + id);
-            wrapper.append(control);
-            return { wrapper, control };
-        });
-        const error = document.createElement('p');
-        error.id = 'intel-error-' + id;
+        kind.id = 'intel-kind-'+id;
+        kind.setAttribute('aria-label',fieldName+' estimate type');
+        const choices = [['exact','Exact'],['interval','Interval'],['unknown','Unknown']];
+        if (persistent) choices.unshift(['','No saved estimate']);
+        options(kind,choices,saved?.kind ?? estimate?.kind ?? (persistent ? '' : 'unknown'));
+
+        const error = document.createElement('small');
+        error.id = 'intel-error-'+id;
         error.className = 'error';
         error.textContent = intelErrors.get(id) || '';
-        if (error.textContent) for (const input of [first.control, second.control]) input.setAttribute('aria-invalid', 'true');
+        const range = estimate && bounds(estimate);
+        const [first,second] = ['Value','Maximum'].map((caption,index)=>{
+            const wrapper = document.createElement('span');
+            wrapper.className = 'plan-estimate-number';
+            const label = document.createElement('label');
+            const control = document.createElement('input');
+            control.id = 'intel-value-'+index+'-'+id;
+            control.type = 'number';
+            control.inputMode = 'numeric';
+            control.step = '1';
+            control.min = field==='hp' || field==='range' ? '1' : '0';
+            control.value = saved ? (index===0 ? saved.first : saved.second) : range?.[index] ?? '';
+            control.setAttribute('aria-describedby',error.id);
+            label.htmlFor = control.id;
+            label.textContent = caption;
+            const step = (delta,sign) => {
+                const button = actionButton(sign,()=>{
+                    if (!control.value) control.value = control.min;
+                    else if (delta>0) control.stepUp();
+                    else control.stepDown();
+                    capture();
+                });
+                button.dataset.intelStep = String(delta);
+                return button;
+            };
+            const lower = step(-1,'−');
+            const higher = step(1,'+');
+            wrapper.append(label,lower,control,higher);
+            return {wrapper,label,control,lower,higher};
+        });
         function toggle() {
-            first.wrapper.hidden = kind.value === 'unknown';
-            second.wrapper.hidden = kind.value !== 'interval';
+            first.wrapper.hidden = !['exact','interval'].includes(kind.value);
+            second.wrapper.hidden = kind.value!=='interval';
+            first.label.textContent = kind.value==='interval' ? 'Minimum' : 'Value';
+            for (const {label,control,lower,higher} of [first,second]) {
+                const name = fieldName+' '+label.textContent.toLowerCase();
+                control.setAttribute('aria-label',name);
+                lower.setAttribute('aria-label','Decrease '+name);
+                higher.setAttribute('aria-label','Increase '+name);
+            }
         }
-        const capture = () => {
-            editingDrafts(player._id).set(field, { kind: kind.value, first: first.control.value, second: second.control.value });
-            draftSummary(player);
-        };
+        function capture() {
+            if (!canEdit() || !player.alive) return;
+            const draft = {kind:kind.value,first:first.control.value,second:second.control.value};
+            const input = draft.kind==='exact' ? {kind:'exact',value:asNumber(first.control)}
+                : draft.kind==='interval' ? {kind:'interval',min:asNumber(first.control),max:asNumber(second.control)}
+                : draft.kind ? {kind:'unknown'} : null;
+            let value;
+            try {
+                value = input===null ? null : bopEstimates.normalize(input,field,persistent ? live.settings : view.settings,true);
+            } catch (failure) {
+                editingDrafts(player._id).set(field,draft);
+                intelErrors.set(id,failure.message);
+                scenarioEdits.get(player._id)?.delete(field);
+                if (!scenarioEdits.get(player._id)?.size) scenarioEdits.delete(player._id);
+                if (persistent) intelligence.invalidate(player._id,field);
+                error.textContent = failure.message;
+                return;
+            }
+            editingDrafts(player._id).delete(field);
+            intelErrors.delete(id);
+            error.textContent = '';
+            if (persistent) intelligence.edit(player._id,field,value);
+            if (!scenarioEdits.has(player._id)) scenarioEdits.set(player._id,new Map());
+            try {
+                const assumed = bopEstimates.normalize(value ?? {kind:'unknown'},field,view.settings,true);
+                scenarioEdits.get(player._id).set(field,assumed);
+                clearTimeout(estimateTimer);
+                estimateTimer = setTimeout(flushEstimates,450);
+            } catch { /* The campaign and this scenario may have different estimate limits. */ }
+        }
         kind.onchange = () => { toggle(); capture(); };
         first.control.oninput = second.control.oninput = capture;
         toggle();
-        row.append(legend, label, first.wrapper, second.wrapper, error,
-            actionButton('Apply ' + field.toUpperCase(), () => applyEstimates(player, field), !canEdit() || !player.alive));
-        row.disabled = !canEdit() || !player.alive;
+        row.append(legend,kind,first.wrapper,second.wrapper,meta,error);
+        row.disabled = !canEdit() || !player.alive || persistent && !intelligence.ready();
         return row;
     }
 
@@ -637,7 +743,11 @@
         const active = document.activeElement;
         const activeId = active?.id;
         const selection = active?.type === 'text' ? [active.selectionStart,active.selectionEnd,active.selectionDirection] : null;
-        draftSummary(player);
+        root.querySelectorAll('[data-plan-intel]').forEach(button=>
+            button.setAttribute('aria-pressed',String(button.dataset.planIntel===intelTab)));
+        text('plan-intel-context',review!==null || readonly ? 'Read-only estimates at this checkpoint.'
+            : canPersist(player) ? 'Manual estimates save automatically. Scenario values reflect your simulated actions.'
+            : 'Edits apply only to this scenario.');
         const inputs = player ? (intelTab === 'range' ? ['range'] : ['hp', 'ap', 'wood', 'metal']).map(field => fieldEditor(player, field)) : [];
         if (player && intelTab === 'range') {
             const current = bounds(player.stats.range);
@@ -653,6 +763,7 @@
             }, !canEdit()));
         }
         e('plan-fields').replaceChildren(...inputs);
+        updateIntelStatus(player);
         if (activeId?.startsWith('intel-')) {
             const replacement = e(activeId);
             replacement?.focus({ preventScroll: true });
@@ -731,6 +842,10 @@
         tab = value;
         root.querySelectorAll('[data-plan-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.planTab === tab)));
         root.querySelectorAll('[data-plan-pane]').forEach(panel => { panel.hidden = panel.dataset.planPane !== tab; });
+        if (tab==='intel' && plan && canPersist(subject()) && !intelligence.ready()) {
+            intelligence.load().then(()=>{ intelLoadError=''; if (plan) showIntel(); })
+                .catch(error=>{ intelLoadError=error.message; if (plan) updateIntelStatus(subject()); });
+        }
     }
 
     const updateDirectory = participantDirectory(e('plan-directory'), (player, inspect) => {
@@ -789,15 +904,18 @@
         const roundFilter = e('plan-arrow-round');
         options(roundFilter, [['', 'All rounds'], ...[...new Set(latest.events.map(event => event.round))].map(round => [round, 'R' + round])], roundFilter.value);
         e('plan-review-notice').hidden = review === null;
+        e('plan-checkpoint').disabled=false;
         e('plan-latest').disabled = review === null;
-        e('plan-name').readOnly = e('plan-notes').readOnly = !canEdit();
+        if (!readonly) e('plan-branch').disabled=working || branches.size>=20 || live.status==='terminated';
+        e('plan-notes').readOnly = !canEdit();
+        if (!readonly) e('plan-name').readOnly = !canEdit();
         const importButton=e('plan-import-intelligence');
         if (importButton) {
             importButton.hidden=!bopIntelligence.available(live);
             importButton.disabled=!canEdit();
         }
-        for (const id of ['plan-new', 'plan-save', 'plan-duplicate', 'plan-delete', 'plan-opening', 'plan-advance', 'plan-undo', 'plan-redo']) {
-            if (e(id)) e(id).disabled = !canEdit() || (id === 'plan-delete' && !plan.id) || (id === 'plan-undo' && !commands.length)
+        for (const id of ['plan-rename', 'plan-save', 'plan-duplicate', 'plan-delete', 'plan-opening', 'plan-advance', 'plan-undo', 'plan-redo']) {
+            if (e(id)) e(id).disabled = !canEdit() || (id === 'plan-undo' && !commands.length)
                 || (id === 'plan-redo' && !redo.length) || (id === 'plan-advance' && view.finished);
         }
         root.querySelectorAll('[data-plan-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.planMode === mode)));
@@ -841,19 +959,16 @@
         return response.status === 204 ? null : response.json();
     }
 
-    function drawSavedMenu() {
-        options(e('plan-select'), [['', 'Choose a saved plan'],
-            ...savedPlans.map(item => [item.id,item.name + ' · R' + item.round
-                + (live.epoch && item.epoch!==live.epoch ? ' · Earlier test epoch' : '')])],plan?.id || '');
-    }
     async function list() {
         savedPlans=await request(endpoint);
-        drawSavedMenu();
+        drawBranches();
     }
     async function save() {
         if (!canEdit()) return;
+        flushEstimates();
+        closeRename();
         working = true;
-        e('plan-save').disabled = true;
+        render(true);
         try {
             const saved = await request(endpoint + (plan.id ? '/' + plan.id : ''), plan.id ? 'PUT' : 'POST', {
                 schemaVersion: 2, name: plan.name, notes: plan.notes, baseline: plan.baseline, commands, parent: plan.parent,
@@ -862,13 +977,16 @@
             plan = saved;
             dirty = false;
             await list();
-            message(hasIntelDrafts() ? 'Saved applied estimates. Unapplied intelligence drafts remain local.' : live.controller ? 'Saved in your private sandbox plans.' : 'Saved. Enrolled observers can review this copy.');
-        } catch (error) { message(error.message); }
+            text('plan-management-status',live.controller ? 'Plan saved.' : 'Plan saved. Enrolled observers can review it.');
+        } catch (error) { text('plan-management-status',error.message); }
         finally { working = false; render(true); }
     }
 
     function fork(name, index) {
         if (readonly || working || branches.size>=20 || live.status==='terminated') return;
+        const atLatest=index===commands.length;
+        flushEstimates();
+        if (atLatest) index=commands.length;
         const history = commands.slice(0, index);
         const source = engine.replay(plan.baseline, history);
         addBranch({ baseline: plan.baseline, name, notes: plan.notes, commands: history,
@@ -918,8 +1036,14 @@
     e('plan-edit-actor').onclick = () => { intelId = actorId; switchTab('intel'); render(true); };
     e('plan-edit-target').onclick = () => { if (target()) { intelId = target()._id; switchTab('intel'); render(true); } };
     e('plan-act-selected').onclick = () => { if (target() && canEdit()) { chooseActor(target()._id); render(true); } };
-    e('plan-name').oninput = () => { if (canEdit()) { plan.name = e('plan-name').value; dirty = true; text('plan-meta', 'Unsaved changes'); drawBranches(); } };
-    e('plan-notes').oninput = () => { if (canEdit()) { plan.notes = e('plan-notes').value; dirty = true; text('plan-meta', 'Unsaved changes'); drawBranches(); } };
+    e('plan-notes').oninput = () => {
+        if (!canEdit()) return;
+        plan.notes = e('plan-notes').value;
+        dirty = true;
+        text('plan-meta',plan.name+' · Unsaved changes');
+        text('plan-management-status','');
+        drawBranches();
+    };
     root.addEventListener('keydown', event => {
         if (!canEdit()) return;
         if (event.key === 'Escape') { setMode('inspect'); return; }
@@ -928,11 +1052,37 @@
         if (modeKey) setMode(modeKey);
 
     });
-    boardControls(board, e('plan-map-tools'), () => view.size, () => actor()?.position, { readable: true });
+    boardControls(board, e('plan-map-tools'), () => view?.size ?? live?.size, () => view && actor()?.position, { readable: true });
 
     if (readonly) {
         setPlan(JSON.parse(e('saved-plan-data').textContent));
         return;
+    }
+
+    function closeRename() {
+        e('plan-rename-field').hidden=true;
+        e('plan-rename').setAttribute('aria-expanded','false');
+        e('plan-name').value=plan?.name || '';
+    }
+
+    function showEmpty() {
+        plan=latest=view=undefined;
+        commands=[];
+        dirty=false;
+        review=pending=null;
+        steps=[];
+        intelDrafts.clear();
+        intelErrors.clear();
+        closeRename();
+        e('plan-empty').hidden=false;
+        e('plan-board-layout').hidden=e('plan-dock').hidden=true;
+        for (const id of ['plan-round','plan-law-status','plan-meta','plan-drop-advisory','plan-acting-card']) text(id,'');
+        for (const action of ['rename','save','delete','undo','redo','advance','duplicate','branch','latest','checkpoint','import-intelligence']) {
+            e('plan-'+action).disabled=true;
+        }
+        e('plan-review-notice').hidden=true;
+        e('plan-checkpoint').replaceChildren();
+        drawBranches();
     }
 
     document.addEventListener('bop-live', event => {
@@ -941,7 +1091,7 @@
         const intelligenceChanged = bopIntelligence.available(current)!==bopIntelligence.available(live);
         live = current;
         if (plan && !root.hidden) {
-            if (namesChanged || intelligenceChanged) { render(false); return; }
+            if (namesChanged || intelligenceChanged) { render(true); return; }
             refreshDropAdvisory();
             text('plan-round', 'Live R' + live.roundNumber + ' · Baseline R' + plan.baseline.round
                 + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
@@ -949,17 +1099,21 @@
     });
     document.addEventListener('bop-portraits', () => { if (plan && !root.hidden) render(false); });
     e('planning-toggle').onclick = async () => {
+        flushEstimates();
         root.hidden = !root.hidden;
         e('live-workspace').hidden = !root.hidden;
         e('planning-toggle').textContent = root.hidden ? 'Open Planning' : 'Return to Live';
         e('planning-toggle').setAttribute('aria-pressed', String(!root.hidden));
         if (!root.hidden) {
-            if (!plan) await create('snapshot');
+            try { await list(); } catch (error) { text('plan-management-status',error.message); }
+            if (!opened) {
+                opened=true;
+                if (savedPlans.length) await openSaved(savedPlans[0].id);
+                else await create('snapshot');
+            }
             if (live.status === 'terminated') { dirty = false; message('This game was terminated. Saved plans remain available for review.'); }
-            try { await list(); } catch (error) { message(error.message); }
         }
     };
-    e('plan-new').onclick = () => newPlan('snapshot');
     e('plan-import-intelligence').onclick = importIntelligence;
     e('plan-opening').onclick = () => {
         const self = live.players.find(player=>player.user_id)?._id;
@@ -972,31 +1126,82 @@
     e('plan-undo').onclick = () => sync('undo');
     e('plan-redo').onclick = () => sync('redo');
     e('plan-save').onclick = save;
+    e('plan-rename').onclick = () => {
+        if (!canEdit()) return;
+        if (!e('plan-rename-field').hidden) return closeRename();
+        e('plan-rename-field').hidden=false;
+        e('plan-rename').setAttribute('aria-expanded','true');
+        e('plan-name').value=plan.name;
+        e('plan-name').focus();
+        e('plan-name').select();
+    };
+    e('plan-name').oninput = () => {
+        const value=e('plan-name').value.trim();
+        if (!canEdit() || !value || value===plan.name) return;
+        plan.name=value;
+        dirty=true;
+        text('plan-meta',plan.name+' · Unsaved changes');
+        text('plan-management-status','');
+        drawBranches();
+    };
+    e('plan-name').onblur=closeRename;
+    e('plan-name').onkeydown = event => {
+        if (event.key!=='Enter' && event.key!=='Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeRename();
+        e('plan-rename').focus();
+    };
+    document.addEventListener('keydown',event=>{
+        if (root.hidden || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase()!=='s') return;
+        event.preventDefault();
+        save();
+    });
     e('plan-branch').onclick = () => fork(plan.name.slice(0, 68) + ' · branch', checkpoint());
     e('plan-duplicate').onclick = () => fork(plan.name.slice(0, 68) + ' · copy', commands.length);
-    e('plan-select').onchange = async event => {
-        const id = event.target.value;
-        if (!id || working) return drawSavedMenu();
-        const existing = [...branches].find(([key,entry])=>(key===branchId ? plan.id : entry.plan?.id)===id);
+    async function openSaved(id) {
+        if (working) return;
+        const existing = [...branches].find(([key,entry])=>(key===branchId ? plan?.id : entry.plan?.id)===id);
         if (existing) return openBranch(existing[0]);
         if (branches.size>=20) return message('At most 20 branch tabs can be open in this session.');
+        flushEstimates();
         working=true;
         try { addBranch(await request(endpoint + '/' + id),false); }
-        catch (error) { message(error.message); }
-        finally { working=false; render(true); }
-    };
+        catch (error) { text('plan-management-status',error.message); }
+        finally {
+            working=false;
+            if (plan) render(true);
+            else {
+                showEmpty();
+                e('plan-opening').disabled=live.status==='terminated';
+            }
+        }
+    }
     e('plan-delete').onclick = async () => {
-        if (!canEdit() || !plan.id || !confirm('Delete this saved plan? Its saved branches will remain.')) return;
+        if (!canEdit() || !confirm('Delete “'+plan.name+'”?')) return;
+        flushEstimates();
+        const removed=plan;
+        const ids=[...branches.keys()];
+        const index=ids.indexOf(branchId);
+        const next=ids[index+1] ?? ids[index-1];
+        working=true;
+        e('plan-delete').disabled=true;
         try {
-            await request(endpoint + '/' + plan.id, 'DELETE', { revision: plan.revision });
+            if (removed.id) await request(endpoint + '/' + removed.id, 'DELETE', { revision: removed.revision });
             branches.delete(branchId);
             branchId=undefined;
-            if (branches.size) openBranch(branches.keys().next().value);
-            else await create('snapshot');
-            await list();
-            message('Saved plan deleted.');
-        } catch (error) { message(error.message); }
+            savedPlans=savedPlans.filter(item=>item.id!==removed.id);
+            working=false;
+            if (next!==undefined) openBranch(next);
+            else showEmpty();
+            text('plan-management-status','Plan deleted.');
+        } catch (error) {
+            text('plan-management-status',error.message);
+        } finally {
+            working=false;
+            if (plan) render(true);
+        }
     };
-    window.addEventListener('beforeunload', event => { if (dirty || hasIntelDrafts() || pending || steps.length || [...branches.values()].some(entry=>entry.dirty || entry.pending
+    window.addEventListener('beforeunload', event => { if (dirty || intelligence.pending() || scenarioEdits.size || hasIntelDrafts() || pending || steps.length || [...branches.values()].some(entry=>entry.dirty || entry.pending
         || entry.steps?.length || [...(entry.edits?.values() || [])].some(group=>group.size))) { event.preventDefault(); event.returnValue = ''; } });
 })();

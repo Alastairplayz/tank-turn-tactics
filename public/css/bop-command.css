@@ -155,13 +155,18 @@ body.bop-command, body.bop-observer-command {
     .bop-command #sandbox-console [aria-label="Sandbox test groups"] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
     .bop-command #sandbox-console [data-test-tab] { margin:0; }
 }
-.bop-command #intel-live-player { width:100%; }
-.bop-command #intel-live-editor > summary { box-sizing:border-box; min-height:44px; padding-block:.65rem; cursor:pointer; }
-.bop-command #intel-live-editor > [aria-disabled=true] { opacity:.65; cursor:default; }
-.bop-command #intel-live-form fieldset {
-    display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:0 0 .45rem; min-width:0;
+.planning-workspace :is(#plan-board-layout,#plan-dock,#plan-rename-field)[hidden] { display:none; }
+.planning-workspace :is(#plan-management-status,#plan-intel-status,.plan-estimate small):empty { display:none; }
+.planning-workspace #plan-branches button { max-width:100%; overflow-wrap:anywhere; }
+.planning-workspace #plan-rename-field:not([hidden]) { flex-basis:100%; }
+.planning-workspace #plan-name { max-width:100%; box-sizing:border-box; }
+.planning-workspace .plan-estimate { display:flex; gap:.35rem; align-items:center; flex-wrap:wrap; min-width:0; }
+.planning-workspace .plan-estimate legend { overflow-wrap:anywhere; }
+.planning-workspace .plan-estimate-number:not([hidden]) { display:inline-flex; align-items:center; gap:.25rem; }
+.planning-workspace .plan-estimate-number input { width:3.5rem; min-width:0; box-sizing:border-box; }
+.planning-workspace .plan-estimate-number button { min-width:2.25rem; padding-inline:.3rem; margin:0; }
+.planning-workspace .plan-estimate small { flex-basis:100%; }
+@media (max-width:850px) {
+    .planning-workspace :is(.plan-estimate-number button,.plan-tools button,#plan-branches button) { min-height:44px; }
+    .planning-workspace .plan-estimate-number button { min-width:44px; }
 }
-.bop-command #intel-live-form label:not([hidden]) { display:flex; align-items:center; gap:.35rem; min-width:0; }
-.bop-command #intel-live-form input { width:4.75rem; max-width:100%; box-sizing:border-box; }
-.bop-command :is(#intel-live-player, #intel-live-form button, #intel-live-form select, #intel-live-form input) { min-height:44px; }
-.bop-command :is(#intel-live-status, #intel-live-drafts, #intel-live-feedback):empty { display:none; }

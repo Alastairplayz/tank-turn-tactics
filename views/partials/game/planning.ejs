@@ -8,32 +8,38 @@
         <% if (!readonlyPlan) { %>
         <nav id="plan-branches" class="workspace-tabs" aria-label="Plan branches"></nav>
         <div class="plan-tools">
+            <button type="button" id="plan-rename" aria-expanded="false" aria-controls="plan-rename-field">Rename</button>
             <button type="button" id="plan-save">Save</button>
+            <button type="button" id="plan-delete">Delete</button>
+            <label id="plan-rename-field" hidden>Plan name <input id="plan-name" maxlength="80"></label>
             <button type="button" id="plan-undo">Undo</button>
             <button type="button" id="plan-advance">Next round</button>
-            <button type="button" id="plan-import-intelligence" hidden>Import latest intelligence</button>
             <details>
                 <summary>More plan actions</summary>
-                <label>Saved plans <select id="plan-select"><option value="">Choose a saved plan</option></select></label>
-                <button type="button" id="plan-new">New snapshot</button>
                 <button type="button" id="plan-duplicate">Duplicate</button>
-                <button type="button" id="plan-delete">Delete</button>
                 <button type="button" id="plan-redo">Redo</button>
+                <button type="button" id="plan-import-intelligence" hidden>Import latest intelligence</button>
+                <button type="button" id="plan-opening">New opening baseline</button>
+                <details id="plan-timeline">
+                    <summary>Timeline and branching</summary>
+                    <label>Checkpoint <select id="plan-checkpoint"></select></label>
+                    <button type="button" id="plan-latest">Return to latest</button>
+                    <button type="button" id="plan-branch">Branch from here</button>
+                </details>
             </details>
         </div>
-        <% } %>
+        <p id="plan-empty" role="status" hidden>Create a new plan or open a saved plan.</p>
+        <p id="plan-management-status" role="status"></p>
+        <% } else { %>
         <details>
             <summary>Timeline</summary>
             <label>Checkpoint <select id="plan-checkpoint"></select></label>
             <button type="button" id="plan-latest">Return to latest</button>
-            <% if (!readonlyPlan) { %>
-            <button type="button" id="plan-branch">Branch from here</button>
-            <button type="button" id="plan-opening">New opening baseline</button>
-            <% } %>
         </details>
+        <% } %>
         <p id="plan-review-notice" role="status" hidden>Historical checkpoint · read-only</p>
     </header>
-    <div class="bop-layout">
+    <div class="bop-layout" id="plan-board-layout">
         <section aria-label="Planning map">
             <%- include('directory.ejs', { directoryId: 'plan-directory' }) %>
             <div class="map-toolbar" id="plan-map-tools">
@@ -100,26 +106,24 @@
             </section>
             <section class="bop-panel" data-plan-pane="intel" hidden>
                 <h2>Intelligence</h2>
-                <p>Intervals are independent possible values within this plan. They do not predict actual actions. Enrolled observers can review explicitly saved plans.</p>
+                <p id="plan-intel-context"></p>
                 <label>Edit player <select id="plan-intel-actor"></select></label>
                 <div class="workspace-tabs">
                     <button type="button" data-plan-intel="reserves" aria-pressed="true">Intelligence estimates</button>
                     <button type="button" data-plan-intel="range" aria-pressed="false">Upgrades</button>
                 </div>
-                <p id="plan-draft-status" role="status"></p>
-                <button type="button" id="plan-apply-estimates">Apply estimates</button>
+                <small id="plan-intel-status" role="status"></small>
                 <div id="plan-fields"></div>
                 <div id="plan-edit-extras"></div>
             </section>
             <section class="bop-panel" data-plan-pane="history" hidden>
-                <label>Plan name <input id="plan-name" maxlength="80"></label>
                 <label>Private plan notes <textarea id="plan-notes" maxlength="4000" rows="3"></textarea></label>
                 <div id="plan-history"></div>
             </section>
         </aside>
     </div>
     <% if (!readonlyPlan) { %>
-    <nav class="command-dock" aria-label="Mobile planning controls">
+    <nav class="command-dock" id="plan-dock" aria-label="Mobile planning controls">
         <div><span id="plan-mobile-selected"></span><button type="button" data-plan-jump="map">Map</button><button type="button" data-plan-jump="orders">Orders</button></div>
         <div class="mode-buttons">
             <% for (const mode of ['move', 'attack', 'transferBundle']) { %>
