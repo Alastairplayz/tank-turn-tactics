@@ -1,5 +1,6 @@
 const Game = require('../../models/GameModel');
 const BopPlan = require('../../models/BopPlan');
+const BopIntelligence = require('../../models/BopIntelligence');
 const { VERSION } = require('./store');
 const { GameError } = require('./map');
 
@@ -17,6 +18,7 @@ function deletionKind(game, user, administrator) {
 async function finishDeletion(id, session) {
     const options = session ? { session } : {};
     await BopPlan.deleteMany({ game: id }, options);
+    await BopIntelligence.deleteMany({ game: id }, options);
     await Game.deleteOne({ _id: id, ruleset: VERSION, deletion: { $exists: true } }, options);
 }
 
