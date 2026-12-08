@@ -189,7 +189,6 @@ body > footer { position: static; background: none; }
 .bop-map .collect-ready { box-shadow: inset 0 0 0 2px #d7e6a1; }
 .bop-map .collection { outline: 1px dashed #f3cf89; outline-offset: -3px; }
 .bop-map .possible-attack { border: 2px dashed #ffc492; }
-.bop-map .blocked { background-image: repeating-linear-gradient(135deg, transparent 0 7px, #1a101455 8px 9px); }
 .bop-map .annotation::after { content: '⚑'; position: absolute; top: 0; left: 1px; color: #ffe7a6; z-index: 2; pointer-events: none; }
 .bop-map .suspected::after { content: '?◇'; }
 .command-arrows { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: visible; }

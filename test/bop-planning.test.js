@@ -99,6 +99,7 @@ test('conditional bundle narrows all costs in a single transition or changes not
 test('conditional range and HP outcomes fork without changing enemy secrets or live state', () => {
     const game = dto();
     game.players[1].position = tile(3,0);
+    game.players[2].position = tile(2,0);
     const initial = planner.baseline(game);
     const steps = [set(A,'range',interval(2,4)), set(B,'hp',interval(1,3)), set(B,'wood',exact(2)),
         { type:'fort', tile:tile(3,0), value:0 }];
@@ -109,6 +110,12 @@ test('conditional range and HP outcomes fork without changing enemy secrets or l
     const killed = obtain(start, { ...shot, outcome:'eliminate' });
     expect(bound(survives,A,'range')).toEqual([3,4]);
     expect(bound(survives,B,'hp')).toEqual([1,2]);
+    expect(planner.find(survives,C)).toEqual(planner.find(start,C));
+    expect(bound(survives,A,'ap')).toEqual([10-game.settings.attackCost,10-game.settings.attackCost]);
+    const stored = JSON.parse(JSON.stringify({schemaVersion:2,name:'Existing scenario',notes:'',baseline:initial,commands:steps,parent:null}));
+    const roster = {bop:{players:game.players.map(player=>({id:player._id,user:player.user_id,name:player.name}))}};
+    const loaded = validatePlan(stored,roster,'alice');
+    expect(planner.replay(loaded.baseline,[...loaded.commands,{...shot,outcome:'survive'}])).toEqual(survives);
     expect(bound(killed,B,'hp')).toEqual([0,0]);
     expect(bound(killed,B,'ap')).toEqual([0,0]);
     expect(killed.loot[0].wood.value).toBe(2);
@@ -156,7 +163,6 @@ test('new progressive prices and atomic live bundle preserve old fallback and pu
             { id:B,user:'bob',position:tile(2,0),hp:3,ap:1,wood:0,metal:0,range:2 },
             { id:C,user:'c',position:tile(1,0),hp:3,ap:1,wood:0,metal:0,range:2 }
         ] };
-    expect(() => perform(state,'alice',{ action:'attack',target:B,amount:1 })).toThrow(/line of fire/);
     for (const amounts of [{ap:1,wood:6},{ap:0},{ap:-1},{ap:1.1},{wrong:1}]) {
         expect(() => perform(state,'alice',{ action:'transferBundle',target:B,amounts })).toThrow();
         expect(state.players[0]).toMatchObject({ ap:8,wood:5,metal:3 });

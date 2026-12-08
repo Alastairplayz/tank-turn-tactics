@@ -120,6 +120,35 @@ test('attack requires AP, spends declared overkill, and fortification absorbs ex
     expect(a.ap).toBe(3);
 });
 
+test.each([
+    ['straight through multiple living units',location(3,2),[location(1,2),location(2,2)],false],
+    ['diagonally through a living unit',location(2,2),[location(1,1)],false],
+    ['through a defeated unit',location(3,0),[location(1,0)],true]
+])('attack reaches only its target %s', (_label, target, occupants, defeated) => {
+    const {state,a,b} = fixture(location(0,occupants.length>1 ? target.y : 0),target);
+    const intervening = occupants.map((position,index)=>({ ...structuredClone(b), id:'intervening-'+index,
+        user:'other-'+index,position,hp:defeated ? 0 : 3,ap:7,wood:2,metal:3 }));
+    state.players.push(...intervening);
+    a.range = 3;
+    const snapshot = structuredClone(intervening);
+    const hp = b.hp;
+    a.ap = 0;
+    const attack = {action:'attack',target:b.id,amount:1};
+    expect(()=>perform(state,'a',attack)).toThrow(/AP/);
+    a.ap = 6;
+    expect(()=>perform(state,'a',{...attack,target:a.id})).toThrow(/another living/);
+    if (defeated) expect(()=>perform(state,'a',{...attack,target:intervening[0].id})).toThrow(/another living/);
+    else if (occupants.length>1) expect(()=>perform(state,'a',{action:'move',path:[occupants[0]]})).toThrow(/occupies/i);
+    council.initialize(state,council.policy({events:false},true));
+    state.council.active = {bill:'disarm',expires:1};
+    expect(()=>perform(state,'a',attack)).toThrow(/out of range/);
+    delete state.council.active;
+    perform(state,'a',attack);
+    expect(a.ap).toBe(6-state.settings.attackCost);
+    expect(b.hp).toBe(hp-state.settings.attackDamage);
+    expect(intervening).toEqual(snapshot);
+});
+
 test('heal and range caps apply and mountain reach increases Give reach', () => {
     const { state, a, b } = fixture(location(1, 0), location(4, 0));
     a.ap = 6;
@@ -237,7 +266,6 @@ test.each(['transfer', 'transferBundle'])('Give reach for %s follows movement, u
     expect(() => give()).toThrow(/out of range/);
     perform(state, 'a', { action: 'upgrade' });
     expect(effectiveRange(state, a)).toBe(3);
-    expect(() => perform(state, 'a', { action: 'attack', target: b.id, amount: 1 })).toThrow(/blocks the line of fire/i);
     give();
     expect(b.ap).toBe(previous + 3 + state.settings.apIncome);
     state.council.active = { bill: 'disarm', expires: state.roundNumber + 1 };
