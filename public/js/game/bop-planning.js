@@ -59,6 +59,7 @@
     }
 
     function message(value = '') { text('plan-status', value); }
+    const eventLabel = event => event.type==='importIntelligence' ? 'Imported Live intelligence' : event.type;
 
     function options(node, choices, selectedValue) {
         node.replaceChildren(...choices.map(([value, label]) => {
@@ -164,17 +165,53 @@
         render(true);
     }
 
-    function create(stage) {
+    function roundWarning(entries,currentRound,planningRound) {
+        const rounds=[...new Set(entries.flatMap(record=>Object.keys(record.values)
+            .map(field=>record.fieldRounds?.[field] ?? record.round)))]
+            .filter(round=>round!==currentRound || round!==planningRound).sort((a,b)=>a-b);
+        if (!rounds.length) return '';
+        return 'Estimates recorded in round '+rounds.join(', ')+' · Live round '+currentRound
+            +(planningRound===currentRound ? '' : ' · scenario round '+planningRound)+'.';
+    }
+
+    async function create(stage) {
+        if (working) return;
+        let records=[], warning='';
+        if (stage==='snapshot' && bopIntelligence.available(live)) {
+            working=true;
+            try { ({records}=await bopIntelligence.read(live)); }
+            catch { warning='Saved intelligence was unavailable. Import it later or create another snapshot.'; }
+            finally { working=false; }
+            if (!bopIntelligence.available(live)) records=[];
+        }
         const baseline = engine.baseline(live,stage,live.controller ? (
             live.players.find(player=>player.fictional && player._id===e('sandbox-actor')?.value)
-            || live.players.find(player=>player.fictional && player.alive) || live.players.find(player=>player.fictional))?._id : undefined);
+            || live.players.find(player=>player.fictional && player.alive) || live.players.find(player=>player.fictional))?._id : undefined,records);
         addBranch({ name: stage === 'opening' ? (live.opening ? 'Opening plan' : 'Starting stats on current positions') : 'New snapshot',
             notes: '', commands: [], baseline, parent: null }, true);
+        message(warning || roundWarning(engine.intelligenceEntries(baseline,records,live),live.roundNumber,baseline.round));
     }
 
     function newPlan(stage) {
         if (!canEdit() || branches.size>=20) return;
         create(stage);
+    }
+
+    async function importIntelligence() {
+        if (!canEdit() || !bopIntelligence.available(live)) return;
+        working=true;
+        let data;
+        try { data=await bopIntelligence.read(live); }
+        catch (error) { message(error.message); return; }
+        finally { working=false; render(false); }
+        if (!bopIntelligence.available(live)) return;
+        const entries=engine.intelligenceEntries(latest,data.records,live);
+        if (!entries.length) { message('No saved estimates apply to participants in this scenario.'); return; }
+        const warning=roundWarning(entries,data.round,latest.round);
+        if (warning && !confirm(warning+' Import at the current scenario checkpoint?')) return;
+        if (apply({type:'importIntelligence',entries})) {
+            message('Intelligence imported at checkpoint '+latest.checkpoint+'. '+warning);
+        }
     }
 
     function checkpoint() {
@@ -749,12 +786,17 @@
         options(e('plan-actor'), actors, actorId);
         options(e('plan-intel-actor'), actors, intelId);
         options(e('plan-checkpoint'), [[0, 'Baseline R' + plan.baseline.round], ...latest.events.map(event =>
-            [event.checkpoint, 'R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type])], checkpoint());
+            [event.checkpoint, 'R' + event.round + ' · #' + event.checkpoint + ' · ' + eventLabel(event)])], checkpoint());
         const roundFilter = e('plan-arrow-round');
         options(roundFilter, [['', 'All rounds'], ...[...new Set(latest.events.map(event => event.round))].map(round => [round, 'R' + round])], roundFilter.value);
         e('plan-review-notice').hidden = review === null;
         e('plan-latest').disabled = review === null;
         e('plan-name').readOnly = e('plan-notes').readOnly = !canEdit();
+        const importButton=e('plan-import-intelligence');
+        if (importButton) {
+            importButton.hidden=!bopIntelligence.available(live);
+            importButton.disabled=!canEdit();
+        }
         for (const id of ['plan-new', 'plan-save', 'plan-duplicate', 'plan-delete', 'plan-opening', 'plan-advance', 'plan-undo', 'plan-redo']) {
             if (e(id)) e(id).disabled = !canEdit() || (id === 'plan-delete' && !plan.id) || (id === 'plan-undo' && !commands.length)
                 || (id === 'plan-redo' && !redo.length) || (id === 'plan-advance' && view.finished);
@@ -767,7 +809,7 @@
         e('plan-edit-target').disabled = !target();
         e('plan-act-selected').disabled = !target() || !canEdit();
         const log = view.events.slice().reverse().map(event => {
-            const button = actionButton('R' + event.round + ' · #' + event.checkpoint + ' · ' + event.type
+            const button = actionButton('R' + event.round + ' · #' + event.checkpoint + ' · ' + eventLabel(event)
                 + (event.assumptions?.length ? ' · ' + event.assumptions.map(item => item.field + ' ' + describe(item.value, true)).join(', ') : ''),
                 () => { highlighted = event.checkpoint; drawOrders(true); });
             if (!event.steps?.length) return button;
@@ -897,9 +939,10 @@
     document.addEventListener('bop-live', event => {
         const current = event.detail;
         const namesChanged = live && current.players.some((player,index)=>player.name!==live.players[index]?.name);
+        const intelligenceChanged = bopIntelligence.available(current)!==bopIntelligence.available(live);
         live = current;
         if (plan && !root.hidden) {
-            if (namesChanged) { render(false); return; }
+            if (namesChanged || intelligenceChanged) { render(false); return; }
             refreshDropAdvisory();
             text('plan-round', 'Live R' + live.roundNumber + ' · Baseline R' + plan.baseline.round
                 + ' · Projected R' + latest.round + (review !== null ? ' · Reviewing R' + view.round : ' · +' + (latest.round - plan.baseline.round) + ' rounds'));
@@ -912,12 +955,13 @@
         e('planning-toggle').textContent = root.hidden ? 'Open Planning' : 'Return to Live';
         e('planning-toggle').setAttribute('aria-pressed', String(!root.hidden));
         if (!root.hidden) {
-            if (!plan) create('snapshot');
+            if (!plan) await create('snapshot');
             if (live.status === 'terminated') { dirty = false; message('This game was terminated. Saved plans remain available for review.'); }
             try { await list(); } catch (error) { message(error.message); }
         }
     };
     e('plan-new').onclick = () => newPlan('snapshot');
+    e('plan-import-intelligence').onclick = importIntelligence;
     e('plan-opening').onclick = () => {
         const self = live.players.find(player=>player.user_id)?._id;
         if (live.opening && self && !live.opening.players.some(actor=>actor.id===self)) {
@@ -949,7 +993,7 @@
             branches.delete(branchId);
             branchId=undefined;
             if (branches.size) openBranch(branches.keys().next().value);
-            else create('snapshot');
+            else await create('snapshot');
             await list();
             message('Saved plan deleted.');
         } catch (error) { message(error.message); }

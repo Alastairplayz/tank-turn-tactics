@@ -1236,6 +1236,7 @@ test('existing lobby offers private late admission and Live queues without recre
     expect((await owner(admission,'POST',approval)).status).toBe(409);
     expect((await guest(path+'/premove')).status).toBe(404);
     expect((await guest(path+'/plans')).status).toBe(404);
+    expect((await guest(path+'/intelligence')).status).toBe(404);
     expect((await guest(invitation+'&error=late')).text).toContain('request is approved');
     expect((await outsider('/game/player','POST',{gameId:game.inviteCode,lateAction:'cancel',entryId:id})).location).toMatch(/error=late/);
     expect((await outsider('/game/player','POST',{gameId:game.inviteCode,displayName:'Applicant two'})).location).toMatch(/error=late/);
@@ -1249,6 +1250,9 @@ test('existing lobby offers private late admission and Live queues without recre
     expect(open.status).toBe(200);
     expect((await guest(invitation+'&error=late')).location).toBe('/play?game='+game.id);
     expect((await guest(path)).json().players.find(actor=>actor.user_id===applicant.id).ap).toBe(1);
+    const deployed=(await owner(path)).json().players.find(actor=>actor.name==='Applicant one');
+    expect((await owner(path+'/intelligence/'+deployed._id,'PUT',{version:0,values:{ap:{kind:'unknown'}}})).status).toBe(200);
+    expect((await guest(path+'/intelligence')).json().records).toEqual([]);
     const grace=(await owner(path+'/premove')).json();
     expect((await owner(path)).json().players.find(actor=>actor.user_id===host.id).position).toEqual(coords[0]);
     const now=jest.spyOn(Date,'now').mockReturnValue(grace.queue.dueAt);
@@ -1275,6 +1279,81 @@ async function moderationGame({name,creator,display,guest,guestName,lobby=false}
     return Game.createWithInviteCode({name,creator_id:creator.id,ruleset:VERSION,bop:state,hasStarted:!lobby,
         startedAt:lobby?undefined:new Date(now),size:{width:8,height:8}});
 }
+
+test('intelligence is private, revision safe and independent of campaign state and saved plans', async()=>{
+    const planner = require('../public/js/game-engine/bop-planner');
+    const [owner,peer,observer] = await Promise.all(['intel-owner','intel-peer','intel-observer']
+        .map((name,index)=>createUser(name+'@example.test','integration-test-password',index===2)));
+    const a=client(),b=client(),staff=client(),device=client(),anonymous=client();
+    await Promise.all([[a,owner],[device,owner],[b,peer],[staff,observer]].map(([browser,user])=>signIn(browser,user.email)));
+    const fixture={creator:owner,display:'Owner',guest:peer,guestName:'Peer'};
+    const [game,other,lobby]=await Promise.all([
+        moderationGame({...fixture,name:'Existing closed campaign'}),
+        moderationGame({...fixture,name:'Separate campaign'}),
+        moderationGame({...fixture,name:'Existing lobby',lobby:true})
+    ]);
+    const path='/game/'+game.id;
+    const url=path+'/intelligence';
+    const target=game.bop.players[1].id;
+    const save=(browser,version,values,csrf=true)=>browser(url+'/'+target,'PUT',{version,values},csrf);
+    const initial=(await a(path)).json();
+    expect(initial.daily.open).toBe(false);
+    expect(initial.players[1]).not.toHaveProperty('hp');
+    expect((await a(url)).json()).toMatchObject({round:0,records:[]});
+    expect((await anonymous(url)).status).toBe(401);
+    expect((await staff(url)).status).toBe(404);
+    expect((await a('/game/'+lobby.id+'/intelligence')).status).toBe(404);
+    expect((await a(url+'/'+other.bop.players[1].id,'PUT',{version:0,values:{}})).status).toBe(404);
+    expect((await save(a,0,{ap:{kind:'exact',value:4}},false)).status).toBe(403);
+    for (const invalid of [{hp:{kind:'exact',value:0}},{range:{kind:'exact',value:99}},
+        {ap:{kind:'interval',min:5,max:3}},{wood:{kind:'exact',value:1.5}},
+        {hp:{kind:'unknown',value:1}},{metal:{kind:'unknown',source:'observed'}},{shield:{kind:'unknown'}},
+        {ap:4},null]) expect((await save(a,0,invalid)).status).toBe(400);
+    const values={hp:{kind:'exact',value:2},ap:{kind:'interval',min:3,max:6},range:{kind:'exact',value:3},wood:{kind:'unknown'}};
+    const created=await save(a,0,values);
+    expect(created.status).toBe(200);
+    expect(created.json()).toMatchObject({target,version:1,round:0,values,updatedAt:expect.any(String)});
+    const read=await device(url);
+    expect(read.headers['cache-control']).toBe('no-store');
+    expect(read.json().records).toEqual([created.json()]);
+    expect((await b(url)).json().records).toEqual([]);
+    expect((await a('/game/'+other.id+'/intelligence')).json().records).toEqual([]);
+    expect((await a(path)).json()).toMatchObject({revision:initial.revision,players:initial.players});
+    const original={schemaVersion:2,name:'Existing scenario',notes:'',baseline:planner.baseline(initial),commands:[{type:'advance'}],parent:null};
+    const saved=(await a(path+'/plans','POST',original)).json();
+    const commands=[...saved.commands,{type:'importIntelligence',entries:[{target,round:0,values}]}];
+    const updated=await a(path+'/plans/'+saved.id,'PUT',{...original,baseline:saved.baseline,commands,revision:saved.revision});
+    expect(updated.status).toBe(200);
+    expect(updated.json()).toMatchObject({checkpoint:2,baseline:saved.baseline,commands});
+    expect((await a(url)).json().records).toEqual([created.json()]);
+
+    await staff('/admin/security/reauthenticate','POST',{password:'integration-test-password'});
+    expect((await staff('/admin/security/games/'+game.id+'/players/'+target+'/name','POST',{
+        operation:'rename',name:'Renamed peer',expectedName:'Peer',revision:initial.revision,confirm:true
+    })).status).toBe(200);
+    expect((await a(url)).json().records).toEqual([created.json()]);
+    await Game.updateOne({_id:game.id},{$set:{'bop.roundNumber':1}});
+    const concurrent=await Promise.all([save(a,1,{hp:values.hp,metal:{kind:'exact',value:7}}),
+        save(device,1,{hp:values.hp,metal:{kind:'exact',value:9}})]);
+    expect(concurrent.map(result=>result.status).sort()).toEqual([200,409]);
+    const winning=concurrent.find(result=>result.status===200).json();
+    expect(winning).toMatchObject({round:1,fieldUpdates:{hp:created.json().fieldUpdates.hp,metal:{round:1}}});
+    expect((await a(url)).json().records).toEqual([winning]);
+    expect((await a(url+'/'+initial.players[0]._id,'PUT',{version:0,values:{ap:{kind:'exact',value:42}}})).status).toBe(200);
+    expect((await save(a,2,{})).json()).toMatchObject({target,version:3,values:{}});
+    expect((await save(device,0,values)).status).toBe(409);
+    expect((await a(url)).json().records.find(record=>record.target===initial.players[0]._id).values.ap.value).toBe(42);
+    expect((await a('/auth/logout','POST',{})).status).toBe(302);
+    expect((await a(url)).status).toBe(401);
+    await signIn(a,owner.email);
+    expect((await a(url)).json().records).toHaveLength(2);
+
+    // A juror keeps their pre-existing Planning access, with neither read nor write access to private intelligence.
+    await Game.updateOne({_id:game.id},{$set:{'bop.players.0.hp':0}});
+    expect((await a(url)).status).toBe(404);
+    expect((await save(a,3,values)).status).toBe(404);
+    expect((await a(path+'/plans/'+saved.id)).status).toBe(200);
+});
 
 test('account search uses literal per-member names before pagination and keeps the directory private', async()=>{
     const [admin,host,first,second,none] = await Promise.all(['search-admin','search-host','search-first','search-second','search-alone']

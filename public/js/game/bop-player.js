@@ -212,6 +212,7 @@
         });
         section.querySelectorAll('[data-live-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.liveTab === value)));
         if (value === 'council' || value === 'victory') syncPolitics();
+        if (value === 'intelligence') bopIntelligence.refresh();
     }
     function appendStep(tile) {
         if (busy || !self().position || (!canQueue() && (stateReason() || queueDraft !== null))) return false;
@@ -605,8 +606,10 @@
         juror = nextJuror;
         section.classList.toggle('council-juror', juror);
         for (const tab of section.querySelectorAll('[data-live-tab],#live-map-tools [aria-label="Highlight industry on map"]')) {
-            tab.hidden = juror && !['controls','council'].includes(tab.dataset.liveTab);
+            tab.hidden = tab.dataset.liveTab==='intelligence' ? juror || !bopIntelligence.available(game)
+                : juror && !['controls','council'].includes(tab.dataset.liveTab);
         }
+        if (currentPane==='intelligence' && !bopIntelligence.available(game)) showTab('orders');
         e('juror-map-title').hidden = e('juror-jump').hidden = !juror;
         e('juror-tile').hidden = !juror;
         if (juror) {
