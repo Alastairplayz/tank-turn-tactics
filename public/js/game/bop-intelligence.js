@@ -89,7 +89,9 @@ const bopIntelligence = (() => {
         for (const field of fields) {
             const row=document.createElement('fieldset');
             const legend=document.createElement('legend');
-            legend.textContent=labels[field];
+            const last=record?.fieldUpdates?.[field];
+            legend.textContent=labels[field]+(last ? ' · updated round '+last.round : '');
+            if (last) legend.title=new Date(last.updatedAt).toLocaleString();
             const type=document.createElement('select');
             type.name=field;
             type.setAttribute('aria-label',labels[field]+' estimate type');

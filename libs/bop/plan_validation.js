@@ -217,9 +217,14 @@ function validatePlan(body, game, owner, controller = false, historical) {
             check(Array.isArray(command.entries) && command.entries.length>0
                 && command.entries.length<initial.players.length,'Select valid intelligence import entries.');
             const entries = command.entries.map(record=>{
-                object(record,['target','round','values'],'intelligence import entry');
+                object(record,['target','round','values','fieldRounds'],'intelligence import entry');
                 check(typeof record.target==='string' && ID.test(record.target) && integer(record.round),'Invalid intelligence source.');
-                return {...record,values:estimateValues(record.values,initial.settings)};
+                const values=estimateValues(record.values,initial.settings);
+                if (record.fieldRounds!==undefined) {
+                    object(record.fieldRounds,Object.keys(values),'intelligence field rounds');
+                    check(Object.values(record.fieldRounds).every(round=>integer(round)),'Invalid intelligence field round.');
+                }
+                return {...record,values};
             });
             return { ...command,entries };
         }

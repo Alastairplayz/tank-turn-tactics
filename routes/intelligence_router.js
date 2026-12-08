@@ -19,8 +19,9 @@ async function scope(req) {
     return { owner,game,campaign:campaign.bop };
 }
 
-const recordFields = 'target version round updatedAt values -_id';
-const entry = ({ target,version,round,updatedAt,values }) => ({target,version,round,updatedAt,values});
+const recordFields = 'target version round updatedAt values fieldUpdates -_id';
+const entry = ({ target,version,round,updatedAt,values,fieldUpdates }) => ({target,version,round,updatedAt,values,fieldUpdates});
+const conflict = () => new GameError('Intelligence changed in another session. Reload to review the saved values.',409);
 
 router.get('/',guarded(async(req,res)=>{
     const { owner,game,campaign } = await scope(req);
@@ -40,16 +41,24 @@ router.put('/:target',quota('intelligence-write',120,3600000),guarded(async(req,
     }
     const fields = estimateValues(values,campaign.settings);
     const _id = [game,owner,target].join(':');
-    const next = { target,version:version+1,round:campaign.roundNumber,updatedAt:new Date(),values:fields };
+    const match = {_id,owner,game,version};
+    const previous = version===0 ? null : await BopIntelligence.findOne(match).select(recordFields).lean();
+    if (version!==0 && !previous) throw conflict();
+    const metadata = {round:campaign.roundNumber,updatedAt:new Date()};
+    const fieldUpdates = Object.fromEntries(Object.entries(fields).map(([field,value])=>{
+        const unchanged = previous && JSON.stringify(previous.values[field])===JSON.stringify(value);
+        return [field,unchanged ? previous.fieldUpdates?.[field] ?? {round:previous.round,updatedAt:previous.updatedAt} : metadata];
+    }));
+    const next = {target,version:version+1,...metadata,values:fields,fieldUpdates};
     try {
         if (version===0) await BopIntelligence.create({_id,owner,game,...next});
         else {
-            const result = await BopIntelligence.updateOne({_id,owner,game,version},{$set:next});
-            if (!result.matchedCount) throw new GameError('Intelligence changed in another session. Reload to review the saved values.',409);
+            const result = await BopIntelligence.updateOne(match,{$set:next});
+            if (!result.matchedCount) throw conflict();
         }
     } catch (error) {
         if (error.code!==11000) throw error;
-        throw new GameError('Intelligence changed in another session. Reload to review the saved values.',409);
+        throw conflict();
     }
     // Reconcile a concurrent campaign deletion after a successful write.
     if (!await Game.exists({_id:game,deletion:{$exists:false}})) {

@@ -166,7 +166,8 @@
     }
 
     function roundWarning(entries,currentRound,planningRound) {
-        const rounds=[...new Set(entries.map(record=>record.round))]
+        const rounds=[...new Set(entries.flatMap(record=>Object.keys(record.values)
+            .map(field=>record.fieldRounds?.[field] ?? record.round)))]
             .filter(round=>round!==currentRound || round!==planningRound).sort((a,b)=>a-b);
         if (!rounds.length) return '';
         return 'Estimates recorded in round '+rounds.join(', ')+' · Live round '+currentRound

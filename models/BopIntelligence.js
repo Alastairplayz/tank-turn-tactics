@@ -8,6 +8,7 @@ const schema = new mongoose.Schema({
     version: { type:Number, required:true },
     round: { type:Number, required:true },
     updatedAt: { type:Date, required:true },
+    fieldUpdates: { type:mongoose.Schema.Types.Mixed, required:true },
     values: { type:mongoose.Schema.Types.Mixed, required:true }
 }, { minimize:false, versionKey:false });
 

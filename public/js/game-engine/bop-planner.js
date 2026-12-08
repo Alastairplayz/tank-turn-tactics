@@ -108,18 +108,24 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
             const actor = players.get(record.target);
             if (!actor?.alive || record.target===state.self || visible && !visible.get(record.target)?.alive) return [];
             const values = {};
+            const fieldRounds = {};
             for (const field of fields) {
                 if (!Object.hasOwn(record.values,field) || actor.stats[field].source==='observed') continue;
-                try { values[field] = normalize(record.values[field],field,state.settings,true); }
+                try {
+                    values[field] = normalize(record.values[field],field,state.settings,true);
+                    const round=record.fieldUpdates?.[field]?.round ?? record.fieldRounds?.[field] ?? record.round;
+                    if (round!==record.round) fieldRounds[field]=round;
+                }
                 catch { /* Saved estimates may exceed a historical scenario's limits. */ }
             }
-            return Object.keys(values).length ? [{target:record.target,round:record.round,values}] : [];
+            return Object.keys(values).length ? [{target:record.target,round:record.round,values,
+                ...(Object.keys(fieldRounds).length ? {fieldRounds} : {})}] : [];
         });
     }
 
     function importedValues(state,record,at) {
         return Object.fromEntries(Object.entries(record.values).map(([field,value])=>
-            [field,normalize(value,field,state.settings,true,{source:'assumed',...at})]));
+            [field,normalize(value,field,state.settings,true,{source:'assumed',...at,round:record.fieldRounds?.[field] ?? record.round})]));
     }
 
     function position(state, point) {
@@ -157,7 +163,8 @@ const bopPlanner = ((estimates, rules, geometry, paths) => {
                 require(eligible.length===records.length && eligible.every((record,index)=>
                     Object.keys(record.values).length===Object.keys(records[index].values).length),'Intelligence cannot overwrite verified or ineligible estimates.');
                 for (const record of eligible) Object.assign(find(state,record.target).stats,importedValues(state,record,now));
-                return {type:'importIntelligence',targets:eligible.map(({target,round})=>({target,round}))};
+                return {type:'importIntelligence',targets:eligible.map(({target,round,fieldRounds})=>
+                    ({target,round,...(fieldRounds ? {fieldRounds} : {})}))};
             }
             case 'estimates': {
                 require(actor?.alive, 'Only estimates for living participants can change.');

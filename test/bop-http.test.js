@@ -1332,9 +1332,13 @@ test('intelligence is private, revision safe and independent of campaign state a
         operation:'rename',name:'Renamed peer',expectedName:'Peer',revision:initial.revision,confirm:true
     })).status).toBe(200);
     expect((await a(url)).json().records).toEqual([created.json()]);
-    const concurrent=await Promise.all([save(a,1,{metal:{kind:'exact',value:7}}),save(device,1,{metal:{kind:'exact',value:9}})]);
+    await Game.updateOne({_id:game.id},{$set:{'bop.roundNumber':1}});
+    const concurrent=await Promise.all([save(a,1,{hp:values.hp,metal:{kind:'exact',value:7}}),
+        save(device,1,{hp:values.hp,metal:{kind:'exact',value:9}})]);
     expect(concurrent.map(result=>result.status).sort()).toEqual([200,409]);
-    expect((await a(url)).json().records).toEqual([concurrent.find(result=>result.status===200).json()]);
+    const winning=concurrent.find(result=>result.status===200).json();
+    expect(winning).toMatchObject({round:1,fieldUpdates:{hp:created.json().fieldUpdates.hp,metal:{round:1}}});
+    expect((await a(url)).json().records).toEqual([winning]);
     expect((await a(url+'/'+initial.players[0]._id,'PUT',{version:0,values:{ap:{kind:'exact',value:42}}})).status).toBe(200);
     expect((await save(a,2,{})).json()).toMatchObject({target,version:3,values:{}});
     expect((await save(device,0,values)).status).toBe(409);

@@ -33,12 +33,12 @@ test('Live intelligence seeds snapshots and imports as one replayable checkpoint
     game.players[2].alive=false;
     const records=[
         {target:A,round:1,values:{ap:exact(99)}},
-        {target:B,round:2,values:{hp:interval(1,2),ap:exact(6),range:exact(3),wood:unknown}},
+        {target:B,round:2,values:{hp:interval(1,2),ap:exact(6),range:exact(3),wood:unknown},fieldUpdates:{hp:{round:1}}},
         {target:C,round:3,values:{hp:exact(2),ap:exact(4)}}
     ];
     const automatic=planner.baseline(game,'snapshot',undefined,records);
     expect(reserves(automatic,A,'ap')).toMatchObject({value:10,source:'observed'});
-    expect(reserves(automatic,B,'hp')).toMatchObject({kind:'interval',min:1,max:2,round:2,checkpoint:0,source:'assumed'});
+    expect(reserves(automatic,B,'hp')).toMatchObject({kind:'interval',min:1,max:2,round:1,checkpoint:0,source:'assumed'});
     expect(reserves(automatic,C,'hp')).toMatchObject({value:0,source:'observed'});
     expect(planner.baseline(game,'starting',undefined,records)).toEqual(planner.baseline(game,'starting'));
     game.opening={terrainRows:game.terrainRows,settings:game.settings,factories:[],players:game.players.map(actor=>({id:actor._id,position:actor.position}))};
@@ -48,10 +48,11 @@ test('Live intelligence seeds snapshots and imports as one replayable checkpoint
     const historical=planner.replay(before,oldCommands);
     const apply={type:'importIntelligence',entries:planner.intelligenceEntries(historical,records,game)};
     const after=planner.replay(before,[...oldCommands,apply]);
-    expect(apply.entries).toEqual([records[1]]);
+    expect(apply.entries).toEqual([{target:B,round:2,values:records[1].values,fieldRounds:{hp:1}}]);
     expect(after.events.slice(0,2)).toEqual(historical.events);
     expect(after.events.at(-1)).toMatchObject({type:'importIntelligence',checkpoint:3,targets:[{target:B,round:2}]});
     expect(reserves(after,B,'ap')).toMatchObject({value:6,checkpoint:3});
+    expect(reserves(after,B,'hp')).toMatchObject({round:1,checkpoint:3});
     expect(reserves(historical,B,'ap')).toMatchObject({kind:'unknown'});
     expect(planner.find(after,A)).toEqual(planner.find(historical,A));
     expect(planner.run(after,{...apply,entries:[records[0]]}).error).toMatch(/verified or ineligible/);
