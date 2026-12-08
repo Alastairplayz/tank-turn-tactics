@@ -1,6 +1,6 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<link rel="stylesheet" href="/css/bop-command.css?v=intelligence">
+<link rel="stylesheet" href="/css/bop-command.css?v=compact-intelligence">
 <body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
@@ -182,21 +182,22 @@
                     <h3>Supply drops</h3><p id="industry-drops-empty">No announced or active supply drops.</p><ul id="industry-drops"></ul>
                 </section>
                 <section class="bop-panel" data-live-pane="intelligence" hidden>
-                    <h2>Private intelligence</h2>
-                    <p>Your estimates are private. They can be included in any plan you save for observer review.</p>
+                    <select id="intel-live-player" aria-label="Select player" disabled>
+                        <option value="" disabled selected>Select player</option>
+                    </select>
                     <p id="intel-live-status" role="status"></p>
-                    <ul id="intel-live-roster" class="intel-live-roster"></ul>
-                    <dialog id="intel-live-dialog" aria-labelledby="intel-live-target">
-                        <form>
-                            <h2 id="intel-live-target"></h2>
-                            <p id="intel-live-feedback" role="status"></p>
+                    <p id="intel-live-drafts" role="status"></p>
+                    <details id="intel-live-editor">
+                        <summary aria-disabled="true">Intelligence estimates</summary>
+                        <form id="intel-live-form" aria-label="Intelligence estimates">
                             <div id="intel-live-fields"></div>
+                            <p id="intel-live-feedback" role="status"></p>
                             <div class="command-review-actions">
-                                <button type="submit" id="intel-live-save">Save</button>
+                                <button type="submit" id="intel-live-save" disabled>Save</button>
                                 <button type="button" id="intel-live-cancel">Cancel</button>
                             </div>
                         </form>
-                    </dialog>
+                    </details>
                 </section>
             </aside>
         </div>
@@ -216,7 +217,7 @@
 <script src="/js/game-engine/range-rules.js"></script>
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
-<script src="/js/game/bop-intelligence.js?v=1"></script>
+<script src="/js/game/bop-intelligence.js?v=compact-intelligence"></script>
 <%- include('../../partials/game/planning-scripts.html') %>
 <script src="/js/game/bop-session-form.js"></script>
 <% if (game.controller) { %><script src="/js/game/bop-sandbox-controls.js"></script>
