@@ -1,6 +1,6 @@
 <%- include('../../partials/head.html') %>
 <link rel="stylesheet" href="/css/bop.css">
-<link rel="stylesheet" href="/css/bop-command.css?v=compact-intelligence">
+<link rel="stylesheet" href="/css/bop-command.css?v=planning-intelligence">
 <body class="bop-command">
 <main class="bop-page command-page <%= game.controller ? 'sandbox-command' : '' %>">
     <header class="command-header">
@@ -114,7 +114,6 @@
                     <button type="button" data-live-tab="orders" aria-pressed="true">Orders</button>
                     <button type="button" data-live-tab="industry" aria-pressed="false">Industry</button>
                     <button type="button" data-live-tab="council" aria-pressed="false">Politics</button>
-                    <button type="button" data-live-tab="intelligence" aria-pressed="false" hidden>Intelligence</button>
                 </nav>
                 <p id="action-status" role="status"></p><button type="button" id="check-order-result" hidden>Check order receipt</button>
                 <section class="bop-panel council-panel" data-live-pane="council" hidden>
@@ -181,24 +180,6 @@
                     <ul id="industry-sites"></ul><button type="button" id="industry-all"><%= game.economyVersion ? 'Collect all available neutral materials' : 'Collect all available' %></button>
                     <h3>Supply drops</h3><p id="industry-drops-empty">No announced or active supply drops.</p><ul id="industry-drops"></ul>
                 </section>
-                <section class="bop-panel" data-live-pane="intelligence" hidden>
-                    <select id="intel-live-player" aria-label="Select player" disabled>
-                        <option value="" disabled selected>Select player</option>
-                    </select>
-                    <p id="intel-live-status" role="status"></p>
-                    <p id="intel-live-drafts" role="status"></p>
-                    <details id="intel-live-editor">
-                        <summary aria-disabled="true">Intelligence estimates</summary>
-                        <form id="intel-live-form" aria-label="Intelligence estimates">
-                            <div id="intel-live-fields"></div>
-                            <p id="intel-live-feedback" role="status"></p>
-                            <div class="command-review-actions">
-                                <button type="submit" id="intel-live-save" disabled>Save</button>
-                                <button type="button" id="intel-live-cancel">Cancel</button>
-                            </div>
-                        </form>
-                    </details>
-                </section>
             </aside>
         </div>
         <nav class="command-dock" aria-label="Mobile live controls">
@@ -217,7 +198,6 @@
 <script src="/js/game-engine/range-rules.js"></script>
 <script src="/js/game-engine/bop-rules.js"></script>
 <script src="/js/game/bop-map.js"></script>
-<script src="/js/game/bop-intelligence.js?v=compact-intelligence"></script>
 <%- include('../../partials/game/planning-scripts.html') %>
 <script src="/js/game/bop-session-form.js"></script>
 <% if (game.controller) { %><script src="/js/game/bop-sandbox-controls.js"></script>
@@ -225,7 +205,7 @@
 <script src="/js/game/bop-notifications.js"></script>
 <script src="/js/game/bop-campaign-clock.js"></script>
 <script src="/js/game/bop-council.js"></script>
-<script src="/js/game/bop-player.js?v=attack-through-units-intelligence"></script>
+<script src="/js/game/bop-player.js?v=planning-intelligence"></script>
 <script src="/js/game/bop-admission.js?v=opening-work"></script>
 <script src="/js/game/bop-council-controls.js"></script>
 <%- include('../../partials/footer.html') %>
